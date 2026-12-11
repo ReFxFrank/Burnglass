@@ -643,7 +643,9 @@ function once(fn) {
 // usage.server_tool_use.web_search_requests is priced: DeepSeek billed
 // SUCCESSFUL calls while that field counts attempts (errored ones included —
 // a slight over-count), fetch calls billed too but are not parsed (an
-// under-count), and Codex logs no search count at all.
+// under-count). Codex counts web_search_call search actions: those price
+// through the DSO_* rows' webSearchPerCall (DSO_SEARCH_FEE_STEPS, the same
+// window), never at OpenAI's per-call fee.
 const DS_ROW = { cacheWriteMult: 1, webSearchPer1k: 0, tod: 'deepseek' };
 // Order matters: priceStep takes the FIRST step whose window holds the entry,
 // so the empty step keeps every earlier entry (not caught by an older price
@@ -1088,7 +1090,10 @@ function claudeTokenCost(e, price) {
 // §5 per-entry cost. Cache-creation tokens without a TTL breakdown are treated
 // as 5-minute writes (×1.25) — documented assumption, handled at normalize().
 function costForEntry(e) {
-  if (e.provider === 'openai') return openaiTokenCost(e, priceForOpenAI(e.model, e.ts), e.speed) + (e.webSearches || 0) * OPENAI_WEB_SEARCH_PER_CALL;
+  if (e.provider === 'openai') {
+    const p = priceForOpenAI(e.model, e.ts);
+    return openaiTokenCost(e, p, e.speed) + openaiSearchCost(e, p);
+  }
   if (e.provider === 'google') {
     const p = googlePriceForEntry(e);
     // Cached input = the row's own cachedInput (5% on Gemini 4), else ~10% of
@@ -1165,7 +1170,10 @@ function cacheEconomicsForEntry(e) {
 // on a row with that multiplier — codexSpeedFor); each prices through its own
 // table, forced to standard.
 function standardCostForEntry(e) {
-  if (e.provider === 'openai') return openaiTokenCost(e, priceForOpenAI(e.model, e.ts), 'standard') + (e.webSearches || 0) * OPENAI_WEB_SEARCH_PER_CALL;
+  if (e.provider === 'openai') {
+    const p = priceForOpenAI(e.model, e.ts);
+    return openaiTokenCost(e, p, 'standard') + openaiSearchCost(e, p);
+  }
   const price = priceFor(e.model, e.ts, 'standard', false, claudePromptTokens(e));
   return claudeTokenCost(e, price) + (e.webSearches / 1000) * price.webSearchPer1k;
 }
@@ -1254,10 +1262,21 @@ const GPT55_CYBER = { input: 12.5, output: 75, cachedInput: 1.25 };
 const GPT62_ULTRAFAST_PROMO = { untilMs: Date.parse('2027-03-01T08:00:00Z'), ultrafastMult: 3 };
 // DeepSeek through Codex (a `model_provider` with wire_api "responses",
 // Codex ≥ 0.144): same prices as the Claude-path rows, OpenAI row shape.
-const DSO_FLASH = { input: 0.30, output: 1.20, cachedInput: 0.006, tod: 'deepseek' };
+// Web search: Codex counts DeepSeek's server-side web_search_call items like
+// OpenAI's, but DeepSeek never charged OpenAI's per-call fee — these rows
+// carry their own webSearchPerCall (openaiSearchCost): $0, except the $0.75
+// per 1,000 window of DS_SEARCH_FEE_STEPS (same instants, same order rule:
+// appended LAST to every history).
+const DSO_SEARCH_FEE_STEPS = [
+  { untilMs: Date.parse('2026-10-31T16:00:00Z') },                                // free launch period
+  { untilMs: Date.parse('2026-11-18T04:00:00Z'), webSearchPerCall: 0.75 / 1000 }, // per-call fee
+];
+const DSO_FLASH = { input: 0.30, output: 1.20, cachedInput: 0.006, tod: 'deepseek', webSearchPerCall: 0,
+  history: DSO_SEARCH_FEE_STEPS };
 const DSO_V4_FLASH = { ...DSO_FLASH, history: [
   { untilMs: Date.parse('2026-08-16T16:00:00Z'), input: 0.14, output: 0.28, cachedInput: 0.0028, tod: null },
   { untilMs: Date.parse('2026-09-10T04:00:00Z'), input: 0.44, output: 1.32, cachedInput: 0.014 },
+  ...DSO_SEARCH_FEE_STEPS,
 ] };
 const PRICING_OPENAI = {
   // GPT-6.3 Astra (API changelog 2026-12-11). GPT-6.2 Astra's Standard rates:
@@ -1402,8 +1421,9 @@ const PRICING_OPENAI = {
   'deepseek-flash':     DSO_FLASH,
   'deepseek-v4-flash':  DSO_V4_FLASH,
   'deepseek-v4-flash-vision-exp': DSO_V4_FLASH,
-  'deepseek-v4-pro':    { input: 1.32, output: 3.96, cachedInput: 0.044, tod: 'deepseek', history: [
+  'deepseek-v4-pro':    { input: 1.32, output: 3.96, cachedInput: 0.044, tod: 'deepseek', webSearchPerCall: 0, history: [
     { untilMs: Date.parse('2026-08-16T16:00:00Z'), input: 0.435, output: 0.87, cachedInput: 0.003625, tod: null },
+    ...DSO_SEARCH_FEE_STEPS,
   ] },
   // Fallback for unknown / new model strings (logged once, same as Claude).
   '__default__':        { input: 1.25, output: 10 },
@@ -1418,7 +1438,13 @@ const OPENAI_LONG_CTX_OUTPUT_MULT = 1.5;
 // calls, search content tokens billed at model rates (pricing page "Tools",
 // verified 2026-12-11). Only search actions are counted (parseCodexFile).
 // A flat per-call fee: no Fast / long-context multiplier, like Claude's.
+// A row with its own webSearchPerCall (the DeepSeek-via-Codex DSO_* rows)
+// bills that instead.
 const OPENAI_WEB_SEARCH_PER_CALL = 10 / 1000;
+function openaiSearchCost(e, p) {
+  const per = p.webSearchPerCall != null ? p.webSearchPerCall : OPENAI_WEB_SEARCH_PER_CALL;
+  return (e.webSearches || 0) * per;
+}
 
 // Bedrock-routed Codex sessions log "[<region>.]openai.<id>" — reduced to the
 // bare id for the lookup only (raw string stays the display model). Same
@@ -2613,6 +2639,9 @@ const LOCAL_MODEL_PROVIDERS = new Set(['ollama', 'lmstudio', 'oss', 'ollama-chat
 // (core/src/client.rs: header x-codex-guardian: reviewer → request.service_tier
 // = None), whatever the reviewer thread's own settings say.
 const CODEX_GUARDIAN_NO_TIER = versionNum('0.151.0');
+// Forks made by Codex >= 0.152 stamp their own startup thread_settings_applied
+// with the thread_id — the fork boundary parseCodexFile looks for.
+const CODEX_FORK_BOUNDARY_MIN = versionNum('0.152.0');
 
 // Codex's thread_settings.service_tier is the tier the session SELECTED, not
 // the one billed: per request Codex drops a tier the model's catalog entry
@@ -2689,7 +2718,11 @@ function parseCodexFile(filePath) {
   // thread_id is the file's own id — Codex's fork boundary, core/src/agent/
   // history.rs) is inherited: no entries, no rate readings, no live state.
   // LIMITATION: Codex < 0.152 wrote no thread_id on that snapshot, so those
-  // forks still count their copy (fail open, as before).
+  // forks still count their copy (fail open, as before). The boundary is
+  // honoured only when the file's FIRST session_meta (the version that made
+  // the fork) is >= 0.152: resuming an older fork on a newer Codex appends an
+  // owned snapshot at the RESUME point, and taking that as the boundary would
+  // drop every own turn before it. An unknown version fails open too.
   let metaSeen = false;
   let ownId = '';
   let forked = false;
@@ -2870,7 +2903,7 @@ function parseCodexFile(filePath) {
       const st = tset.service_tier;
       serviceTier = typeof st === 'string' && st ? st.toLowerCase() : 'standard';
       if (typeof tset.model_provider_id === 'string' && tset.model_provider_id) providerId = tset.model_provider_id.toLowerCase();
-      if (forked && boundaryAt < 0 && ownId && p.thread_id === ownId) {
+      if (forked && boundaryAt < 0 && ownId && p.thread_id === ownId && cliVersion >= CODEX_FORK_BOUNDARY_MIN) {
         // The fork boundary (see above): the copied readings above it are the
         // parent's old ones under new timestamps, its turn events not this
         // thread's live state.
@@ -2966,7 +2999,11 @@ function parseCodexFile(filePath) {
       // and the real usage of an incomplete one. last_token_usage is used
       // only when the total went DOWN (fill_to_context_window resets it; its
       // own "usage" has no input or output) or there is no earlier total.
-      // The rate limits of a re-emit were read above.
+      // The rate limits of a re-emit were read above. LIMITATION: a
+      // REFERENCED fork (paginated, >= 0.147) copies no token_count but seeds
+      // its token info with the parent's last one; if its first request ends
+      // before any output, that seed's re-emit is the file's first token_count
+      // and its last_token_usage (the parent's last response) counts again.
       let u;
       if (tot && prevTotal && usageAdvanced(tot, prevTotal)) u = diffUsage(tot, prevTotal);
       else u = last || (tot && prevTotal ? diffUsage(tot, prevTotal) : tot);
@@ -3772,8 +3809,12 @@ function codexMetersFromSnapshot(snap, now = Date.now()) {
     parsed[slot] = { ts: rw.ts, pct, mins, resetsAt, src: rw.src === 'account' ? 'account' : 'rollout' };
   }
   const got = Object.values(parsed);
-  if (!got.length) return null;
-  const newest = Math.max(...got.map((x) => x.ts));
+  // No usable window (a spend-controlled account's reply has none; an
+  // at-limit snapshot can lack used_percent) still carries the plan, the
+  // credits and the blocked reason: those come back with buckets: [] and the
+  // newest of their own readings as asOf. Nothing at all → null.
+  const extraTs = [snap.latest, snap.plan, snap.credits].filter((x) => x && isFinite(x.ts)).map((x) => x.ts);
+  const newest = got.length ? Math.max(...got.map((x) => x.ts)) : extraTs.length ? Math.max(...extraTs) : 0;
   const buckets = [];
   let newestSrc = 'rollout';
   for (const slot of ['primary', 'secondary']) {
@@ -3801,7 +3842,10 @@ function codexMetersFromSnapshot(snap, now = Date.now()) {
       source: x.src,
     });
   }
-  if (!buckets.length) return null;
+  if (got.length && !buckets.length) return null;
+  // Without a window the source is the newest reading's own (an account
+  // reading marks its latest: normalizeCodexLimits).
+  if (!got.length) newestSrc = snap.latest && snap.latest.ts >= newest && snap.latest.src === 'account' ? 'account' : 'rollout';
   const out = { asOf: newest, buckets, source: newestSrc };
   // Quota extras (all additive). The plan and the credits are the newest
   // ones any reading carried; CREDITS ARE THEIR OWN UNIT (like Meshy's):
@@ -3824,6 +3868,7 @@ function codexMetersFromSnapshot(snap, now = Date.now()) {
     out.reachedAt = lt.ts;
   }
   if (Array.isArray(snap.extra) && snap.extra.length) out.extra = snap.extra;
+  if (!buckets.length && !out.planType && !out.credits && !out.reachedType && !out.extra) return null;
   return out;
 }
 
@@ -7514,7 +7559,7 @@ function normalizeCodexLimits(j, now = Date.now()) {
   return {
     ts: now,
     windows,
-    latest: { ts: now, reached: typeof rt === 'string' ? rt : null },
+    latest: { ts: now, reached: typeof rt === 'string' ? rt : null, src: 'account' },
     plan: plan ? { ts: now, v: plan } : null,
     credits: c ? { ts: now, v: { has_credits: c.has_credits, unlimited: c.unlimited, balance: c.balance } } : null,
     extra,

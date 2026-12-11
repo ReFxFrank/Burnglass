@@ -157,7 +157,8 @@
   used. Days already archived keep their earlier total.
 - **Codex forks count only their own turns.** `/fork`, `codex fork` and forked agents copy
   the parent's history into the new session, and that copy is no longer counted a second
-  time. This needs Codex 0.152 or later; older forks still count it.
+  time. This needs a fork made by Codex 0.152 or later; older forks still count it, also
+  after a newer Codex resumes them.
 - **Codex auto-review usage.** Codex 0.175 records reviews, review compaction and
   classifier requests on the session that asked for them. Each is now counted once, under
   its own model, at standard speed (reviewer requests carry no service tier).
@@ -174,11 +175,11 @@
   last no longer shows up as your 5-hour or weekly limit, and neither does a custom
   provider's. A turn that reports only one window keeps the other from an earlier turn
   until it resets. Windows are named by their length, so a weekly window in the first slot
-  shows as weekly on the dashboard, the status line, the tray and `--summary`.
+  shows as weekly on the dashboard, the status line and `--summary`.
 - **Codex plan, credits and blocked reason.** When Codex reports them, the Limits header
   names your Codex plan and credits (credits are their own unit, never money). A note
   explains in Codex's own words when it stopped serving requests because a workspace ran
-  out of credits or hit a spend cap.
+  out of credits or hit a spend cap. Both show even when Codex reported no usage window.
 - **Codex plan limits from your account (opt-in).** With Account meters on, Burnglass also
   reads your plan's Codex limits from `chatgpt.com` (`/backend-api/wham/usage`, the same
   reading as Codex's `/status`), using the same login and consent as the Codex token
@@ -195,8 +196,9 @@
   asked for, and Codex drops it on models that don't offer it. A turn now counts as Fast
   or Ultrafast only on models with a published Fast or Ultrafast price. Costs don't
   change.
-- **Codex web searches.** Each web search adds OpenAI's web-search price of $10 per 1,000
-  searches.
+- **Codex web searches.** Each web search on an OpenAI model adds OpenAI's web-search
+  price of $10 per 1,000 searches. On a DeepSeek model it follows DeepSeek's own fee (see
+  below).
 - **Local models cost $0.** Models served locally through `codex --oss` (Ollama, LM
   Studio) or through Continue with Ollama, LM Studio, llama.cpp or another local provider
   are no longer priced at a paid default rate or logged as unknown models.
@@ -251,11 +253,11 @@
   day. Without the list, New Year's Day (Fri 2027-01-01) and the other holiday weekdays
   would have priced at peak during peak hours, which is twice the real rate.
 - **DeepSeek's web-search fee window.** From 2026-10-31 16:00 to 2026-11-18 04:00 UTC,
-  DeepSeek charged $0.75 per 1,000 for the web searches Claude Code runs on it. Before and
-  after that window, a search costs nothing per call and only its result tokens bill.
-  Searches in the window now carry the fee, and off-peak does not halve it. Claude Code's
-  count includes failed searches, which DeepSeek didn't bill, so the figure is slightly
-  high. Fetch calls were billed too, but Claude Code's count doesn't include them.
+  DeepSeek charged $0.75 per 1,000 for the web searches Claude Code and Codex run on it.
+  Before and after that window, a search costs nothing per call and only its result tokens
+  bill. Searches in the window now carry the fee, and off-peak does not halve it. Claude
+  Code's count includes failed searches, which DeepSeek didn't bill, so the figure is
+  slightly high. Fetch calls were billed too, but Claude Code's count doesn't include them.
 - **New Z.ai GLM models priced.** GLM-5.4 and GLM-5.3 ($1.40/$4.40), GLM-5.3-Flash
   ($0.15/$0.50; not free, unlike the GLM-4.x Flash models), GLM-5.3-FlashX and
   GLM-5.3-FlashX-Legal ($0.37/$1.25), and GLM-4.6V-FlashX ($0.04/$0.40). The GLM-5.3 and

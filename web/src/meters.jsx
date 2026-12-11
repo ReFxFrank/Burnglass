@@ -303,6 +303,12 @@ export function MeterChecks({ meters, statuslineCmd, hasStatusline, viewOnly }) 
   const cad = c.cadenceMs || {};
   const live = liveWindows(obs && obs.fresh ? obs : null, meters.noFiveHour);
   const Live = live.phrase.charAt(0).toUpperCase() + live.phrase.slice(1);
+  // Not fresh, yet ONE window's reading is (observed.freshKeys): the 5-hour one
+  // drops out once it resets until the session's next reply, and an account
+  // with no 5-hour limit sends none before a usage check has confirmed that.
+  const part = obs && !obs.fresh && Array.isArray(obs.freshKeys) && obs.freshKeys.length
+    ? liveWindows(obs, meters.noFiveHour) : null;
+  const partWeekly = !!part && part.label === 'Weekly';
   return (
     <div className="lim-why">
       <Btn size="sm" variant="ghost" iconRight={open ? 'up' : 'down'} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
@@ -331,6 +337,8 @@ export function MeterChecks({ meters, statuslineCmd, hasStatusline, viewOnly }) 
             <p>{Live} {live.plural ? 'stay' : 'stays'} current anyway: Claude Code hands its status line {live.plural ? 'those numbers' : 'that number'} with every reply, and {BRAND}’s status line passes {live.plural ? 'them' : 'it'} on.</p>
           ) : !hasStatusline && !viewOnly ? ( // a setup command to run: not on a view-only phone
             <p>Tip: on a Pro, Max or Ultra plan, make {BRAND} Claude Code’s status line and {live.phrase} {live.plural ? 'update' : 'updates'} from Claude Code itself, without asking Anthropic.{statuslineCmd ? <> Run <code>{statuslineCmd}</code> for the snippet.</> : null} Claude Code passes these readings to its status line only on claude.ai Pro, Max and Ultra plans, and only after a session’s first reply.</p>
+          ) : hasStatusline && part ? (
+            <p>{BRAND} is Claude Code’s status line, but only {part.phrase} from it is current: no {partWeekly ? '5-hour' : 'weekly'} reading has come in the last 10 minutes. Claude Code leaves a window out once it resets, until the session’s next reply{partWeekly ? ', and an account with no 5-hour limit never sends one' : ''}, so the usage check keeps its normal pace.</p>
           ) : hasStatusline ? (
             <p>{BRAND} is Claude Code’s status line, but no reading has come from it in the last 10 minutes. Claude Code sends them only while a session is in use on a claude.ai Pro, Max or Ultra plan, after the session’s first reply; until then the meters rely on the usage check.</p>
           ) : null}
@@ -431,11 +439,14 @@ export function AccountLimits({ meters, codexMeters, codexUsage, thresholds, onR
     // A verified Ultra account: say why there is no 5-hour row.
     if (anth.noFiveHour) ctx.push('no 5-hour limit on this account');
   }
-  if (codexRows.length && codexMeters.asOf) {
+  // The plan / credits / blocked reason can come without any window (a
+  // spend-controlled account, an at-limit snapshot): gate on codexMeters.
+  const cxm = codexMeters && typeof codexMeters === 'object' ? codexMeters : null;
+  if (cxm && cxm.asOf) {
     const extras = [codexPlanLabel(codexMeters.planType), codexCreditsText(codexMeters.credits)].filter(Boolean);
     ctx.push(`Codex ${codexMeters.source === 'account' ? 'account' : 'snapshot'} ${ago(codexMeters.asOf)}${extras.length ? ' · ' + extras.join(' · ') : ''}`);
   }
-  const cxReached = codexRows.length && typeof codexMeters.reachedType === 'string'
+  const cxReached = cxm && typeof codexMeters.reachedType === 'string'
     && Object.prototype.hasOwnProperty.call(CODEX_REACHED, codexMeters.reachedType) ? codexMeters.reachedType : null;
 
   const legend = cells.length ? (

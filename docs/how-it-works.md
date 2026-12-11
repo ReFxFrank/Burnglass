@@ -46,7 +46,8 @@ Where Burnglass's numbers come from, how they're priced, how accurate they are, 
   parent session.
 - A forked session (`/fork`, `codex fork`, or a spawned agent that inherits its parent's
   history) counts only its own turns; the copied history is already counted in the
-  original session. This needs Codex 0.152 or later; older forks still count the copy.
+  original session. This needs a fork made by Codex 0.152 or later; older forks still count
+  the copy, also after a newer Codex resumes them.
 - Auto-review, review compaction and classifier requests that Codex (0.175 or later)
   records on the session that asked for them are counted once each, under their own model.
 - A turn that Codex logs again because only its rate limits changed is counted once.
@@ -141,8 +142,9 @@ multiplier. Fast mode is priced only where the rollout records the tier, and Cod
 record it for a brand-new session until it's resumed, compacted or its settings change.
 Until then, those turns price at standard: Burnglass can under-count, but it doesn't guess
 a tier the session never selected. Auto-review requests carry no tier (Codex 0.151 or
-later) and price at standard. Web searches add $10 per 1,000 searches, OpenAI's price for
-its web search tool; the search results themselves are already in the turn's tokens.
+later) and price at standard. Web searches on OpenAI models add $10 per 1,000 searches,
+OpenAI's price for its web search tool; the search results themselves are already in the
+turn's tokens. A DeepSeek model's searches follow DeepSeek's fee (below).
 
 **Google Gemini:** Gemini API list prices at the rate in force on the entry's own date.
 Cached input bills at each model's published rate: 5% of the input rate on Gemini 4, 10%
@@ -160,9 +162,10 @@ or as a Codex model provider): DeepSeek's list prices, with cache hits at their 
 no cache-write charge. DeepSeek bills **half price off-peak**: peak is 01:00–04:00 and
 06:00–10:00 UTC, Monday to Friday, except Chinese public holidays. Burnglass applies that per
 entry, from the entry's own timestamp. The holiday list covers 2026 and 2027; a year that isn't
-listed yet prices its holidays at peak. A web search Claude Code runs on DeepSeek costs nothing per
-call, except from 31 October 2026 16:00 UTC to 18 November 2026 04:00 UTC, when DeepSeek charged
-$0.75 per 1,000. Searches in that window carry the fee, and off-peak does not halve it.
+listed yet prices its holidays at peak. A web search Claude Code or Codex runs on DeepSeek costs
+nothing per call, except from 31 October 2026 16:00 UTC to 18 November 2026 04:00 UTC, when
+DeepSeek charged $0.75 per 1,000. Searches in that window carry the fee, and off-peak does not
+halve it.
 
 **Z.ai GLM** (through Claude Code's `ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic`): Z.ai's
 list prices, with cache hits at Z.ai's own cached-input price (about 0.14–0.20× of the input rate)

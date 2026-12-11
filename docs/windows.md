@@ -100,12 +100,12 @@ An opt-in notification-area icon: the **Tray icon** toggle in **System**, `--tra
 `{"tray": true}`.
 
 **The icon** is the Burnglass mark with a status for your Claude 5-hour window (your weekly
-window on an account that has none, such as a verified Ultra plan). Shape
-carries the state, so it reads without colour:
+window when there is no current 5-hour reading, as on a verified Ultra plan, which has
+none). Shape carries the state, so it reads without colour:
 
 | Icon | Meaning |
 | --- | --- |
-| Ice dot | At rest: account meters off, not logged in, a stale reading, or still loading |
+| Ice dot | At rest: account meters off, no reading (not logged in), a stale 5-hour reading, or still loading |
 | Solid green dot | Below your first alert threshold |
 | Yellow ring | From your first threshold (80% by default) |
 | Red disc with a white bar | From your second threshold (95% by default) |

@@ -157,8 +157,16 @@ const W = (pct, mins, resetMs) => ({ used_percent: pct, window_minutes: mins, re
   ok(c.conv === null, 'F2: the copied open tool call is not this thread\'s live state');
   const old = parse(child({ cli_version: '0.150.0' }, tsa(ft + 8, { service_tier: null })));
   ok(old.entries.length === 3, 'F2: a pre-0.152 fork (no thread_id on the snapshot) fails open (3 entries)');
+  // A pre-0.152 fork resumed later by a newer Codex: the resume persists an
+  // OWNED snapshot at the resume point, which is not the fork boundary.
+  const res = parse([...child({ cli_version: '0.150.0' }, tsa(ft + 8, { service_tier: null })),
+    tsa(ft + 20, { service_tier: null }, 'C'), ctx(ft + 21, 'gpt-5.2'), tc(ft + 22, U(700, 0, 70, 0, 770), U(3300, 0, 330, 0, 3630))]);
+  ok(res.entries.length === 4 && res.entries[2].inputTokens === 600 && res.entries[3].inputTokens === 700,
+    'F2: a pre-0.152 fork resumed by a newer Codex keeps its own pre-resume turns (fails open, 4 entries; got ' + res.entries.length + ')');
+  const unk = parse(child({ cli_version: undefined }, tsa(ft + 8, { service_tier: null }, 'C')));
+  ok(unk.entries.length === 3, 'F2: a fork without cli_version fails open (3 entries; got ' + unk.entries.length + ')');
   const ag = parse([
-    meta(ft, { session_id: 'R', id: 'C2', forked_from_id: 'R', source: { subagent: { thread_spawn: { parent_thread_id: 'R', depth: 1 } } } }),
+    meta(ft, { session_id: 'R', id: 'C2', forked_from_id: 'R', cli_version: '0.160.0', source: { subagent: { thread_spawn: { parent_thread_id: 'R', depth: 1 } } } }),
     meta(ft + 1, { session_id: 'R', id: 'R' }),
     ctx(ft + 2, 'gpt-5.2'), tc(ft + 3, T1, T1),
     tsa(ft + 4, {}, 'C2'), ctx(ft + 5, 'gpt-5.2'), tc(ft + 6, U(1000, 0, 100, 0, 1100), T2),
@@ -263,6 +271,13 @@ if (typeof zlib.zstdCompressSync === 'function') {
     'F0: another quota family / a junk limit_id never feeds the Codex meter (100 / 87)');
   ok(m1 && m1.planType === 'pro' && m1.credits && m1.credits.balance === '1240' && m1.credits.hasCredits === true, 'F9: plan + credits surfaced (codex family only: not "promax")');
   ok(m1 && m1.reachedType === 'workspace_owner_credits_depleted' && typeof m1.reachedAt === 'number', 'F9: the limit-reached reason comes from the newest snapshot, even one without used_percent');
+  // No usable window anywhere: the plan, credits and blocked reason still come through.
+  const l0 = parse([head('lim-0'), tc(now - 5 * 60e3, null, null, { primary: { window_minutes: 300 }, secondary: null,
+    plan_type: 'business', credits: { has_credits: true, unlimited: false, balance: '0' }, rate_limit_reached_type: 'workspace_member_usage_limit_reached' })]);
+  const m0 = meters(l0.codexRateSnapshot);
+  ok(m0 && m0.buckets.length === 0 && m0.planType === 'business' && m0.credits && m0.reachedType === 'workspace_member_usage_limit_reached'
+    && m0.asOf === now - 5 * 60e3 && m0.source === 'rollout',
+    'F9: a reached-only snapshot (no usable window) still reports plan, credits + blocked reason, buckets [] (got ' + JSON.stringify(m0) + ')');
   const l2 = parse([head('lim-2'), tc(now - 2 * 60e3, null, null, { limit_id: 'codex', primary: W(50, 300, now + 90 * 60e3), secondary: null })]);
   const m2 = meters(l1.codexRateSnapshot, l2.codexRateSnapshot);
   ok(m2 && B(m2, 'codex_primary').pct === 50 && B(m2, 'codex_secondary') && B(m2, 'codex_secondary').pct === 87,
@@ -314,6 +329,13 @@ ok(S.codexLimitFamily(undefined) === 'codex' && S.codexLimitFamily('') === 'code
   ok(m && m.source === 'account' && B(m, 'codex_primary').pct === 63 && B(m, 'codex_primary').resetsAt === ep(now + 3600e3) * 1000 && m.credits.balance === '12.5', 'F10: an account reading becomes codexMeters (source account)');
   const nul = S.normalizeCodexLimits({ plan_type: 'plus', rate_limit: null }, now);
   ok(nul && Object.keys(nul.windows).length === 0, 'F10: a reply without windows (spend-controlled) keeps no windows');
+  const sc = S.normalizeCodexLimits({ plan_type: 'business', rate_limit: null, credits: { has_credits: false, unlimited: false, balance: '0' },
+    rate_limit_reached_type: { type: 'workspace_member_credits_depleted' } }, now);
+  const msc = S.codexMetersFromSnapshot(S.mergeCodexRate(null, sc));
+  ok(msc && msc.buckets.length === 0 && msc.source === 'account' && msc.planType === 'business' && msc.reachedType === 'workspace_member_credits_depleted',
+    'F10: a spend-controlled reading (no windows) still reports plan + blocked reason, source account (got ' + JSON.stringify(msc) + ')');
+  ok(S.codexMetersFromSnapshot(S.mergeCodexRate(null, S.normalizeCodexLimits({ plan_type: 'unknown', rate_limit: null }, now))) === null,
+    'F10: a windowless reading with nothing to show stays null');
   ok(S.normalizeCodexLimits({ detail: 'nope' }) === null && S.normalizeCodexLimits([]) === null, 'F10: an unexpected shape is rejected');
 }
 
@@ -360,6 +382,20 @@ ok(S.codexLimitFamily(undefined) === 'codex' && S.codexLimitFamily('') === 'code
   const base = parse([...head, tc(now - 7e5, u, u)]);
   ok(ws.entries[0].webSearches === 2 && near(ws.entries[0].cost - base.entries[0].cost, 0.02), 'G0: 2 billed searches = +$0.02 ($10 / 1K; open_page and failed ones not counted)');
   ok(ws.entries[1].webSearches === 0, 'G0: the searches attach to their own response only');
+  // DeepSeek through Codex: DeepSeek's own fee, never OpenAI's $10 / 1K.
+  const dsAt = (model, at, k) => parse([meta(at - 9e5, { session_id: 'dsw-' + (++n), id: 'dsw' + n, model_provider: 'deepseek' }), ctx(at - 8e5, model),
+    ...Array.from({ length: k }, (_, i) => ri(at - 7e5 + i, { type: 'web_search_call', status: 'completed', action: { type: 'search', query: 'q' + i } })),
+    tc(at, U(1000, 0, 100, 0, 1100), U(1000, 0, 100, 0, 1100))]).entries[0];
+  const dsFee = (model, when) => {
+    const at = Date.parse(when), a = dsAt(model, at, 2), b = dsAt(model, at, 0);
+    return a && b && a.webSearches === 2 ? a.cost - b.cost : NaN;
+  };
+  ok(['deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-pro'].every((m) => near(dsFee(m, '2026-12-01T12:00:00Z'), 0)),
+    'G0: DeepSeek models add no per-call search fee through Codex after 2026-11-18 (got ' + dsFee('deepseek-flash', '2026-12-01T12:00:00Z') + ')');
+  ok(['deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-pro'].every((m) => near(dsFee(m, '2026-11-10T12:00:00Z'), 0.0015)),
+    'G0: ...$0.75 / 1K inside the DeepSeek fee window (2026-10-31 16:00Z .. 11-18 04:00Z)');
+  ok(near(dsFee('deepseek-v4-flash', '2026-10-20T12:00:00Z'), 0) && near(dsFee('deepseek-flash', '2026-11-18T04:00:00Z'), 0),
+    'G0: ...and none in the free launch period or from the (exclusive) end of the window');
 }
 
 // ---- G2: local models ------------------------------------------------------------------
