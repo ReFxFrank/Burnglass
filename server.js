@@ -624,7 +624,7 @@ function once(fn) {
 // On a Pro/Max subscription these are NOT a bill — they express relative
 // usage. This is stated in the UI.
 //
-// Verified against Anthropic list pricing (platform.claude.com) — 2026-09.
+// Verified against Anthropic list pricing (platform.claude.com) — 2026-12-11.
 // This object is the single source of truth: updating a price is a one-line
 // edit here.
 // ---------------------------------------------------------------------------
@@ -693,12 +693,19 @@ const PRICING = {
   // Current generation.
   // fastInput/fastOutput = the fast-mode premium (Claude Code's `/fast`, API
   // `speed: "fast"`), applied per-entry when the transcript records
-  // usage.speed === 'fast'. Fast mode exists on Fable/Mythos 5.2 ($16/$80),
-  // Opus 5.5 ($8/$40), Opus 5 and Opus 4.8 ($10/$50; 4.8's ends 2026-11-30 —
-  // earlier fast entries keep their premium): 4.7 rejects the flag and 4.6
-  // runs standard and bills standard, so neither carries a fast row. Cache
-  // multipliers stack on top of the fast rate, which falls out of pricing
-  // cache tokens off price.input (per the docs).
+  // usage.speed === 'fast'. Fast mode is offered on Fable/Mythos 5.2
+  // ($16/$80), Opus 5.5 ($8/$40) and Opus 5 ($10/$50, research preview, beta
+  // header). Opus 4.8's fast mode ($10/$50) ran 2026-05-28 -> 2026-11-30 and
+  // was REMOVED (a 4.8 `speed: "fast"` request now errors), so no newer 4.8
+  // fast entry can exist; the row stays so the earlier ones keep their
+  // premium — never time-bound it. Opus 4.7's fast mode (from 2026-05-12) was
+  // removed 2026-07-24 (the flag now errors) and Opus 4.6's (from 2026-02-07)
+  // on 2026-06-29 (the flag now runs and bills standard). Neither carries a
+  // fast row, so their pre-removal fast entries ($30/$150) price at standard
+  // — an under-count the owner chose not to re-price (2026-12-11). Microsoft
+  // Foundry gives fast mode its own `-fast` model ids (CLAUDE_FAST_IDS below).
+  // Cache multipliers stack on top of the fast rate, which falls out of
+  // pricing cache tokens off price.input (per the docs).
   // cacheReadMult = per-row cache-READ multiplier when a model departs from the
   // standard 0.10×: Fable/Mythos 5.1 + 5.2 bill cache reads at 0.025× ($0.25/M
   // and $0.20/M), Opus 5.5 and Sonnet 5.5 at 0.05× ($0.20/M and $0.10/M); the
@@ -912,12 +919,59 @@ function localDateStr(ts) {
 // on GovCloud and au. — AWS keeps adding them) so a new one can never silently
 // drop an id onto the $3/$15 default. Reduced to the canonical id for the
 // price lookup ONLY — the raw string stays the display model everywhere else.
+// Microsoft Foundry gives fast mode its OWN model ids: a deployment of
+// "<id>-fast" runs fast and the request sends no `speed` (platform.claude.com
+// fast-mode page, Foundry table + footnote; Microsoft's Claude models page;
+// verified 2026-12-11). Same model, billed at the base row's fast rate, so the
+// id maps to that row here and normalize() infers speed:'fast' when the
+// record has no usage.speed. Explicit keys only (a Map, so no inherited key
+// can match): an undocumented "-fast" id (claude-opus-5-fast, a Sonnet one)
+// must still LOG. Claude Code itself has no fast mode on Foundry, so these
+// only appear when a -fast deployment is pinned as the model; a custom
+// deployment name (team-opus-fast) is not recognisable and stays unknown.
+const CLAUDE_FAST_IDS = new Map([
+  ['claude-fable-5-2-fast',  'claude-fable-5-2'],
+  ['claude-mythos-5-2-fast', 'claude-mythos-5-2'],
+  ['claude-opus-5-5-fast',   'claude-opus-5-5'],
+]);
+const CLAUDE_PARTNER_PREFIX_RE = /^(?:([a-z]+(?:-[a-z]+)*)\.)?anthropic\./;
 function canonicalClaudeModel(model) {
   if (!model) return model;
-  return model
-    .replace(/^(?:[a-z]+(?:-[a-z]+)*\.)?anthropic\./, '')
+  const m = model
+    .replace(CLAUDE_PARTNER_PREFIX_RE, '')
     .replace(/-v\d+(?::\d+)?$/, '')
     .replace(/@(\d{8})$/, '-$1');
+  return CLAUDE_FAST_IDS.get(m) || m;
+}
+// Bedrock's REGIONAL endpoints cost 10% more than its global one on Claude
+// 4.5 and later (platform.claude.com pricing "Regional and multi-region
+// endpoint pricing for Claude 4.5 models and beyond" + the bedrock-runtime
+// page: "The `global` prefix is the global endpoint. The other prefixes are
+// regional endpoints", 10% premium "on Claude 4.5 and later models outside
+// AWS GovCloud"; verified 2026-12-11). Only an EXPLICIT geography prefix
+// (us./eu./apac./jp./au./… — Claude Code's own default on Bedrock is the
+// region's prefix, e.g. us.anthropic.claude-opus-5-5) is recognisable:
+// global. carries no premium, us-gov. is GovCloud (AWS sets those prices; not
+// the documented 10%, so list price), and a bare "anthropic.<id>" (Mantle, or
+// an in-region call) says nothing about the endpoint type — list price. Same
+// for Vertex ("<id>@date" carries no region, so its multi-region/regional
+// premium can't be seen). Claude Code records the model name message_start
+// reports, and on Bedrock that is the CANONICAL name (a 2.1.220 transcript
+// logged claude-sonnet-4-6 while it called eu.anthropic.claude-sonnet-4-6,
+// anthropics/claude-code#82321), so in most Bedrock transcripts the prefix —
+// and with it this premium — is simply not in the log; when it is, it names
+// the endpoint that was called. Rows OLDER than the 4.5 generation never
+// carry the premium.
+const BEDROCK_REGIONAL_MULT = 1.1;
+const CLAUDE_PRE_45_ROWS = new Set([
+  'claude-opus-4-1', 'claude-opus-4-0', 'claude-sonnet-4-0',
+  'claude-opus-4-20250514', 'claude-4-opus-20250514', 'claude-sonnet-4-20250514', 'claude-4-sonnet-20250514',
+  'claude-3-7-sonnet', 'claude-3-5-sonnet', 'claude-3-5-haiku', 'claude-3-opus', 'claude-3-haiku',
+]);
+function bedrockRegionalPrefix(model) {
+  const hit = typeof model === 'string' ? CLAUDE_PARTNER_PREFIX_RE.exec(model) : null;
+  const geo = hit && hit[1];
+  return geo && geo !== 'global' && geo !== 'us-gov' ? geo : '';
 }
 // Prompt length of one Claude-path entry as Anthropic's long-context tiering
 // counts it: every input token, cached or not.
@@ -934,6 +988,7 @@ function priceFor(model, ts, speed, listPrice, promptTokens) {
   // from another by case.
   if (m && /^(?:glm|kimi)-/i.test(m)) m = m.toLowerCase();
   let p = PRICING[m];
+  let rowKey = p ? m : ''; // the PRICING key that priced it (the 4.5+ test below)
   if (!p && m) {
     // Dated / suffixed variants (e.g. claude-haiku-4-5-20251001) price as their
     // base model: longest PRICING key that prefixes the model string wins. A
@@ -947,7 +1002,7 @@ function priceFor(model, ts, speed, listPrice, promptTokens) {
       if (/\d/.test(key[key.length - 1]) && /\d/.test(m[key.length] || '')) continue;
       best = key;
     }
-    if (best) p = PRICING[best];
+    if (best) { p = PRICING[best]; rowKey = best; }
     // A claude-* id whose remainder is not a date stamp (or "-latest") is a
     // model Pulse has NO row for — typically a point release (a future
     // claude-sonnet-5-6 would land on claude-sonnet-5). Keep the parent's rate as the closest
@@ -977,25 +1032,34 @@ function priceFor(model, ts, speed, listPrice, promptTokens) {
   const cacheReadMult = p.cacheReadMult != null ? p.cacheReadMult : CACHE_READ_MULT;
   const cacheWriteMult = p.cacheWriteMult != null ? p.cacheWriteMult : null;
   const webSearchPer1k = p.webSearchPer1k != null ? p.webSearchPer1k : WEB_SEARCH_PER_1K;
+  // Bedrock regional endpoint (see bedrockRegionalPrefix): 1.1× on every token
+  // category of a 4.5+ row, carried on the resolved price like the multipliers
+  // above so cost, the standard baseline and cache economics all apply it.
+  // Never on the list-price view (it passes bare PRICING keys anyway).
+  const regionMult = !listPrice && rowKey.startsWith('claude-') && !CLAUDE_PRE_45_ROWS.has(rowKey) &&
+    bedrockRegionalPrefix(model) ? BEDROCK_REGIONAL_MULT : 1;
   // Fast mode is a per-request premium, so it wins over the (model-level)
   // introductory price — no current model carries both. Fast pricing applies
   // across the full context window, so it also wins over a long-context tier.
   if (speed === 'fast' && p.fastInput != null) {
-    return { input: p.fastInput, output: p.fastOutput, cacheReadMult, cacheWriteMult, webSearchPer1k };
+    return { input: p.fastInput, output: p.fastOutput, cacheReadMult, cacheWriteMult, webSearchPer1k, regionMult };
   }
   if (p.longContext && promptTokens > p.longContext.over) {
-    return { input: p.longContext.input, output: p.longContext.output, cacheReadMult, cacheWriteMult, webSearchPer1k };
+    return { input: p.longContext.input, output: p.longContext.output, cacheReadMult, cacheWriteMult, webSearchPer1k, regionMult };
   }
   if (p.introUntil && localDateStr(ts) <= p.introUntil) {
-    return { input: p.introInput, output: p.introOutput, cacheReadMult, cacheWriteMult, webSearchPer1k };
+    return { input: p.introInput, output: p.introOutput, cacheReadMult, cacheWriteMult, webSearchPer1k, regionMult };
   }
-  return { input: p.input, output: p.output, cacheReadMult, cacheWriteMult, webSearchPer1k };
+  return { input: p.input, output: p.output, cacheReadMult, cacheWriteMult, webSearchPer1k, regionMult };
 }
 
 // Token-category cost on the Claude path at a resolved price row. Cache reads
 // use the row's multiplier. `usage.inference_geo === "us"` (US-only inference,
 // 4.6+ models) bills EVERY token category at 1.1× — the surcharge applies to
-// the token terms only, never to per-call server tools (web search).
+// the token terms only, never to per-call server tools (web search). The
+// Bedrock regional premium (price.regionMult) works the same way; the two
+// never meet in practice (inference_geo is a first-party / Anthropic-operated
+// parameter, Bedrock prices its regions itself), so they simply multiply.
 const INFERENCE_GEO_US_MULT = 1.1;
 // [5m, 1h] cache-write multipliers: a row's pair (Kimi K3 prices the TTLs
 // apart), a row's single multiplier for both, else Anthropic's 1.25× / 2×.
@@ -1003,6 +1067,10 @@ function claudeWriteMults(price) {
   const w = price.cacheWriteMult;
   if (Array.isArray(w)) return w;
   return w != null ? [w, w] : [CACHE_WRITE_5M_MULT, CACHE_WRITE_1H_MULT];
+}
+// Combined per-entry surcharge on the token terms (inference_geo × region).
+function claudeTokenMult(e, price) {
+  return (e.geoUs ? INFERENCE_GEO_US_MULT : 1) * (price.regionMult || 1);
 }
 function claudeTokenCost(e, price) {
   const [w5, w1] = claudeWriteMults(price);
@@ -1012,7 +1080,7 @@ function claudeTokenCost(e, price) {
     (e.cacheWrite5m / 1e6) * price.input * w5 +
     (e.cacheWrite1h / 1e6) * price.input * w1 +
     (e.cacheRead    / 1e6) * price.input * price.cacheReadMult;
-  return e.geoUs ? tokens * INFERENCE_GEO_US_MULT : tokens;
+  return tokens * claudeTokenMult(e, price);
 }
 
 // §5 per-entry cost. Cache-creation tokens without a TTL breakdown are treated
@@ -1069,7 +1137,7 @@ function cacheEconomicsForEntry(e) {
     return { read: p.input > 0 ? read : 0, saved: (read / 1e6) * (p.input - cached) * im * fm, writePremium: wp };
   }
   const price = priceFor(e.model, e.ts, e.speed, false, claudePromptTokens(e));
-  const geo = e.geoUs ? INFERENCE_GEO_US_MULT : 1; // the surcharge scales savings and premiums alike
+  const geo = claudeTokenMult(e, price); // the surcharges scale savings and premiums alike
   const [w5, w1] = claudeWriteMults(price);
   return {
     // Same zero-price rule as above — covers "<synthetic>" and the free GLM-4.x
@@ -1896,18 +1964,23 @@ function normalize(rec) {
   }
 
   const stu = u.server_tool_use || {};
+  const model = servedModel(msg, u);
 
   const e = {
     ts,
     provider: 'anthropic',
-    model: intern(servedModel(msg, u)),
+    model: intern(model),
     source: intern(rec.entrypoint || 'cli'), // §3.4 — default cli when absent
     // Execution mode as recorded by Claude Code. `speed` (fast vs standard)
     // and `service_tier` live in usage. Reasoning effort: Claude Code ≥ 2.1.212
     // records it per assistant entry (top-level `effort`, captured below as
     // parseEffort); older transcripts lack it and "ultracode" is never logged —
     // both are recovered from the effort sidecar / echoes in annotateModes().
-    speed: intern(u.speed || 'standard'),
+    // A Foundry "-fast" deployment id runs fast without sending `speed`
+    // (CLAUDE_FAST_IDS): inferred ONLY when the record has no usage.speed — a
+    // recorded speed is always trusted. Set here, not in priceFor, so cost,
+    // the standard baseline, cache economics and the fast-mode buckets agree.
+    speed: intern(u.speed || (CLAUDE_FAST_IDS.has(model) ? 'fast' : 'standard')),
     serviceTier: intern(u.service_tier || 'standard'),
     // US-only inference (`inference_geo: "us"`) bills all token categories at
     // 1.1× on 4.6+ models — applied in claudeTokenCost. Absent/other = 1×.
@@ -1946,8 +2019,10 @@ function normalize(rec) {
 // top-level usage counts ONLY the served attempt. On a mid-stream decline
 // message.model can still name the REQUESTED model (message_start went out
 // first), so the last fallback_message item's model is the one those tokens
-// bill at (Claude Code's own /cost does the same). `message` items are never
-// added: on an ordinary turn they just repeat the top-level usage.
+// bill at (Claude Code's own /cost does the same). On an ordinary turn the
+// `message` items just repeat the top-level usage and are never added; the
+// DECLINED attempts of a fallback turn are billed on top — see
+// declinedAttempts().
 function servedModel(msg, u) {
   const its = u && u.iterations;
   if (Array.isArray(its)) {
@@ -1971,45 +2046,84 @@ function recordedEffort(v) {
   return /^[a-z]{1,12}$/.test(s) && !NON_EFFORT_LEVELS.has(s) ? intern(s) : undefined;
 }
 
+// Declined attempts of a server-side refusal fallback turn that are BILLED.
+// platform.claude.com "Refusals and fallback" (Billing and rate limits,
+// verified 2026-12-11): "Every attempt that produced output, including one
+// that declined partway through its response, is billed separately. The
+// usage.iterations array is the per-attempt record of what you're billed. The
+// top-level usage counts describe only the attempt that produced the returned
+// message." A declined hop is an ordinary `message` item BEFORE the
+// `fallback_message` (one per hop in a chain), at the rates of the model that
+// ran it — so every such item with output_tokens > 0 (a mid-output decline)
+// is its own entry. A decline BEFORE any output (output 0) is billed only for
+// the categories bio / frontier_llm / reasoning_extraction, and the iteration
+// carries no category, so those stay unmodelled (an under-count, never a
+// guess). Sticky routing (a fallback_message with no message item) adds
+// nothing; an ordinary turn has no fallback_message, so its message items —
+// copies of the top-level usage — are never added.
+function declinedAttempts(its) {
+  const fb = its.findIndex((it) => it && it.type === 'fallback_message');
+  if (fb <= 0) return [];
+  return its.slice(0, fb).filter((it) => it && it.type === 'message' && num(it.output_tokens) > 0);
+}
+
 // Advisor-tool sub-inferences (Claude Code's advisor, API server tool
 // advisor_20260301): each is a usage.iterations[] item of type
 // "advisor_message" with its OWN model and token counts, billed at the
 // advisor model's rates and EXCLUDED from the top-level usage — so without
 // this they were invisible spend. One extra entry per advisor iteration,
 // inheriting the executor entry's time/session/project/source; key suffix
-// keeps them unique and replay-stable.
-function advisorEntries(parent, mark) {
-  const its = mark && mark.adv;
-  if (!its || !its.length) return [];
+// keeps them unique and replay-stable. The billed declined attempts of a
+// refusal fallback (mark.dec) expand the same way, keyed ':dec<i>'; each is a
+// helper entry (`declined`), never "the model you're using" in the presence.
+function iterationEntry(parent, it, model, speed, kind, key) {
+  const cc = it.cache_creation;
+  let w5, w1;
+  if (cc && (typeof cc.ephemeral_5m_input_tokens === 'number' || typeof cc.ephemeral_1h_input_tokens === 'number')) {
+    w5 = num(cc.ephemeral_5m_input_tokens); w1 = num(cc.ephemeral_1h_input_tokens);
+  } else { w5 = num(it.cache_creation_input_tokens); w1 = 0; }
+  const e = {
+    ts: parent.ts,
+    provider: 'anthropic',
+    model: intern(model),
+    source: parent.source,
+    speed: intern(speed),
+    serviceTier: parent.serviceTier,
+    geoUs: parent.geoUs,
+    inputTokens: num(it.input_tokens),
+    outputTokens: num(it.output_tokens),
+    cacheWrite5m: w5,
+    cacheWrite1h: w1,
+    cacheRead: num(it.cache_read_input_tokens),
+    webSearches: 0,
+    sessionId: parent.sessionId,
+    project: parent.project,
+    sidechain: parent.sidechain,
+    // Both flags on every iteration entry (one literal shape for both kinds).
+    advisor: kind === 'advisor',
+    declined: kind === 'declined',
+    key,
+  };
+  e.cost = costForEntry(e);
+  return e;
+}
+function iterationEntries(parent, mark) {
+  if (!mark) return [];
   const out = [];
-  its.forEach((it, i) => {
-    const cc = it.cache_creation;
-    let w5, w1;
-    if (cc && (typeof cc.ephemeral_5m_input_tokens === 'number' || typeof cc.ephemeral_1h_input_tokens === 'number')) {
-      w5 = num(cc.ephemeral_5m_input_tokens); w1 = num(cc.ephemeral_1h_input_tokens);
-    } else { w5 = num(it.cache_creation_input_tokens); w1 = 0; }
-    const e = {
-      ts: parent.ts,
-      provider: 'anthropic',
-      model: intern(typeof it.model === 'string' && it.model ? it.model : (mark.advModel || parent.model)),
-      source: parent.source,
-      speed: 'standard',
-      serviceTier: parent.serviceTier,
-      geoUs: parent.geoUs,
-      inputTokens: num(it.input_tokens),
-      outputTokens: num(it.output_tokens),
-      cacheWrite5m: w5,
-      cacheWrite1h: w1,
-      cacheRead: num(it.cache_read_input_tokens),
-      webSearches: 0,
-      sessionId: parent.sessionId,
-      project: parent.project,
-      sidechain: parent.sidechain,
-      advisor: true,
-      key: parent.key + ':adv' + i,
-    };
-    e.cost = costForEntry(e);
-    out.push(e);
+  (mark.adv || []).forEach((it, i) => {
+    const model = typeof it.model === 'string' && it.model ? it.model : (mark.advModel || parent.model);
+    out.push(iterationEntry(parent, it, model, 'standard', 'advisor', parent.key + ':adv' + i));
+  });
+  (mark.dec || []).forEach((it, i) => {
+    // Its own model; a hop without one is the REQUESTED model, which
+    // message.model still names after a mid-stream decline. Speed: the item's
+    // own if recorded, else the turn's — a fast request runs every hop fast
+    // where that model has fast mode (priceFor applies fast only on rows with a
+    // fast rate); a hop whose fast limit was hit and ran standard can't be seen.
+    const model = typeof it.model === 'string' && it.model ? it.model : (mark.reqModel || parent.model);
+    const speed = typeof it.speed === 'string' && it.speed ? it.speed
+      : CLAUDE_FAST_IDS.has(model) ? 'fast' : parent.speed;
+    out.push(iterationEntry(parent, it, model, speed, 'declined', parent.key + ':dec' + i));
   });
   return out;
 }
@@ -2124,12 +2238,16 @@ function parseFile(filePath) {
     // deleting properties flips a V8 object into slow dictionary mode — on
     // every entry (current transcripts carry iterations on nearly every line)
     // that was 3.4× the heap. iters = this line carries usage.iterations (only
-    // the FINAL line of a multi-block message does); adv = its advisor calls.
+    // the FINAL line of a multi-block message does); adv = its advisor calls;
+    // dec = the billed declined attempts of a refusal fallback (reqModel = the
+    // requested model message.model names, for a hop without its own model).
     const its = rec.message.usage.iterations;
     const mark = Array.isArray(its) && its.length ? {
       iters: true,
       adv: its.filter((it) => it && it.type === 'advisor_message'),
       advModel: typeof rec.advisorModel === 'string' ? rec.advisorModel : '',
+      dec: declinedAttempts(its),
+      reqModel: typeof rec.message.model === 'string' ? rec.message.model : '',
     } : null;
     const at = seen.get(e.key);
     if (at !== undefined) {
@@ -2160,14 +2278,15 @@ function parseFile(filePath) {
       sessionMeta[e.sessionId].project = e.project;
     }
   }
-  // Expand advisor sub-inferences from the KEPT copy of each message. The
-  // marks array is local, so nothing transient ever reaches the mtime cache.
+  // Expand advisor sub-inferences and billed declined attempts from the KEPT
+  // copy of each message. The marks array is local, so nothing transient ever
+  // reaches the mtime cache.
   let expanded = entries;
-  if (marks.some((m) => m && m.adv.length)) {
+  if (marks.some((m) => m && (m.adv.length || m.dec.length))) {
     expanded = [];
     entries.forEach((e, i) => {
       expanded.push(e);
-      for (const a of advisorEntries(e, marks[i])) expanded.push(a);
+      for (const a of iterationEntries(e, marks[i])) expanded.push(a);
     });
   }
   const conv = convSid && (convKind || sideTs)
@@ -3733,9 +3852,11 @@ function aggregate(entries, sessionMeta, desktopTitles, now, modesBySession, ult
     const cutoff = now - ACTIVE_MS;
     const provOf = agentProvider;
     // Helper calls are neither "what you're using" nor a session of yours:
-    // advisor sub-inferences, Codex's background auto-reviewer (its own
-    // rollout — legacy Codex even gave it its own session id), synthetic rows.
-    const helper = (e) => e.advisor || e.model === 'codex-auto-review' || HIDDEN_MODELS.has(e.model);
+    // advisor sub-inferences, the declined attempt of a refusal fallback (the
+    // turn's serving model is the one in use), Codex's background auto-reviewer
+    // (its own rollout — legacy Codex even gave it its own session id),
+    // synthetic rows.
+    const helper = (e) => e.advisor || e.declined || e.model === 'codex-auto-review' || HIDDEN_MODELS.has(e.model);
     const sessions = new Set();
     let main = null, fallback = null, i = asc.length - 1;
     for (; i >= 0 && asc[i].ts >= cutoff; i--) {

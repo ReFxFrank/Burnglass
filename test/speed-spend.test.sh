@@ -1,8 +1,8 @@
 #!/bin/bash
 # Speed spend e2e: every spend period splits cost/tokens/messages by fast vs
 # standard mode and reports fastPremium — what the fast entries cost ON TOP of
-# that model's standard rate. Fast rows exist only on claude-opus-5 and
-# claude-opus-4-8 (10/50 fast vs 5/25 standard), so for those models the
+# that model's standard rate. The fixtures use claude-opus-5 and
+# claude-opus-4-8 (both 10/50 fast vs 5/25 standard), so for those models the
 # premium equals the standard-rate cost of the same tokens.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
