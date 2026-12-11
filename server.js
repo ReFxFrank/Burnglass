@@ -621,7 +621,7 @@ function once(fn) {
 // §5  COST MODEL  — the first of two areas that must be exactly right.
 //
 // Prices are Anthropic API list prices in US dollars per MILLION tokens.
-// On a Pro/Max subscription these are NOT a bill — they express relative
+// On a Pro/Max/Ultra subscription these are NOT a bill — they express relative
 // usage. This is stated in the UI.
 //
 // Verified against Anthropic list pricing (platform.claude.com) — 2026-09.
@@ -3146,10 +3146,11 @@ function parseAll() {
 // Two complementary sources reconstruct the reasoning effort level:
 //   1. `/effort <level>` commands parsed straight out of the transcripts
 //      (parseFile) — session-scoped changes, retroactive, zero setup.
-//   2. An optional hook (see --effort-setup) that logs the settings-persisted
-//      effortLevel to a sidecar JSONL — catches levels applied across sessions
-//      without a per-session /effort command. One line per change:
-//        { ts, sessionId, event, effort, ultracode?, model? }
+//   2. An optional hook (see --effort-setup) that logs the level Claude Code
+//      hands hooks ($CLAUDE_EFFORT; a pre-2.1.251 settings effortLevel as the
+//      fallback) and ultracode (prompt keyword, or the `ultracode: true`
+//      settings key a session starts with) to a sidecar JSONL. One line per
+//      change: { ts, sessionId, event, effort, ultracode?, ultracodeSetting?, model? }
 // Both are merged (mergeModes) into per-session state snapshots and
 // time-joined onto entries (annotateModes). The sidecar is cached by mtime
 // like transcript files, and lives outside ~/.claude on purpose.
@@ -3192,8 +3193,16 @@ function readModes() {
       try { r = JSON.parse(line); } catch (_) { continue; }
       if (!r || !r.sessionId) continue;
       const ts = typeof r.ts === 'number' && isFinite(r.ts) ? r.ts : 0;
-      (bySession[r.sessionId] = bySession[r.sessionId] || [])
-        .push({ ts, effort: r.effort ? String(r.effort) : null, ultracode: !!r.ultracode });
+      // A non-level ("auto" / "unset"…, written verbatim by an older hook) is
+      // no level: it must never become a chip (NON_EFFORT_LEVELS).
+      const ef = r.effort ? String(r.effort) : null;
+      (bySession[r.sessionId] = bySession[r.sessionId] || []).push({
+        ts,
+        effort: ef && NON_EFFORT_LEVELS.has(ef.trim().toLowerCase()) ? null : ef,
+        ultracode: !!r.ultracode,
+        // ULTRA from the `ultracode: true` settings key at the session's start.
+        setting: r.ultracodeSetting === true,
+      });
     }
   }
   for (const k of Object.keys(bySession)) bySession[k].sort((a, b) => a.ts - b.ts);
@@ -3204,17 +3213,22 @@ function readModes() {
 // Merge the hook sidecar with transcript-parsed /effort events into one
 // per-session, time-sorted list. Copies the cached sidecar arrays — never
 // mutates them. A field left undefined means "unchanged" (toggle-era events,
-// see parseEffortArgs). The hook only ever records ultracode TRUE (keyword or
-// a persisted "ultracode" level); in a session whose transcript is toggle-era
-// its `false` is an absence, not an "off", so it must not end a toggle.
+// see parseEffortArgs). The hook only ever records ultracode TRUE (keyword, a
+// persisted "ultracode" level, or the `ultracode: true` settings key at the
+// session's start); in a session whose transcript is toggle-era, or that
+// started ULTRA from the settings key, its `false` is an absence, not an
+// "off" — the first UserPromptSubmit snapshot after a settings-started ULTRA
+// would otherwise end it. Only transcript events (`/effort ultracode off`, a
+// picker echo, an old-era explicit level) end it there.
 function mergeModes(sidecarBySession, effortEvents) {
   const out = {};
   const toggleSids = new Set();
   for (const ev of effortEvents || []) if (ev.sessionId && ev.toggle) toggleSids.add(ev.sessionId);
   for (const sid of Object.keys(sidecarBySession || {})) {
-    out[sid] = toggleSids.has(sid)
-      ? sidecarBySession[sid].map((r) => ({ ts: r.ts, effort: r.effort, ultracode: r.ultracode ? true : undefined }))
-      : sidecarBySession[sid].slice();
+    const recs = sidecarBySession[sid];
+    out[sid] = toggleSids.has(sid) || recs.some((r) => r.setting)
+      ? recs.map((r) => ({ ts: r.ts, effort: r.effort, ultracode: r.ultracode ? true : undefined }))
+      : recs.slice();
   }
   for (const ev of effortEvents || []) {
     if (!ev.sessionId) continue;
@@ -3254,8 +3268,9 @@ function annotateModes(entriesAsc, modesBySession, ultracodeSessions) {
       }
       // A parse-time recorded level (Codex turn_context, Claude Code ≥ 2.1.212
       // per-message `effort`) is authoritative for that entry; the sidecar /
-      // echo events only fill the gaps. Ultracode is never recorded, so it
-      // always comes from the events.
+      // echo events only fill the gaps. Ultracode is never recorded in a
+      // transcript, so it always comes from the events and the hook sidecar
+      // (keyword, or the settings key a session started with).
       if (!e.parseEffort && lvl !== undefined) effort = lvl;
       if (uc) ultra = true;
     }
@@ -3471,7 +3486,8 @@ function aggregate(entries, sessionMeta, desktopTitles, now, modesBySession, ult
   // by-source rollups, and totals — so the spend section can be re-scoped to a
   // rolling window or any past month. Day walks use setDate (DST-safe).
   // Note: Claude Code prunes transcripts after ~cleanupPeriodDays (30 by
-  // default), so long windows only show what is still on disk — documented.
+  // default; Desktop/Cowork sessions are exempt since 2.1.248), so long
+  // windows only show what is still on disk — documented.
   const periods = [];
   // Build a period's totals for an arbitrary window and return just the
   // {cost,tokens,messages} — reusing buildPeriod so the PREVIOUS window is
@@ -3740,6 +3756,12 @@ function buildPeriod(key, label, entries, dayList, allSources, hist, liveDays) {
     fast: { cost: 0, tokens: 0, messages: 0 },
     standard: { cost: 0, tokens: 0, messages: 0 },
     fastPremium: 0,
+    // Additive: the CLAUDE part of `fast`. On every Claude subscription fast
+    // mode is "available via usage credits only and not included in the
+    // subscription rate limits" (code.claude.com/docs/en/fast-mode), billed at
+    // API rates — so plan value shows it apart. Codex Fast / Ultrafast count
+    // against the ChatGPT plan and stay out of it.
+    fastAnthropic: { cost: 0, tokens: 0, messages: 0 },
   };
 
   // Pass 1: fold live entries into per-(day,source,model) cells, and accumulate
@@ -3760,6 +3782,10 @@ function buildPeriod(key, label, entries, dayList, allSources, hist, liveDays) {
     cacheSavings.writePremium += ce.writePremium;
     const sb = e.speed === 'fast' ? speedSpend.fast : speedSpend.standard;
     sb.cost += e.cost; sb.tokens += tokensOf(e); sb.messages++;
+    if (e.provider === 'anthropic' && e.speed === 'fast') {
+      const fa = speedSpend.fastAnthropic;
+      fa.cost += e.cost; fa.tokens += tokensOf(e); fa.messages++;
+    }
     // Only fast entries carry a premium — an entry whose model has no fast
     // price prices identically either way, so it contributes 0 rather than
     // being special-cased. The provider test keeps that invariant LOCAL:
@@ -3907,7 +3933,10 @@ function monthLabel(year, month /* 1-based */) {
 
 // ---------------------------------------------------------------------------
 // HISTORICAL RETENTION  (§5)
-// Claude Code prunes transcripts after ~cleanupPeriodDays (30 by default),
+// Claude Code prunes transcripts after ~cleanupPeriodDays (30 by default; a
+// session started or last continued in Claude Desktop / Cowork is kept at any
+// age since 2.1.248 unless desktopSessionCleanupPeriodDays / a managed
+// cleanupPeriodDays / HIPAA applies),
 // which would blank the 90/180-day windows and understate all-time totals for
 // older data. Pulse keeps a daily rollup — cost/tokens/messages per
 // (day, source, model), plus a per-day session count — under ~/.burnglass/history,
@@ -4428,6 +4457,10 @@ function buildSummary(sourceFilter, opts) {
   maybeRefreshFx();
   payload.currency = currencyForPayload();
   payload.meters = metersForPayload(background);
+  // An account with no 5-hour limit (verified Ultra) has no official window:
+  // the block is then only this machine's activity grouped into 5 hours, never
+  // a limit — additive currentBlock.noLimit says so (tile, status line).
+  if (payload.currentBlock && !payload.currentBlock.official && payload.meters.noFiveHour) payload.currentBlock.noLimit = true;
   // Codex official meters come from rate_limits snapshots already present in
   // the local rollout logs — no opt-in needed, nothing leaves the machine.
   // Account-level, so computed from the unfiltered parse.
@@ -4673,12 +4706,19 @@ function computePlanValue(periods, now) {
   const monthStart = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
   const monthEnd = new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime();
   const elapsedFraction = Math.min(1, Math.max(0, (nowMs - monthStart) / (monthEnd - monthStart)));
+  // Claude fast mode inside these figures: a Claude subscription pays it from
+  // usage credits, not the plan. Shown, NOT subtracted — the multiplier stays
+  // in step with the spend on screen, the plan value already folds in tools
+  // the plan never paid for, and Codex Fast does count against the ChatGPT
+  // plan. LIVE-only like every speedSpend figure (the archive keeps no speed
+  // split), so a month whose logs are pruned reports 0.
+  const fastOf = (p) => (p && p.speedSpend && p.speedSpend.fastAnthropic ? p.speedSpend.fastAnthropic.cost : 0);
   const months = list
     .filter((p) => /^\d{4}-\d{2}$/.test(p.key))
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)) // periods are newest-first; the chart wants oldest-first
     .slice(-PLAN_MONTHS)
     .map((p) => {
-      const m = { key: p.key, spend: p.cost, multiplier: cost ? p.cost / cost : null };
+      const m = { key: p.key, spend: p.cost, multiplier: cost ? p.cost / cost : null, fastCredits: fastOf(p) };
       if (p.key === curKey) { m.partial = true; m.elapsedFraction = elapsedFraction; }
       return m;
     });
@@ -4689,6 +4729,8 @@ function computePlanValue(periods, now) {
     spend30,
     multiplier: cost ? spend30 / cost : null,
     months,
+    // Additive (USD, live days): the Claude fast-mode part of spend30.
+    fastCredits30: fastOf(last30),
     // Additive: the price as the user entered it (cost stays USD).
     currency: cost ? currency : null,
     amount: cost ? amount : null,
@@ -5448,8 +5490,12 @@ function amountPatch(amount, code, usdKey, curKey, amountKey) {
 
 // ---------------------------------------------------------------------------
 // ACCOUNT METERS (opt-in) — Anthropic's OFFICIAL usage gauges.
-// Claude Pro/Max limits are unified: claude.ai chats, Claude Code, cloud
-// sessions and other machines all drain the same 5-hour and weekly windows.
+// Claude Pro/Max/Ultra limits are unified: claude.ai chats, Claude Code, cloud
+// sessions and other machines all drain the same 5-hour and weekly windows —
+// except that a VERIFIED Ultra account (the renamed Max 20x, 2026-10-30) has
+// no 5-hour window at all, only the weekly ones (support.claude.com/en/
+// articles/17728952: "Verified accounts don't have a five-hour limit"; an
+// unverified one keeps a temporary limit). See metersState.noFiveHour.
 // The same endpoint Claude Code's /usage command reads —
 // GET api.anthropic.com/api/oauth/usage — reports that account-wide
 // utilization with TRUE reset times, covering usage no local log ever sees.
@@ -5480,6 +5526,14 @@ const metersState = {
   lastGoodAt: null,
   nextAttemptAt: 0,
   error: null,
+  // The last good FETCH reported a weekly window and no 5-hour one (absent,
+  // null, and no limits[] "session" row): a verified Ultra account, which has
+  // no 5-hour limit. Decided ONLY from a raw endpoint response — never from
+  // restored or rolled rows (a Pro account's rolled five_hour row is dropped
+  // by restoreMetersCache / dropRolledMeterBuckets, which would read as "no
+  // 5-hour window") — and carried over a restart in meters-cache.json.
+  // noFiveHourLimit() is the reader.
+  noFiveHour: false,
 };
 let metersInFlight = false;
 let meters429Streak = 0;
@@ -5566,6 +5620,24 @@ const METER_LABELS = {
 // the dashboard cannot render (React error #31 blanked the whole page).
 // Those names are never meter keys and are refused outright.
 const METER_KEY_RESERVED = new Set(['__proto__', 'constructor', 'prototype']);
+// Top-level keys that carry a `utilization` but are NOT a rate-limit window.
+// `extra_usage` = usage credits (pay-as-you-go once the plan limits are used,
+// and what Claude fast mode always bills to on a subscription):
+// {is_enabled, monthly_limit, used_credits, utilization, currency}, amounts in
+// MINOR units of `currency` (cents for USD), a monthly SPEND cap (null = no cap
+// of the account's own) and no resets_at (Agent SDK SDKUsageReport
+// rate_limits.extra_usage, code.claude.com/docs/en/agent-sdk/typescript).
+// Treated as a window it read "Claude · extra usage", never went stale, fired
+// the 80/95% "approaching limit" alerts and became a weekly line in the strip.
+// Refused here and in cachedMeterBucket (a cache written by an older build may
+// still hold the row).
+const METER_NON_WINDOW_KEYS = new Set(['extra_usage']);
+// limits[] kinds that stand for a top-level window when that key is missing.
+const LIMIT_KIND_WINDOW = { session: 'five_hour', weekly_all: 'seven_day' };
+// Server text that becomes part of a label (limits[] scope names): control,
+// bidi and zero-width characters are dropped (cachedMeterBucket refuses a
+// label carrying control characters on restore anyway).
+const METER_NAME_JUNK = /[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
 function meterLabelFor(key) {
   return Object.prototype.hasOwnProperty.call(METER_LABELS, key) ? METER_LABELS[key] : null;
 }
@@ -5577,7 +5649,7 @@ function meterLabelFor(key) {
 // endpoint.) The old "≤ 1 means a fraction" rule rendered a real 0.9% as 90%
 // at the start of every window — and could fire a false 80% alert.
 function parseMeterBucket(key, v) {
-  if (typeof key !== 'string' || METER_KEY_RESERVED.has(key)) return null;
+  if (typeof key !== 'string' || METER_KEY_RESERVED.has(key) || METER_NON_WINDOW_KEYS.has(key)) return null;
   if (!v || typeof v !== 'object') return null;
   let u = v.utilization;
   if (typeof u !== 'number' || !isFinite(u)) return null;
@@ -5695,37 +5767,74 @@ function refreshAccountMeters(done, trigger) {
     // those render the same way, keyed surface_scoped:*. Claude Duet has no
     // local log and no API, so a surface row is the only Duet-specific number
     // Burnglass can ever show; otherwise its usage lives inside the shared
-    // 5-hour / weekly windows. A surface row that duplicates a legacy key
+    // windows: its chats in the 5-hour and weekly ones, its background work
+    // (morning brief, check-ins) in the weekly one only (support article
+    // 17631495). A surface row that duplicates a legacy key
     // ("apps" vs seven_day_oauth_apps) is deduped by label like a model row.
+    // Claude Code renders limits[] VERBATIM and classifies on `kind` (Agent SDK
+    // SDKUsageReport: "such as session, weekly_all, or weekly_scoped" —
+    // examples, not a closed list; `percent` 0-100, `resets_at` ISO or null):
+    //   - an unscoped "session" / "weekly_all" row stands in for a MISSING
+    //     top-level five_hour / seven_day (never beside one: the top-level
+    //     reading wins, so there is no duplicate row). The kind → window
+    //     mapping is inferred from the names, which is why it is a fallback;
+    //   - any other kind renders as its own row (`limit:<kind>[:<scope>]`),
+    //     hidden at 0% with no reset like an undisclosed top-level key, so a
+    //     new meter Anthropic adds shows up instead of vanishing.
+    // severity / is_active / group are ignored: tones and alerts stay on the
+    // user's own alertThresholds.
     if (Array.isArray(j.limits)) {
+      const scopeName = (s) => (s && typeof s.display_name === 'string'
+        ? s.display_name.replace(METER_NAME_JUNK, '').trim().slice(0, 40) : '');
+      const has = (k) => buckets.some((b) => b.key === k || (k === 'seven_day' && b.key === 'seven_day_overall'));
       for (const lim of j.limits) {
-        if (!lim || typeof lim !== 'object' || lim.kind !== 'weekly_scoped') continue;
-        const scopeName = (s) => (s && typeof s.display_name === 'string' ? s.display_name.trim() : '');
-        const modelName = scopeName(lim.scope && lim.scope.model);
-        const name = modelName || scopeName(lim.scope && lim.scope.surface);
-        if (!name || typeof lim.percent !== 'number' || !isFinite(lim.percent)) continue;
-        const pct = lim.percent; // "Share of the window used, 0-100" — same scale as utilization
+        if (!lim || typeof lim !== 'object' || typeof lim.kind !== 'string' || !/^[a-z0-9_]{1,40}$/.test(lim.kind)) continue;
+        if (typeof lim.percent !== 'number' || !isFinite(lim.percent)) continue;
+        const pct = Math.max(0, Math.min(100, lim.percent)); // "Share of the window used, 0-100" — same scale as utilization
         let resetsAt = null;
         if (lim.resets_at) {
           const t = typeof lim.resets_at === 'number'
             ? lim.resets_at * (lim.resets_at < 1e12 ? 1000 : 1) : Date.parse(lim.resets_at);
           if (isFinite(t)) resetsAt = t;
         }
-        const label = 'Claude · weekly · ' + name;
-        // Skip if a legacy key already produced this row (e.g. seven_day_opus).
-        if (buckets.some((b) => b.label.toLowerCase() === label.toLowerCase())) continue;
-        // A surface window at 0% with no reset is an allowance that is not in
-        // use (the same rule that hides undisclosed top-level keys): rendering
-        // it would pin an empty, never-resetting bar on the card. It appears
-        // as soon as it carries usage or a reset time.
-        if (!modelName && pct <= 0 && resetsAt == null) continue;
-        const kind = modelName ? 'model_scoped:' : 'surface_scoped:';
-        buckets.push({ key: kind + name.toLowerCase(), label, pct: Math.max(0, Math.min(100, pct)), resetsAt });
+        const modelName = scopeName(lim.scope && lim.scope.model);
+        const name = modelName || scopeName(lim.scope && lim.scope.surface);
+        if (lim.kind === 'weekly_scoped') {
+          if (!name) continue;
+          const label = 'Claude · weekly · ' + name;
+          // Skip if a legacy key already produced this row (e.g. seven_day_opus).
+          if (buckets.some((b) => b.label.toLowerCase() === label.toLowerCase())) continue;
+          // A surface window at 0% with no reset is an allowance that is not in
+          // use (the same rule that hides undisclosed top-level keys): rendering
+          // it would pin an empty, never-resetting bar on the card. It appears
+          // as soon as it carries usage or a reset time.
+          if (!modelName && pct <= 0 && resetsAt == null) continue;
+          const kind = modelName ? 'model_scoped:' : 'surface_scoped:';
+          buckets.push({ key: kind + name.toLowerCase(), label, pct, resetsAt });
+          continue;
+        }
+        const win = !name && Object.prototype.hasOwnProperty.call(LIMIT_KIND_WINDOW, lim.kind) ? LIMIT_KIND_WINDOW[lim.kind] : null;
+        if (win) {
+          if (!has(win)) buckets.push({ key: win, label: METER_LABELS[win], pct, resetsAt });
+          continue;
+        }
+        const word = lim.kind.startsWith('weekly') ? 'weekly' : lim.kind === 'session' ? '5-hour' : lim.kind.replace(/_/g, ' ');
+        const label = 'Claude · ' + word + (name ? ' · ' + name : '');
+        const key = 'limit:' + lim.kind + (name ? ':' + name.toLowerCase() : '');
+        if (buckets.some((b) => b.key === key || b.label.toLowerCase() === label.toLowerCase())) continue;
+        if (pct <= 0 && resetsAt == null) continue;
+        buckets.push({ key, label, pct, resetsAt });
       }
     }
     // Stable, meaningful order: 5h, then overall weekly, then scoped windows.
     const rank = (k) => (k === 'five_hour' ? 0 : k === 'seven_day' || k === 'seven_day_overall' ? 1 : 2);
     buckets.sort((a, b) => rank(a.key) - rank(b.key) || a.key.localeCompare(b.key));
+    // No 5-hour window on this account (verified Ultra, see metersState): a
+    // weekly window came back and no 5-hour one did — top-level five_hour
+    // absent or null (parseMeterBucket drops both), no "session" row. A
+    // five_hour at 0% with no reset is still a window (an idle Pro/Max one).
+    metersState.noFiveHour = buckets.some((b) => b.key === 'seven_day' || b.key === 'seven_day_overall')
+      && !buckets.some((b) => b.key === 'five_hour' || b.key.startsWith('limit:session'));
     recordMeterSamples(buckets);
     metersState.buckets = buckets;
     metersState.status = 'ok';
@@ -5768,14 +5877,31 @@ function dropRolledMeterBuckets() {
 //      Burnglass's --statusline forwards them (POST /api/meters/observe), so
 //      those two meters stay live without the endpoint, even through a 429
 //      backoff, and while they are fresh the endpoint is asked only every
-//      METERS_OBS_MS (for the per-model rows). Usage within a window never goes
-//      down, so RECENT readings of the same window merge by maximum: an idle
-//      Claude Code session redrawing an hours-old reading (its status line
-//      re-runs every refreshInterval) can't lower a fresh one, and a reading of
-//      an OLDER window is ignored. Only recent ones, though: Anthropic has
-//      reset limits early before (same resets_at, usage back to 0), so a
-//      reading more than METER_OBS_FRESH_MS older than a new one doesn't hold
-//      it up, and a fetch newer than every reading is authoritative.
+//      METERS_OBS_MS (for the per-model rows). "Fresh" = every window the
+//      account HAS: a verified Ultra account has no 5-hour limit, so Claude
+//      Code never sends rate_limits.five_hour and the weekly reading alone is
+//      enough once the endpoint has shown there is no five_hour bucket
+//      (metersState.noFiveHour). A reading of an OLDER window is ignored.
+//      Within one window, usage only goes down when Anthropic refills it — a
+//      limit reset ("goes back to full right away"; the weekly resets_at stays
+//      put, support.claude.com/en/articles/17007452), an early reset, a plan
+//      change — while an idle Claude Code session keeps REDRAWING the reading
+//      its last reply carried (its status line re-runs every refreshInterval)
+//      for as long as that window is open. The status line therefore tags each
+//      POST with a hash of the session id (`sid`) and Claude Code's
+//      cost.total_api_duration_ms (`api`), which grows with every API reply:
+//        - `api` moved since that session's last POST = a NEW reading, straight
+//          from Anthropic's latest response headers: it replaces the window's
+//          value even when lower (the refill shows on the next reply);
+//        - `api` unchanged = a redraw: it refreshes freshness, never the value;
+//        - a session seen for the first time, or a POST without the tags (an
+//          older status line), can only RAISE a value that came from a new
+//          reading; with no new reading yet, recent readings merge by maximum
+//          as before (and one more than METER_OBS_FRESH_MS older than a new one
+//          doesn't hold it up).
+//      `readAt` = when the value in use was actually reported; a fetch newer
+//      than it is authoritative (mergeMeterObservations), `at` = when any
+//      reading last arrived (freshness and the endpoint cadence).
 const METER_CHECKS_MAX = 300;
 const METER_CHECKS_WINDOW_MS = 24 * 3600 * 1000;
 const meterChecks = []; // { at, result: ok|limited|login|error, retryAfterSec, trigger }
@@ -5783,7 +5909,11 @@ let meterLimitHeaders = null; // { at, headers } from the latest reply that carr
 const METER_OBS_FRESH_MS = parseInt(envv('METER_OBS_FRESH_MS'), 10) || 10 * 60 * 1000;
 const METERS_OBS_MS = parseInt(envv('METERS_OBS_MS'), 10) || 15 * 60 * 1000;
 const METER_WINDOW_SLACK_MS = 2 * 60 * 1000; // same window if resets_at agree within this
-const meterObs = Object.create(null); // five_hour | seven_day → { pct, resetsAt, at }
+const meterObs = Object.create(null); // five_hour | seven_day → { pct, resetsAt, at, readAt, genuine }
+// Status-line session tag (sid) → its last cost.total_api_duration_ms, so a
+// POST can be told apart as a new reading or a redraw. In memory, bounded.
+const meterObsApi = new Map();
+const METER_OBS_API_MAX = 64;
 
 function noteMeterCheck(result, trigger, retryAfterSec) {
   const now = Date.now();
@@ -5818,7 +5948,21 @@ function meterChecksForPayload(now) {
 function sameMeterWindow(a, b) {
   return a == null || b == null || Math.abs(a - b) <= METER_WINDOW_SLACK_MS;
 }
-function noteMeterObservation(key, raw, now) {
+// What one status-line POST is, from its optional {sid, api} tags (see the
+// section comment): 'new' (api moved: Anthropic just answered that session),
+// 'redraw' (api unchanged), 'first' (a session not seen before) or 'legacy'
+// (no tags: an older status line). One counter covers both windows of a POST,
+// so this runs once per POST, before the per-window notes.
+function meterObservationKind(body) {
+  const sid = body && body.sid, api = body && body.api;
+  if (typeof sid !== 'string' || !/^[0-9a-f]{16}$/.test(sid) || typeof api !== 'number' || !isFinite(api) || api < 0) return 'legacy';
+  const had = meterObsApi.has(sid), last = meterObsApi.get(sid);
+  meterObsApi.delete(sid); // re-insert = most recently used last
+  meterObsApi.set(sid, api);
+  while (meterObsApi.size > METER_OBS_API_MAX) meterObsApi.delete(meterObsApi.keys().next().value);
+  return !had ? 'first' : last !== api ? 'new' : 'redraw';
+}
+function noteMeterObservation(key, raw, now, kind) {
   if (!raw || typeof raw !== 'object') return false;
   const pct = Number(raw.used_percentage);
   if (!isFinite(pct) || pct < 0 || pct > 1000) return false;
@@ -5832,31 +5976,53 @@ function noteMeterObservation(key, raw, now) {
   if (resetsAt != null && resetsAt <= now) return false; // that window already rolled over
   const cur = meterObs[key];
   const p = Math.min(100, pct);
+  const isNew = kind === 'new';
   if (cur && cur.resetsAt != null && resetsAt != null && resetsAt < cur.resetsAt - METER_WINDOW_SLACK_MS) return false; // an older window
-  if (cur && sameMeterWindow(cur.resetsAt, resetsAt) && !(cur.resetsAt != null && cur.resetsAt <= now)
-      && now - cur.at < METER_OBS_FRESH_MS) {
-    meterObs[key] = { pct: Math.max(cur.pct, p), resetsAt: resetsAt != null ? resetsAt : cur.resetsAt, at: now };
+  if (cur && sameMeterWindow(cur.resetsAt, resetsAt) && !(cur.resetsAt != null && cur.resetsAt <= now)) {
+    const rs = resetsAt != null ? resetsAt : cur.resetsAt;
+    if (isNew) {
+      // Straight from Anthropic's newest reply: it IS the window now, lower or not.
+      meterObs[key] = { pct: p, resetsAt: rs, at: now, readAt: now, genuine: true };
+    } else if (cur.genuine) {
+      // A redraw never moves a reading we already took; a first-seen session
+      // or an untagged status line may only raise it (it can't prove a drop).
+      meterObs[key] = kind !== 'redraw' && p > cur.pct
+        ? { pct: p, resetsAt: rs, at: now, readAt: now, genuine: true }
+        : { ...cur, at: now };
+    } else if (now - cur.at < METER_OBS_FRESH_MS) {
+      meterObs[key] = { pct: Math.max(cur.pct, p), resetsAt: rs, at: now, readAt: p > cur.pct ? now : cur.readAt, genuine: false };
+    } else {
+      meterObs[key] = { pct: p, resetsAt, at: now, readAt: now, genuine: false };
+    }
   } else {
-    meterObs[key] = { pct: p, resetsAt, at: now };
+    meterObs[key] = { pct: p, resetsAt, at: now, readAt: now, genuine: isNew };
   }
   return true;
 }
-// Both status-line meters fresh → the endpoint is only needed for the rest.
+// Every status-line window this account HAS is fresh → the endpoint is only
+// needed for the rest. A verified Ultra account has no 5-hour limit: Claude
+// Code never sends rate_limits.five_hour and the usage endpoint has no
+// five_hour bucket (metersState.noFiveHour), so the weekly reading is enough.
+// A Pro/Max status line that briefly lacks five_hour (Claude Code drops a
+// window once its resets_at passes, until the next reply) is not that case.
 function meterObsFresh(now) {
-  const f = meterObs.five_hour, w = meterObs.seven_day;
-  return !!(f && w && now - f.at < METER_OBS_FRESH_MS && now - w.at < METER_OBS_FRESH_MS);
+  const fresh = (o) => !!(o && now - o.at < METER_OBS_FRESH_MS);
+  if (!fresh(meterObs.seven_day)) return false;
+  return fresh(meterObs.five_hour) || metersState.noFiveHour === true;
 }
 // Fetched buckets + status-line readings (fresh objects; metersState untouched).
-// fetchedAt = when `buckets` came from the endpoint (a newer fetch wins).
+// fetchedAt = when `buckets` came from the endpoint: the newer of the fetch and
+// the moment a reading's value was REPORTED (readAt, not a later redraw) wins.
 function mergeMeterObservations(buckets, now, fetchedAt) {
   const out = buckets.map((b) => ({ ...b }));
   for (const key of ['five_hour', 'seven_day']) {
     const o = meterObs[key];
     if (!o || (o.resetsAt != null && o.resetsAt <= now)) continue;
-    if (fetchedAt && fetchedAt > o.at) continue; // the endpoint answered after this reading
+    const readAt = o.readAt != null ? o.readAt : o.at;
+    if (fetchedAt && fetchedAt > readAt) continue; // the endpoint answered after this reading
     const i = out.findIndex((b) => b.key === key || (key === 'seven_day' && b.key === 'seven_day_overall'));
     if (i < 0) {
-      out.push({ key, label: METER_LABELS[key], pct: o.pct, resetsAt: o.resetsAt, source: 'statusline', observedAt: o.at });
+      out.push({ key, label: METER_LABELS[key], pct: o.pct, resetsAt: o.resetsAt, source: 'statusline', observedAt: readAt });
       continue;
     }
     const b = out[i];
@@ -5864,20 +6030,39 @@ function mergeMeterObservations(buckets, now, fetchedAt) {
     const newerWindow = b.resetsAt != null && o.resetsAt != null && o.resetsAt > b.resetsAt + METER_WINDOW_SLACK_MS;
     const rolled = b.resetsAt != null && b.resetsAt <= now;
     // A fetch long before this reading doesn't hold it up (an early reset).
-    const outdated = !fetchedAt || o.at - fetchedAt > METER_OBS_FRESH_MS;
-    if (newerWindow || rolled || outdated || o.pct >= b.pct) {
-      out[i] = { ...b, pct: newerWindow || rolled || outdated ? o.pct : Math.max(b.pct, o.pct),
-        resetsAt: o.resetsAt != null ? o.resetsAt : b.resetsAt, source: 'statusline', observedAt: o.at };
+    const outdated = !fetchedAt || readAt - fetchedAt > METER_OBS_FRESH_MS;
+    // A new reading (Anthropic answered a session after this fetch) is the
+    // newest word on the window, a refill included.
+    const newer = o.genuine === true;
+    if (newerWindow || rolled || outdated || newer || o.pct >= b.pct) {
+      out[i] = { ...b, pct: newerWindow || rolled || outdated || newer ? o.pct : Math.max(b.pct, o.pct),
+        resetsAt: o.resetsAt != null ? o.resetsAt : b.resetsAt, source: 'statusline', observedAt: readAt };
     }
   }
   const rank = (k) => (k === 'five_hour' ? 0 : k === 'seven_day' || k === 'seven_day_overall' ? 1 : 2);
   out.sort((a, b) => rank(a.key) - rank(b.key) || a.key.localeCompare(b.key));
   return out;
 }
+// freshKeys (additive) = the windows whose readings are fresh right now, so the
+// dashboard names only those ("Weekly live from Claude Code" on an account
+// with no 5-hour window).
 function meterObservedForPayload(now) {
   const keys = Object.keys(meterObs).filter((k) => meterObs[k] && !(meterObs[k].resetsAt != null && meterObs[k].resetsAt <= now));
   if (!keys.length) return null;
-  return { at: Math.max(...keys.map((k) => meterObs[k].at)), keys, fresh: meterObsFresh(now) };
+  return {
+    at: Math.max(...keys.map((k) => meterObs[k].at)),
+    keys,
+    fresh: meterObsFresh(now),
+    freshKeys: keys.filter((k) => now - meterObs[k].at < METER_OBS_FRESH_MS),
+  };
+}
+// No 5-hour window on this account right now (verified Ultra): the last good
+// fetch said so (metersState.noFiveHour) and nothing since shows one — a fresh
+// status-line five_hour reading (an unverified Ultra account's temporary
+// limit) or a five_hour row wins. Needs a last-good reading to stand on.
+function noFiveHourLimit(merged) {
+  if (!metersEnabled() || metersState.noFiveHour !== true || metersState.lastGoodAt == null) return false;
+  return !(merged || metersState.buckets || []).some((b) => b.key === 'five_hour');
 }
 
 // Other pollers on this machine (hints only, read-only, refreshed at most every
@@ -6005,6 +6190,9 @@ function persistMetersCache() {
     buckets: good ? (metersState.buckets || []).map((b) => ({ key: b.key, label: b.label, pct: b.pct, resetsAt: b.resetsAt })) : [],
   };
   if (throttled) { snap.nextAttemptAt = metersState.nextAttemptAt; snap.streak = meters429Streak; }
+  // The good fetch's "no 5-hour window" verdict (a verified Ultra account):
+  // a restart can't re-derive it, the restore drops rolled rows.
+  if (good && metersState.noFiveHour) snap.noFiveHour = true;
   // Per-process temp name: an old process finishing a fetch while its
   // successor starts must not interleave into one temp file.
   const tmp = f + '.' + process.pid + '.tmp';
@@ -6027,7 +6215,8 @@ function persistMetersCache() {
 function cachedMeterBucket(b) {
   if (!b || typeof b !== 'object' || Array.isArray(b)) return null;
   const key = b.key;
-  if (typeof key !== 'string' || !key || key.length > 160 || HAS_CONTROL.test(key) || METER_KEY_RESERVED.has(key)) return null;
+  if (typeof key !== 'string' || !key || key.length > 160 || HAS_CONTROL.test(key) || METER_KEY_RESERVED.has(key)
+      || METER_NON_WINDOW_KEYS.has(key)) return null;
   if (typeof b.pct !== 'number' || !isFinite(b.pct)) return null;
   let resetsAt = null;
   if (b.resetsAt != null) {
@@ -6103,6 +6292,7 @@ function restoreMetersCache() {
     metersState.buckets = buckets;
     metersState.fetchedAt = fetchedAt;
     metersState.lastGoodAt = fetchedAt;
+    metersState.noFiveHour = j.noFiveHour === true; // strictly a boolean true; anything else = has / unknown
     metersState.status = 'ok';
     metersState.error = buckets.length ? null : 'no usage buckets in response';
     // Next check at the normal cadence from when the reading was taken — or
@@ -7605,6 +7795,10 @@ function statuslineMeterPcts(s) {
     // tooltip still carries the last %).
     if (fh && fh.stale) out.claudeFiveHourStale = true;
     if (wk) out.claudeWeekly = Math.round(wk.pct);
+    // Additive: the account has NO 5-hour window (verified Ultra) — tells the
+    // tray why claudeFiveHour is missing (its icon then follows the weekly %
+    // either way; this only lets the tooltip say "no 5h limit").
+    if (s.meters.noFiveHour) out.claudeNoFiveHour = true;
   }
   if (s.codexMeters && Array.isArray(s.codexMeters.buckets)) {
     const cw = s.codexMeters.buckets.find((b) => b.key === 'codex_secondary' && !b.stale);
@@ -7627,7 +7821,9 @@ function statuslineData() {
     today: { cost: s.today.cost, tokens: s.today.tokens },
     week: { cost: s.week.cost, tokens: s.week.tokens },
     block: (s.currentBlock && s.currentBlock.end > now)
-      ? { cost: s.currentBlock.cost, endsAt: s.currentBlock.end, official: !!s.currentBlock.official }
+      ? { cost: s.currentBlock.cost, endsAt: s.currentBlock.end, official: !!s.currentBlock.official,
+          // Additive: the account has no 5-hour limit — --statusline drops "5h".
+          noLimit: !!s.currentBlock.noLimit }
       : null,
     meters: statuslineMeterPcts(s),
     // The tray polls this feed; when the toggle turns the tray off it sees
@@ -7707,13 +7903,15 @@ function metersForPayload(background) {
   const trayOn = trayDesired !== null ? trayDesired : readConfig().tray === true;
   const bgWindow = trayOn ? TRAY_METERS_MS : BACKGROUND_METERS_MS;
   const bgOk = !background || (Date.now() - (metersState.fetchedAt || 0) >= bgWindow);
-  // Claude Code's status line keeps the 5-hour and weekly meters live: while
-  // its readings are fresh, ask the endpoint only every METERS_OBS_MS.
+  // Claude Code's status line keeps the windows the account has (5-hour and
+  // weekly, or weekly alone without a 5-hour limit) live: while its readings
+  // are fresh, ask the endpoint only every METERS_OBS_MS.
   const obsOk = !meterObsFresh(Date.now()) || Date.now() - (metersState.fetchedAt || 0) >= METERS_OBS_MS;
   if (due && bgOk && obsOk) {
     refreshAccountMeters(null, background ? 'background' : 'dashboard'); // async; next poll picks it up
   }
   const now = Date.now();
+  const merged = mergeMeterObservations(metersState.buckets || [], now, metersState.lastGoodAt);
   return {
     enabled: true,
     status: metersState.status === 'off' ? 'loading' : metersState.status,
@@ -7726,13 +7924,17 @@ function metersForPayload(background) {
     // all a reading restored from meters-cache.json at start-up — and a stale
     // row is skipped by computeAlerts, flagged to the tray / status line
     // (statuslineMeterPcts), dimmed on the dashboard and dropped by the strip.
-    buckets: mergeMeterObservations(metersState.buckets || [], now, metersState.lastGoodAt).map((b) => ({
+    buckets: merged.map((b) => ({
       ...b,
       stale: b.resetsAt != null && b.resetsAt <= now,
       projLeftAtReset: projectedLeftAtReset(b),
     })),
     fetchedAt: metersState.fetchedAt,
     lastGoodAt: metersState.lastGoodAt,
+    // Additive: this account has no 5-hour limit (a verified Ultra account —
+    // Anthropic's endpoint reports only weekly windows). The 5-hour tile, the
+    // status line's "5h", the tray and the strip stop presenting one.
+    noFiveHour: noFiveHourLimit(merged),
     // Additive (2.2): the usage-check journal, Claude Code status-line
     // readings in use, and hints about other pollers after a 429.
     checks: meterChecksForPayload(now),
@@ -8165,11 +8367,15 @@ function trayScript(port) {
     '  if ($st -ne $script:state) { $ni.Icon = $icons[$st]; $script:state = $st }',
     '}',
     // base = meters off / no login / stale / loading; otherwise the live
-    // 5-hour used-% against the dashboard's own alert thresholds.
+    // 5-hour used-% against the dashboard's own alert thresholds. An account
+    // with NO 5-hour window (verified Ultra, support.claude.com/en/articles/17728952)
+    // only has the weekly meter, so the weekly % drives the icon instead —
+    // claudeWeekly is already non-stale in the feed. A stale 5-hour reading
+    // still shows base. if/elseif/else on one line: safe under PS 5.1.
     'function Get-BgState($s) {',
     '  $m = $s.meters',
-    "  if (-not $m -or $m.claudeFiveHour -eq $null -or $m.claudeFiveHourStale) { return 'base' }",
-    '  $p = [double]$m.claudeFiveHour',
+    "  if (-not $m -or $m.claudeFiveHourStale) { return 'base' }",
+    "  if ($m.claudeFiveHour -ne $null) { $p = [double]$m.claudeFiveHour } elseif ($m.claudeWeekly -ne $null) { $p = [double]$m.claudeWeekly } else { return 'base' }",
     '  $w = 80.0; $c = 95.0',
     '  if ($s.trayLevels) { $w = [double]$s.trayLevels.warn; $c = [double]$s.trayLevels.crit }',
     "  if ($p -ge $c) { return 'crit' }",
@@ -8234,6 +8440,9 @@ function trayScript(port) {
     '    $m = $s.meters',
     "    if ($m -and $m.claudeFiveHour -ne $null) { $t = $t + ' - 5h ' + $m.claudeFiveHour + '%' }",
     "    if ($m -and $m.claudeWeekly -ne $null) { $t = $t + ' - wk ' + $m.claudeWeekly + '%' }",
+    // Only when the server KNOWS the account has no 5-hour window (the feed's
+    // additive claudeNoFiveHour) — a merely missing reading says nothing.
+    "    if ($m -and $m.claudeNoFiveHour -and $m.claudeFiveHour -eq $null) { $t = $t + ' (no 5h limit)' }",
     '    if ($t.Length -gt 63) { $t = $t.Substring(0, 63) }',
     '    $ni.Text = $t',
     '    Set-BgState (Get-BgState $s)',
@@ -10038,6 +10247,7 @@ function startServer(port, host, opts) {
           metersState.error = null;
           metersState.fetchedAt = null;
           metersState.lastGoodAt = null;
+          metersState.noFiveHour = false;
           removeMetersCache(); // consent withdrawn: the saved reading goes too
           codexUsageState.status = 'off';
           codexUsageState.stats = null;
@@ -10096,8 +10306,11 @@ function startServer(port, host, opts) {
           let accepted = 0;
           if (!err && body && typeof body === 'object' && metersEnabled()) {
             const now = Date.now();
+            // Additive optional {sid, api}: new reading vs redraw (see the
+            // status-line observations section). The body stays tiny.
+            const kind = meterObservationKind(body);
             for (const key of ['five_hour', 'seven_day']) {
-              if (noteMeterObservation(key, body[key], now)) accepted++;
+              if (noteMeterObservation(key, body[key], now, kind)) accepted++;
             }
             if (accepted) {
               const merged = mergeMeterObservations(metersState.buckets || [], now, metersState.lastGoodAt)
@@ -10408,7 +10621,7 @@ function startServer(port, host, opts) {
         const q = url.parse(req.url, true).query || {};
         const amount = parseFloat(q.amount);
         // amount <= 0 / blank / NaN clears the plan — and the label with it, so
-        // a stale "Max 20x" can never outlive the number it described.
+        // a stale "Ultra" can never outlive the number it described.
         const clearing = !(isFinite(amount) && amount > 0);
         // Anything in range is a plan someone could actually pay for. Outside it
         // is rejected rather than stored: a denormal like 5e-324 passes
@@ -11223,22 +11436,37 @@ function startupCli(mode) {
 // ---------------------------------------------------------------------------
 // EFFORT / MODE HOOK  (`--mode-hook`)
 //
-// Claude Code does NOT write the reasoning effort level to transcripts, and
-// (verified against the installed CLI) does not currently put it in the hook
-// payload either. It DOES persist the level chosen with /effort to settings.json
-// as `effortLevel`. Registered as a SessionStart + UserPromptSubmit hook (see
-// --effort-setup), this subcommand reads that level (plus any payload/env source)
-// and appends changes to the sidecar log that readModes() joins in. Reading
-// settings.json is model-independent, so it captures effort for Fable too.
+// What Claude Code exposes about effort, by version (code.claude.com docs):
+//   - ≥ 2.1.212 it records the level actually sent on EVERY assistant
+//     transcript entry (top-level `effort`) — authoritative, no hook needed;
+//   - ≥ 2.1.133 hook commands get $CLAUDE_EFFORT (and tool-context events an
+//     `effort.level` payload field), set only when the model supports effort;
+//   - before 2.1.251 `/effort` persisted a top-level `effortLevel` in
+//     settings.json; since then it saves per model under
+//     `modelSettings.<canonical id>.effortLevel` (and user settings ignore a
+//     top-level effortLevel for Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2 and
+//     newer). Defaults: Fable 5.2 / Opus 5.5 / Sonnet 5.5 / Haiku 5.5 medium,
+//     Opus 4.7 xhigh, other models high.
+// Registered as a SessionStart + UserPromptSubmit hook (see --effort-setup),
+// this subcommand appends changes to the sidecar log that readModes() joins in
+// — it matters for builds before 2.1.212 (whose transcripts carry no level)
+// and for ULTRACODE, which no transcript records: the prompt keyword, and the
+// `ultracode: true` settings key a session STARTS with (readConfiguredUltracode).
 // It must never disturb a session: always exits 0, prints nothing, swallows
-// every error. Writes ONLY to ~/.burnglass — reads ~/.claude but never writes there.
+// every error. Writes ONLY to ~/.burnglass — reads ~/.claude (and Claude Code's
+// file-based managed policy) but never writes there.
 // ---------------------------------------------------------------------------
 
-// Read the configured reasoning effort (`effortLevel`) from Claude Code's
-// settings, honoring project-local overrides over the user-level file. Purely
-// read-only. Returns a level string (e.g. "max") or null if none is set —
-// which is also the case when the level equals the model default (the /effort
-// picker stores the default as absent).
+// The top-level `effortLevel` from Claude Code's settings, project-local over
+// project over user. Purely read-only; a level string or null. Only for CLIs
+// before 2.1.251, where it was exactly what `/effort` persisted: once ANY of
+// the files has a `modelSettings` object (2.1.251+ only), $CLAUDE_EFFORT and
+// the transcript already carry the real level, and a top-level effortLevel is
+// a stale pre-2.1.251 save or one user settings ignore for the newest models —
+// a settings read could then only paint a wrong chip on an entry that sent no
+// level at all, so it returns null. (Known gap: a 2.1.251+ install that never
+// saved a per-model level, with an old top-level value, on a model without
+// effort support — that entry sent no level either, so nothing real is lost.)
 function readConfiguredEffort(cwd) {
   const files = [];
   if (cwd && typeof cwd === 'string') {
@@ -11246,14 +11474,78 @@ function readConfiguredEffort(cwd) {
     files.push(path.join(cwd, '.claude', 'settings.json'));
   }
   files.push(path.join(claudeDir(), 'settings.json'));
+  let found = null;
   for (const f of files) {
     let j;
     try { j = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (_) { continue; }
-    const v = j && j.effortLevel;
-    if (typeof v === 'string' && v.trim()) return v.trim();
-    if (typeof v === 'number' && isFinite(v)) return String(v);
+    if (!j || typeof j !== 'object') continue;
+    if (j.modelSettings && typeof j.modelSettings === 'object') return null;
+    if (found !== null) continue;
+    const v = j.effortLevel;
+    if (typeof v === 'string' && v.trim()) found = v.trim();
+    else if (typeof v === 'number' && isFinite(v)) found = String(v);
+  }
+  return found;
+}
+
+// Claude Code's file-based managed policy: managed-settings.json in the system
+// directory, then every *.json in the managed-settings.d/ beside it, merged in
+// alphabetical order (code.claude.com/docs/en/managed-settings). Read-only.
+// MDM profiles, the registry and server-managed settings are not visible here.
+// BURNGLASS_CLAUDE_MANAGED_SETTINGS (= PULSE_…) points at another file: a test
+// hook, so the suites never read a real C:\Program Files policy.
+function claudeManagedSettingsFile() {
+  const o = envv('CLAUDE_MANAGED_SETTINGS');
+  if (o) return o;
+  if (process.platform === 'win32') return path.join(process.env.ProgramFiles || 'C:\\Program Files', 'ClaudeCode', 'managed-settings.json');
+  if (process.platform === 'darwin') return '/Library/Application Support/ClaudeCode/managed-settings.json';
+  return '/etc/claude-code/managed-settings.json';
+}
+function readClaudeManagedSettings() {
+  const out = [];
+  const file = claudeManagedSettingsFile();
+  const read = (f) => { try { const j = JSON.parse(fs.readFileSync(f, 'utf8')); if (j && typeof j === 'object' && !Array.isArray(j)) out.push(j); } catch (_) {} };
+  read(file);
+  try {
+    const dir = path.join(path.dirname(file), 'managed-settings.d');
+    for (const n of fs.readdirSync(dir).filter((x) => x.endsWith('.json') && !x.startsWith('.')).sort().slice(0, 64)) read(path.join(dir, n));
+  } catch (_) { /* no drop-ins */ }
+  return out; // later entries win
+}
+// A boolean settings key as Claude Code resolves it: managed > project local >
+// shared project > user (the --settings level is invisible here). null = unset.
+function readClaudeSettingBool(cwd, key) {
+  const managed = readClaudeManagedSettings();
+  for (let i = managed.length - 1; i >= 0; i--) if (typeof managed[i][key] === 'boolean') return managed[i][key];
+  const files = [];
+  if (cwd && typeof cwd === 'string') files.push(path.join(cwd, '.claude', 'settings.local.json'), path.join(cwd, '.claude', 'settings.json'));
+  files.push(path.join(claudeDir(), 'settings.json'));
+  for (const f of files) {
+    let j;
+    try { j = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (_) { continue; }
+    if (j && typeof j[key] === 'boolean') return j[key];
   }
   return null;
+}
+// Models without `xhigh` effort (Opus / Sonnet 4.6 and older, Haiku 4.5,
+// Claude 3): ultracode is unavailable on them (model-config: "Ultracode is
+// unavailable when … the model doesn't support xhigh effort"). Unknown and
+// newer models are assumed to support it.
+const NO_XHIGH_MODEL_RE = /^claude-(?:3|(?:opus|sonnet|haiku)-4(?:-[0-6])?(?:-\d{8})?$)/;
+// Does a session start with ultracode on because of the `ultracode: true`
+// settings key? Best effort: it also needs dynamic workflows (not turned off by
+// `disableWorkflows` or CLAUDE_CODE_DISABLE_WORKFLOWS — the /config toggle and
+// a Pro plan's opt-in are invisible here) and a model with xhigh. Claude Code
+// "reads this key but never writes it". `--effort ultracode`, `--settings`,
+// SDK applyFlagSettings and MDM / server-managed policy stay invisible.
+function readConfiguredUltracode(cwd, model) {
+  if (readClaudeSettingBool(cwd, 'ultracode') !== true) return false;
+  if (readClaudeSettingBool(cwd, 'disableWorkflows') === true) return false;
+  const dw = String(process.env.CLAUDE_CODE_DISABLE_WORKFLOWS || '').trim().toLowerCase();
+  if (dw && dw !== '0' && dw !== 'false') return false;
+  const m = canonicalClaudeModel(String(model || '').replace(/\[[^\]]*\]$/, '').trim().toLowerCase());
+  if (m && NO_XHIGH_MODEL_RE.test(m)) return false;
+  return true;
 }
 
 function runModeHook() {
@@ -11267,30 +11559,44 @@ function runModeHook() {
     if (!sessionId) return;
 
     // Where the effort level comes from, in priority order:
-    //   1. p.effort.level / p.effort — the hook payload field. NOTE: current
-    //      Claude Code (verified against 2.1.x) does NOT put effort in the hook
-    //      payload; this is future-proofing for versions/docs that do.
-    //   2. CLAUDE_CODE_EFFORT_LEVEL / CLAUDE_EFFORT — env, if the CLI exports it.
-    //   3. settings.json `effortLevel` — the value the /effort picker persists.
-    //      This is the reliable source TODAY and is model-independent, so it is
-    //      what makes Fable (and every other model) show real effort. Caveat:
-    //      the picker only writes effortLevel when it differs from the model's
-    //      default (default "high" is stored as absent), so a session left at
-    //      the default has no explicit level to record.
-    // Recorded verbatim so any future level name is preserved.
+    //   1. p.effort.level / p.effort — the hook payload (tool-context events;
+    //      SessionStart / UserPromptSubmit carry none today);
+    //   2. $CLAUDE_EFFORT — the level Claude Code RESOLVED for this session
+    //      (≥ 2.1.133, set only when the model supports effort);
+    //   3. $CLAUDE_CODE_EFFORT_LEVEL — the user's raw request, which a cap or
+    //      an unsupported level can change, so it comes after the resolved one;
+    //   4. the settings fallback (readConfiguredEffort) — only when none of
+    //      the above named anything.
+    // A named non-level (auto / unset / default …: no level is sent) records
+    // NOTHING and never falls back to settings — written verbatim it painted an
+    // "auto" chip and effort-spend bucket on every entry of such a session.
+    // Any other value is recorded verbatim, so a future level name survives.
     let effort = null;
-    if (p.effort && typeof p.effort === 'object' && p.effort.level) effort = String(p.effort.level);
-    else if (typeof p.effort === 'string') effort = p.effort;
-    else if (process.env.CLAUDE_CODE_EFFORT_LEVEL) effort = String(process.env.CLAUDE_CODE_EFFORT_LEVEL);
-    else if (process.env.CLAUDE_EFFORT) effort = String(process.env.CLAUDE_EFFORT);
+    const pe = p.effort && typeof p.effort === 'object' ? p.effort.level : p.effort;
+    let named = null;
+    for (const c of [pe, process.env.CLAUDE_EFFORT, process.env.CLAUDE_CODE_EFFORT_LEVEL]) {
+      if ((typeof c === 'string' && c.trim()) || (typeof c === 'number' && isFinite(c))) { named = String(c).trim(); break; }
+    }
+    if (named !== null) effort = NON_EFFORT_LEVELS.has(named.toLowerCase()) ? null : named;
     else effort = readConfiguredEffort(p.cwd);
 
     const prompt = typeof p.prompt === 'string' ? p.prompt : '';
-    const ultracode = /\bultracode\b/i.test(prompt) || /^ultracode$/i.test(effort || '');
+    // The `ultracode: true` settings key applies when a session STARTS — only
+    // source "startup" (a new session). Not "compact" (the same live session,
+    // where an `/effort ultracode off` must stay off) and not "resume", where
+    // Claude Code keeps a session's earlier off (2.1.314 fixed background and
+    // cloud sessions turning it back on at their next start); clear / fork are
+    // unverified and left out.
+    const ucSetting = p.hook_event_name === 'SessionStart' && p.source === 'startup'
+      && readConfiguredUltracode(p.cwd, p.model);
+    const ultracode = ucSetting || /\bultracode\b/i.test(prompt) || /^ultracode$/i.test(effort || '');
     if (!effort && !ultracode) return;
 
     const rec = { ts: Date.now(), sessionId, event: p.hook_event_name || '', effort: effort || null };
     if (ultracode) rec.ultracode = true;
+    // Marks a session whose ULTRA came from the settings key: its later
+    // snapshots' ultracode:false is an absence, not an "off" (mergeModes).
+    if (ucSetting) rec.ultracodeSetting = true;
     if (p.model) rec.model = String(p.model);
 
     const file = modesFilePath();
@@ -11328,11 +11634,12 @@ function effortSetup() {
   const settingsPath = path.join(claudeDir(), 'settings.json');
   console.log('\nBurnglass — effort logging setup');
   console.log('─'.repeat(64));
-  console.log('Burnglass already reads `/effort <level>` commands straight from your');
-  console.log('session transcripts — that needs NO setup and works retroactively.');
-  console.log('This optional hook covers the one remaining case: an effort level');
-  console.log('persisted in settings.json (applied across sessions) rather than');
-  console.log('set per-session with /effort.');
+  console.log('Claude Code 2.1.212 and newer records the effort level on every');
+  console.log('message, and Burnglass reads it (and `/effort` commands) straight from');
+  console.log('your transcripts — that needs NO setup and works retroactively.');
+  console.log('This optional hook covers what transcripts never show: the level on');
+  console.log('Claude Code builds before 2.1.212, and a session that starts with');
+  console.log('ultracode on because a settings file has "ultracode": true.');
   console.log('');
   printExistingIntegration('effort-hook', cmdValue);
   console.log(`1. Open:  ${settingsPath}`);
@@ -11347,10 +11654,9 @@ function effortSetup() {
   console.log('   and Burnglass picks it up automatically (nothing is ever written');
   console.log('   under ~/.claude by Burnglass).');
   console.log('');
-  console.log('Note: /effort only stores a level when it differs from the model');
-  console.log('default, so a session left at the default has no explicit level to');
-  console.log('record and shows no effort chip. Pick a non-default level (or type');
-  console.log('"ultracode") and it appears.');
+  console.log('Note: ultracode started by `--effort ultracode`, `--settings`, an SDK');
+  console.log('request or an MDM / server-managed policy leaves no trace Burnglass can');
+  console.log('read; typing "ultracode" in a prompt or `/effort ultracode` always shows.');
   console.log('');
 }
 
@@ -11391,7 +11697,14 @@ function slHttpGetJson(url, timeoutMs, cb, maxBytes) {
 }
 
 // Claude Code's stdin `rate_limits` → the body for POST /api/meters/observe
-// (only well-formed 5-hour / weekly entries), or null.
+// (only well-formed 5-hour / weekly entries), or null. Claude Code sends
+// rate_limits only to claude.ai Pro / Max / Ultra subscribers (or behind a
+// Claude apps gateway, which carries `spend_limit` instead — shown by
+// formatStatusline, never forwarded), only after a session's first API reply,
+// and each window may be absent on its own (code.claude.com/docs/en/statusline).
+// Two additive tags let the server tell a NEW reading from a redraw:
+//   sid = the first 16 hex of sha256(session_id) — the raw id never leaves here;
+//   api = cost.total_api_duration_ms, which grows with every API reply.
 function statuslineObservations(ctx) {
   const rl = ctx && ctx.rate_limits;
   if (!rl || typeof rl !== 'object') return null;
@@ -11402,7 +11715,14 @@ function statuslineObservations(ctx) {
       out[k] = { used_percentage: v.used_percentage, resets_at: typeof v.resets_at === 'number' ? v.resets_at : null };
     }
   }
-  return Object.keys(out).length ? out : null;
+  if (!Object.keys(out).length) return null;
+  const sid = ctx.session_id;
+  const api = ctx.cost && typeof ctx.cost === 'object' ? Number(ctx.cost.total_api_duration_ms) : NaN;
+  if (typeof sid === 'string' && sid && sid.length <= 200 && isFinite(api) && api >= 0) {
+    out.sid = crypto.createHash('sha256').update(sid).digest('hex').slice(0, 16);
+    out.api = api;
+  }
+  return out;
 }
 function slHttpPostJson(url, body, timeoutMs, cb) {
   let done = false;
@@ -11447,7 +11767,9 @@ function formatStatusline(ctx, data) {
 
   if (data && data.today) {
     seg.push(dim('today ') + bold(fmtMoney(data.today.cost, data.currency)));
-    if (data.block) {
+    // No "5h" on an account without a 5-hour limit (verified Ultra): the block
+    // there is only a local grouping, and a countdown would read as a limit.
+    if (data.block && !data.block.noLimit) {
       const left = data.block.endsAt - Date.now();
       seg.push(dim('5h ') + bold(fmtMoney(data.block.cost, data.currency)) + (left > 0 ? dim(' ' + slDur(left)) : ''));
     }
@@ -11462,6 +11784,26 @@ function formatStatusline(ctx, data) {
   if (wk != null) seg.push(dim('wk ') + heat(wk)(wk + '%'));
   if (data && data.meters && typeof data.meters.codexWeekly === 'number') {
     seg.push(dim('cx ') + heat(data.meters.codexWeekly)(data.meters.codexWeekly + '%'));
+  }
+
+  // Claude apps gateway spend limit (Claude Code >= 2.1.251): rate_limits.spend_limit =
+  // {used_percentage 0-100 (above 100 once over), resets_at unix s, and optionally
+  // used_usd / limit_usd / period}. The dollar fields need >= 2.1.284 on both sides,
+  // can lag about 5 min and may be absent; used_usd is the gateway's own estimate,
+  // not a bill (code.claude.com/docs/en/statusline#spend-limit-fields). Read from
+  // stdin only — never sent to the server, never in any $ total — and `period` is
+  // an enum whitelist, so raw stdin text never reaches the terminal.
+  const sl = ctx.rate_limits && typeof ctx.rate_limits === 'object' ? ctx.rate_limits.spend_limit : null;
+  if (sl && typeof sl === 'object' && typeof sl.used_percentage === 'number' && isFinite(sl.used_percentage)
+      && sl.used_percentage >= 0 && !(typeof sl.resets_at === 'number' && sl.resets_at * 1000 <= Date.now())) {
+    const p = Math.round(sl.used_percentage);
+    const fin = (v) => typeof v === 'number' && isFinite(v);
+    const usd = fin(sl.used_usd) && sl.used_usd >= 0 && fin(sl.limit_usd) && sl.limit_usd > 0;
+    const PERIODS = { daily: ' day', weekly: ' week', monthly: ' month' };
+    const per = typeof sl.period === 'string' && Object.prototype.hasOwnProperty.call(PERIODS, sl.period) ? PERIODS[sl.period] : '';
+    const cur = data && data.currency;
+    seg.push(dim('spend ') + heat(p)(usd ? fmtMoney(sl.used_usd, cur) + '/' + fmtMoney(sl.limit_usd, cur) : p + '%')
+      + (usd && per ? dim(per) : ''));
   }
 
   return seg.join(noColor ? ' · ' : dim(' · '));
@@ -11555,8 +11897,13 @@ function summaryLines(s) {
   const cx = (s.codexMeters && Array.isArray(s.codexMeters.buckets) ? s.codexMeters.buckets : [])
     .find((b) => b.key === 'codex_secondary' && !b.stale);
   if (cx) meterRows.push(['codex wk', cx]);
-  if (meterRows.length) {
+  // An account with no 5-hour limit (verified Ultra) says so instead of
+  // silently leaving the row out (additive meters.noFiveHour; an older server
+  // never sends it).
+  const noFive = !fh && !!(s.meters && s.meters.enabled && s.meters.noFiveHour);
+  if (meterRows.length || noFive) {
     out.push('');
+    if (noFive) row('5h', dim('none'.padStart(9)), 'no 5-hour limit on this account');
     for (const [label, b] of meterRows) {
       const pct = Math.round(b.pct || 0);
       const left = b.resetsAt && b.resetsAt > Date.now() ? 'resets in ' + slDur(b.resetsAt - Date.now()) : '';
@@ -11571,7 +11918,11 @@ function summaryLines(s) {
     // Re-strip on render: the label is printed outside the colour gate, so a
     // control character stored by an older Pulse must not reach the terminal.
     const plabel = pv.label ? stripControl(pv.label) : '';
-    row('plan', bold(mult), (plabel ? plabel + ' · ' : '') + fmtMoney(pv.cost, cur) + '/mo vs ' + fmtMoney(pv.spend30, cur) + ' in 30 days');
+    // Claude fast mode is in the 30-day spend but a Claude subscription pays it
+    // from usage credits, not the plan (additive fastCredits30).
+    const fastTail = typeof pv.fastCredits30 === 'number' && pv.fastCredits30 > 0
+      ? ' (incl. ' + fmtMoney(pv.fastCredits30, cur) + ' Claude fast mode, billed to usage credits)' : '';
+    row('plan', bold(mult), (plabel ? plabel + ' · ' : '') + fmtMoney(pv.cost, cur) + '/mo vs ' + fmtMoney(pv.spend30, cur) + ' in 30 days' + fastTail);
   }
 
   const byModel = (p30 && p30.byModel) || {};
@@ -11977,4 +12328,5 @@ module.exports = {
   parseFile, parseEffortArgs, parseEffortStdout, mergeModes, annotateModes, discordIpcCandidates,
   fmtMoney, parseEcbXml, currencyInfo, usableCurrency, statusLineToolName,
   sqliteOpen, sqliteTable, pbFields, parseAntigravityFile, antigravityModel,
+  readConfiguredUltracode, readConfiguredEffort, readModes, formatStatusline, statuslineObservations,
 };

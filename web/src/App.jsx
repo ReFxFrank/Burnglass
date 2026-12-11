@@ -782,7 +782,7 @@ function Footer({ data }) {
       <div>
         <p>
           <b>Costs are estimates</b> at each provider’s API list prices (or the cost an agent recorded itself). On a Pro,
-          Max or ChatGPT plan they show relative usage, not a bill.{' '}
+          Max, Ultra or ChatGPT plan they show relative usage, not a bill.{' '}
           {viewOnly ? (
             <>
               {BRAND} runs on your PC and reads your agents’ {logs}. Usage data stays on your PC; paired phones on your
