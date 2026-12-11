@@ -39,7 +39,7 @@ import './Breakdown.css';
 // Effort buckets in display order. Unknown recorded levels (a future level the
 // UI has no name for) slot in before ultracode so they are never dropped.
 const EFFORT_ORDER = [...EFFORT_LEVELS, 'ultracode', 'default'];
-const HIGH_OR_ABOVE = new Set(['high', 'xhigh', 'max', 'ultracode']);
+const HIGH_OR_ABOVE = new Set(['high', 'xhigh', 'max', 'ultra', 'ultracode']);
 const effortColor = (k) => EFFORT_RAMP[k] || EFFORT_RAMP.default;
 
 // Share of a total as text: 39.7% · 0.31% (two decimals under 1%) · 0%.
@@ -130,6 +130,9 @@ function ModelTable({ period }) {
   const max = rows.length ? Math.max(...rows.map((r) => r.cost)) : 0;
   const [shown, toggle] = useClamp(rows, phone ? 5 : 8, 'models');
   const hasMinimal = rows.some((r) => r.efforts && r.efforts.minimal > 0);
+  // Codex's "ultra" earns a legend entry only where a row recorded it (like
+  // minimal), so a Claude-only dashboard keeps the familiar legend.
+  const hasUltra = rows.some((r) => r.efforts && r.efforts.ultra > 0);
   // the legend only earns its place when some row carries a recorded level
   const anyEffort = rows.some((r) => r.ultracode > 0 || Object.values(r.efforts || {}).some((n) => n > 0));
 
@@ -184,7 +187,7 @@ function ModelTable({ period }) {
       </div>
       {toggle}
       {anyEffort ? <div className="eff-key" aria-hidden="true">
-        {(hasMinimal ? EFFORT_LEVELS : EFFORT_LEVELS.filter((k) => k !== 'minimal')).map((k) => (
+        {EFFORT_LEVELS.filter((k) => (k !== 'minimal' || hasMinimal) && (k !== 'ultra' || hasUltra)).map((k) => (
           <span key={k}><i style={{ backgroundColor: effortColor(k) }} />{effortLabel(k)}</span>
         ))}
         <span><i className="hatch" style={{ backgroundColor: effortColor('ultracode') }} />Ultracode</span>

@@ -251,14 +251,17 @@ export function Signal({ level }) {
   );
 }
 // Effort level as signal + text ("▮▮▯▯▯ Medium"); ultracode adds a spark.
+// Codex's "ultra" is a real LEVEL above max — five bars and the same emphasis,
+// but its own name and no spark: it is NOT Claude Code's ultracode flag.
 export function EffortLabel({ level, className }) {
   const lv = level || 'default';
-  const ultra = lv === 'ultracode' || lv === 'ultra';
+  const ultracode = lv === 'ultracode';
+  const top = ultracode || lv === 'ultra';
   return (
-    <span className={cx('efflab', ultra && 'ultra', className)}>
-      <Signal level={ultra ? 'ultracode' : lv} />
-      {effortLabel(ultra ? 'ultracode' : lv)}
-      {ultra ? <Icon name="spark" size={12} className="ustar" /> : null}
+    <span className={cx('efflab', top && 'ultra', className)}>
+      <Signal level={lv} />
+      {effortLabel(lv)}
+      {ultracode ? <Icon name="spark" size={12} className="ustar" /> : null}
     </span>
   );
 }

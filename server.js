@@ -1169,16 +1169,18 @@ function standardCostForEntry(e) {
 
 // ---------------------------------------------------------------------------
 // OPENAI / CODEX PRICING
-// $/MTok at OpenAI API list prices (platform.openai.com/pricing). On a
-// ChatGPT Plus/Pro subscription these are relative-usage estimates, exactly
-// like the Claude table above. Cached input bills at ~10% of the input price
-// for the gpt-5 family; output prices include reasoning tokens.
+// $/MTok at OpenAI API list prices (developers.openai.com/api/docs/pricing).
+// On a ChatGPT Plus/Pro subscription these are relative-usage estimates,
+// exactly like the Claude table above. Cached input bills at ~10% of the input
+// price for the gpt-5 family (5% on GPT-6.1 / 6.2 / 6.3); output prices
+// include reasoning tokens.
 // ---------------------------------------------------------------------------
 // Each row: { input, output, cachedInput } in $/MTok. cachedInput is the
 // published cached-input rate for that model (it is NOT a fixed fraction of
-// input across the lineup: 10% for gpt-5 family, 25% for o3/o4-mini/gpt-4.1,
-// 50% for gpt-4o/o3-mini; models without cache discounts bill cached at full
-// input price). Rows without cachedInput default to 10% of input.
+// input across the lineup: 5% for GPT-6.1 / 6.2 / 6.3, 10% for the gpt-5
+// family and GPT-6, 25% for o3/o4-mini/gpt-4.1, 50% for gpt-4o/o3-mini; models
+// without cache discounts bill cached at full input price). Rows without
+// cachedInput default to 10% of input.
 //   longContext: true — the model has a >272K-input tier: a request whose
 //   prompt (uncached + cached input) exceeds OPENAI_LONG_CONTEXT_TOKENS bills
 //   the WHOLE request at 2× input/cached and 1.5× output (every such model
@@ -1186,28 +1188,67 @@ function standardCostForEntry(e) {
 //   history: [{ until, ...price }] — OLDER prices, each in force through its
 //   `until` (inclusive, entry-local date); an entry dated before a price cut
 //   keeps the rate it was actually billed at (priceStep). Ascending by until.
-//   fastMult — the row's published Fast-mode (service_tier "priority")
-//   multiplier on EVERY rate. Not uniform: 2× for the GPT-6.1 / 6 / 5.6
-//   families, 5.4, 5.3-codex, 5.2, 5.1, 5; 2.5× for gpt-5.5; 1.8× gpt-5-mini. No fastMult = no
-//   published Fast price (a "fast" entry then prices at standard).
+//   A step may restate only the fields that differed (the GPT-6.2 Ultrafast
+//   promo step sets just ultrafastMult) — priceStep spreads it over the row.
+//   fastMult — the row's published Fast-mode (service_tier "priority"; OpenAI
+//   renamed Priority processing to "Fast" on 2026-07-30) multiplier on EVERY
+//   rate. Not uniform: 2× for the GPT-6.3 / 6.2 / 6.1 / 6 / 5.6 families, the
+//   Healthcare configs, 5.4, 5.3-codex, 5.2, 5.1, 5; 2.5× for gpt-5.5; 1.8×
+//   gpt-5-mini; 1.75× gpt-4.1 / 4.1-mini; 1.7× gpt-4o; 5/3× gpt-4o-mini. No
+//   fastMult = no published Fast price (a "fast" entry then prices at standard).
 //   ultrafastMult — the published Ultrafast multiplier (service_tier
-//   "ultrafast", 2026-09-29: GPT-6 Astra only, 6× every rate). An ultrafast
-//   entry on a row without one prices standard, like fast without fastMult.
-//   cacheWriteMult — rows with a PUBLISHED cache-write price (1.25× input:
-//   GPT-6.1 Sol, GPT-6 Astra/Sol/Luna, the 5.6 family, 5.6-cyber). Without it,
-//   cache-write tokens bill as plain input (older models have no surcharge).
+//   "ultrafast"): 6× every rate on GPT-6 Astra (2026-09-29) and GPT-6.1 Sol
+//   (2026-10-08). GPT-6.2 Astra/Sol (2026-11-17) carry the 6× list rate plus a
+//   dated step at the 3× launch promotion through 2027-02-28 Pacific time. An
+//   ultrafast entry on a row without one prices standard, like fast without
+//   fastMult (GPT-6.3 Astra, 6.1 Terra, 6 Sol/Luna/Cyber have no Ultrafast).
+//   cacheWriteMult — rows with a PUBLISHED cache-write price (1.25× input for
+//   the 30-minute write: GPT-6.3 Astra, GPT-6.2 Astra/Sol, GPT-6.1 Sol/Terra,
+//   GPT-6 Astra/Sol/Luna/Cyber, the 5.6 family, 5.6-cyber, the GPT-6.2
+//   Law/Healthcare configs, GPT-6 Rosalind). Without it, cache-write tokens
+//   bill as plain input (older models have no surcharge). OpenAI also sells a
+//   12-hour cache write at 2.5× input (2026-10-20); a rollout doesn't say which
+//   retention a write used, so every write bills at the 30-minute rate.
 //   history steps may use `untilMs` (an EXCLUSIVE UTC instant) instead of
-//   `until` — for providers that change prices mid-day (DeepSeek).
+//   `until` — for providers that change prices mid-day (DeepSeek), and for a
+//   change OpenAI dates in Pacific time (the GPT-6.2 Ultrafast promo end).
 //   tod: 'deepseek' — half price off-peak (timeOfDayPrice).
-// Verified 2026-09-06, rows added/extended 2026-09-24 and 2026-09-29 against
-// the developers.openai.com pricing page (Standard / Fast / Ultrafast /
-// Daybreak tables).
+// Verified 2026-09-06, rows added/extended 2026-09-24 and 2026-09-29, and
+// re-verified 2026-12-11 against the developers.openai.com pricing page
+// (Standard / Fast / Ultrafast / Specialized tables), the model pages, the API
+// changelog and the deprecations page. Not modelled: Batch, Flex, the
+// regional-processing uplift, the 12-hour cache write, the Responses-API
+// background completion windows (beta 2026-11-17: 2 h = −30%, 8 h = −40% on
+// GPT-6.2 Astra/Sol, GPT-6.1 Terra, GPT-6 Luna), and Codex's rule that GPT-6.1
+// Sol usage drawn from a SUBSCRIPTION has no long-context surcharge —
+// Burnglass prices every row at API list, so a >272K 6.1 Sol turn still
+// shows 2×/1.5×.
 const GPT56_SOL = {
-  // Cut 2026-08-21 from $5/$30 — "promotional pricing available at least
-  // through November 21, 2026": re-check then; if it reverts, add a step.
-  input: 4, output: 20, cachedInput: 0.4, longContext: true, fastMult: 2, cacheWriteMult: 1.25,
-  history: [{ until: '2026-08-20', input: 5, output: 30, cachedInput: 0.5 }],
+  // List price $5/$30 (cached $0.50). OpenAI ran a $4/$20 (cached $0.40)
+  // promotion from 2026-08-21 (API changelog: "at least through November 21,
+  // 2026"); its rate card later said only that the promotion "has now ended",
+  // and the pricing + model pages list $5/$30 again (re-verified 2026-12-11).
+  // OpenAI never published the exact last promo day: the 2026-11-30 end below
+  // rests on third-party trackers quoting OpenAI's pricing page ("available
+  // until November 30, 2026"), so entries from 2026-12-01 bill $5/$30. Both
+  // steps stay — without the first, pre-promo entries would fall into the $4
+  // step.
+  input: 5, output: 30, cachedInput: 0.5, longContext: true, fastMult: 2, cacheWriteMult: 1.25,
+  history: [
+    { until: '2026-08-20', input: 5, output: 30, cachedInput: 0.5 },
+    { until: '2026-11-30', input: 4, output: 20, cachedInput: 0.4 },
+  ],
 };
+// GPT-5.5 Cyber (Trusted Access / Daybreak): its API id is
+// "gpt-5.5-cyber-preview" (pricing page). No cache-write or long-context
+// price and no Fast row are published. Deprecated 2026-11-05, shuts down
+// 2027-02-01. The bare "gpt-5.5-cyber" key stays for history (same object).
+const GPT55_CYBER = { input: 12.5, output: 75, cachedInput: 1.25 };
+// GPT-6.2 Ultrafast: 3× the Standard rate "through February 28, 2027", 6×
+// "starting March 1, 2027 (Pacific time)" = 2027-03-01 00:00 PST = 08:00Z
+// (US daylight time starts 2027-03-14). The rows hold the 6× list rate; this
+// EXCLUSIVE untilMs step is the promo. Re-check 2027-03-01.
+const GPT62_ULTRAFAST_PROMO = { untilMs: Date.parse('2027-03-01T08:00:00Z'), ultrafastMult: 3 };
 // DeepSeek through Codex (a `model_provider` with wire_api "responses",
 // Codex ≥ 0.144): same prices as the Claude-path rows, OpenAI row shape.
 const DSO_FLASH = { input: 0.30, output: 1.20, cachedInput: 0.006, tod: 'deepseek' };
@@ -1216,10 +1257,30 @@ const DSO_V4_FLASH = { ...DSO_FLASH, history: [
   { untilMs: Date.parse('2026-09-10T04:00:00Z'), input: 0.44, output: 1.32, cachedInput: 0.014 },
 ] };
 const PRICING_OPENAI = {
-  // GPT-6.1 Sol (2026-09-29) — Codex's bundled default since 0.159.1. Cached
-  // input is 5% of input (not the family's 10%). Unlike GPT-6 Sol/Luna, its
+  // GPT-6.3 Astra (API changelog 2026-12-11). GPT-6.2 Astra's Standard rates:
+  // cached 5%, 30-minute write $10 (1.25×), >272K tier $16/$60, Fast 2×. Its
+  // model page says it does NOT support Ultrafast, so no ultrafastMult. On
+  // Codex's main-branch catalog (top priority) but in no release yet (0.177.1).
+  'gpt-6.3-astra':      { input: 8,    output: 40,  cachedInput: 0.4, longContext: true, fastMult: 2, cacheWriteMult: 1.25 },
+  // GPT-6.2 Astra + Sol (2026-11-17). Sol is Codex's default catalog selection
+  // since CLI 0.171.0 (2026-11-20); both catalog entries have no default
+  // service tier, so new sessions run Standard. Cached input 5%, 30-minute
+  // write 1.25×, >272K tier, Fast 2×. Ultrafast = 6× list with the 3× launch
+  // promo as a dated step (GPT62_ULTRAFAST_PROMO).
+  'gpt-6.2-astra':      { input: 8,    output: 40,  cachedInput: 0.4, longContext: true, fastMult: 2, ultrafastMult: 6, cacheWriteMult: 1.25,
+                          history: [GPT62_ULTRAFAST_PROMO] },
+  'gpt-6.2-sol':        { input: 2,    output: 10,  cachedInput: 0.1, longContext: true, fastMult: 2, ultrafastMult: 6, cacheWriteMult: 1.25,
+                          history: [GPT62_ULTRAFAST_PROMO] },
+  // GPT-6.1 Sol (2026-09-29) — Codex's bundled default from 0.159.1 until CLI
+  // 0.171.0 made GPT-6.2 Sol the default. Cached input is 5% of input (not
+  // the family's 10%). Like 6.2 and 6.1 Terra (unlike GPT-6 Sol/Luna) its
   // catalog entry has no default service tier, so new sessions run Standard.
-  'gpt-6.1-sol':        { input: 2,    output: 10,  cachedInput: 0.1, longContext: true, fastMult: 2, cacheWriteMult: 1.25 },
+  // Ultrafast (Responses API, 2026-10-08) = 6× every Standard rate; no step —
+  // the tier didn't exist for it before.
+  'gpt-6.1-sol':        { input: 2,    output: 10,  cachedInput: 0.1, longContext: true, fastMult: 2, ultrafastMult: 6, cacheWriteMult: 1.25 },
+  // GPT-6.1 Terra (2026-10-26). Cached 5%, 30-minute write 1.25×, >272K tier,
+  // Fast 2×; no Ultrafast price is published.
+  'gpt-6.1-terra':      { input: 1,    output: 5,   cachedInput: 0.05, longContext: true, fastMult: 2, cacheWriteMult: 1.25 },
   // GPT-6 Astra (2026-09-03) — Codex's bundled default from 0.153.4
   // (2026-09-04) until 0.159.1. "-wm" is Codex's undocumented daybreak variant
   // of the same model (codex-rs daybreak.rs maps both ids to Astra) — priced
@@ -1232,30 +1293,63 @@ const PRICING_OPENAI = {
   'gpt-6-sol':          { input: 2,    output: 10,  cachedInput: 0.2, longContext: true, fastMult: 2, cacheWriteMult: 1.25 },
   'gpt-6-luna':         { input: 0.1,  output: 0.5, cachedInput: 0.01, longContext: true, fastMult: 2, cacheWriteMult: 1.25 },
   // GPT-5.6 family (GA 2026-07-09). Terra and Luna were cut 2026-07-30 (−20% /
-  // −80%); Sol on 2026-08-21. Bare "gpt-5.6" is an OFFICIAL alias for Sol
-  // (model page, API changelog, models overview) — same row object.
+  // −80%); Sol ran a $4/$20 promotion 2026-08-21..2026-11-30 (GPT56_SOL).
+  // Bare "gpt-5.6" is an OFFICIAL alias for Sol (model page, API changelog,
+  // models overview) — same row object. Codex dropped 5.6 Sol and Terra from
+  // its picker for most users on 2026-12-02 and, from 2026-12-23, switches an
+  // affected thread at its next message (Sol → GPT-6.2 Sol, Terra → GPT-6.1
+  // Terra). The rows stay for history.
   'gpt-5.6-sol':        GPT56_SOL,
   'gpt-5.6':            GPT56_SOL,
   'gpt-5.6-terra':      { input: 2,    output: 12,  cachedInput: 0.2, longContext: true, fastMult: 2, cacheWriteMult: 1.25,
                           history: [{ until: '2026-07-29', input: 2.5, output: 15, cachedInput: 0.25 }] },
   'gpt-5.6-luna':       { input: 0.2,  output: 1.2, cachedInput: 0.02, longContext: true, fastMult: 2, cacheWriteMult: 1.25,
                           history: [{ until: '2026-07-29', input: 1, output: 6, cachedInput: 0.1 }] },
+  // Specialized models (pricing page "Specialized models" table).
+  // GPT-6 Cyber (2026-11-05; Daybreak Red with per-model approval; API +
+  // Codex). 1.05M window / 922K max input, so it HAS the >272K tier ($40/$150,
+  // cached $4); 30-minute write $25 (1.25×). Fast and Ultrafast are not
+  // supported.
+  'gpt-6-cyber':        { input: 20,   output: 100, cachedInput: 2, longContext: true, cacheWriteMult: 1.25 },
   // Cyber (Daybreak Red, separately provisioned; Responses API only; 400K
   // window with a 272K max input, so no long-context tier; no fast mode).
   'gpt-5.6-cyber':      { input: 12.5, output: 75,  cachedInput: 1.25, cacheWriteMult: 1.25 },
   // Daybreak aliases (2026-08-07) — follow the underlying model's price; they
   // point at 5.6-sol / 5.6-cyber today (Blue shares Sol's DATED row object).
+  // Both are marked Deprecated (no shutdown date yet).
   'gpt-daybreak-blue-latest': GPT56_SOL,
   'gpt-daybreak-red-latest':  { input: 12.5, output: 75, cachedInput: 1.25, cacheWriteMult: 1.25 },
-  'gpt-5.5-cyber':      { input: 12.5, output: 75,  cachedInput: 1.25 },
-  'gpt-5.5-pro':        { input: 30,   output: 180, cachedInput: 30 },
+  'gpt-5.5-cyber-preview': GPT55_CYBER,
+  'gpt-5.5-cyber':      GPT55_CYBER,
+  // Law / Healthcare configurations and GPT-6 Rosalind (life sciences,
+  // 2026-10-30, trusted access). PROMOTIONAL prices "available at least
+  // through December 31, 2026" with no list price published, so they stay at
+  // these rates until OpenAI publishes one — re-check 2027-01-01 and add a
+  // dated step if they rise. Healthcare (Responses API, 2026-11-24) has a Fast
+  // table at 2×; Law ("Standard mode only") and Rosalind have none. Only the
+  // GPT-6.2 configs and Rosalind publish a cache-write price (30 min = 1.25×);
+  // the GPT-6 Astra and GPT-6.1 Sol configs list none, so their writes bill as
+  // plain input. None has Ultrafast. FedRAMP (+10% on Rosalind) is not
+  // modelled, like the regional uplift. Deliberately NOT sharing the base
+  // rows' objects: those carry Ultrafast / write multipliers these lack.
+  'gpt-6.2-astra-law':        { input: 8,  output: 40, cachedInput: 0.4, longContext: true, cacheWriteMult: 1.25 },
+  'gpt-6.2-astra-healthcare': { input: 8,  output: 40, cachedInput: 0.4, longContext: true, fastMult: 2, cacheWriteMult: 1.25 },
+  'gpt-6.2-sol-healthcare':   { input: 2,  output: 10, cachedInput: 0.1, longContext: true, fastMult: 2, cacheWriteMult: 1.25 },
+  'gpt-6-astra-law':          { input: 10, output: 50, cachedInput: 1,   longContext: true },
+  'gpt-6-astra-healthcare':   { input: 10, output: 50, cachedInput: 1,   longContext: true, fastMult: 2 },
+  'gpt-6.1-sol-healthcare':   { input: 2,  output: 10, cachedInput: 0.1, longContext: true, fastMult: 2 },
+  'gpt-6-rosalind':           { input: 10, output: 50, cachedInput: 1,   longContext: true, cacheWriteMult: 1.25 },
+  // Pro rows: the pricing page lists a >272K tier for 5.5-pro and 5.4-pro
+  // ($60/$270, no cached discount at either length — cached bills at input,
+  // ×2 there too); 5.2-pro and 5-pro have none.
+  'gpt-5.5-pro':        { input: 30,   output: 180, cachedInput: 30, longContext: true },
   'gpt-5.5':            { input: 5,    output: 30,  cachedInput: 0.5, longContext: true, fastMult: 2.5 },
   // gpt-5.4 / -mini retired from Codex (ChatGPT sign-in) 2026-08-31 → terra /
   // luna and left Codex's bundled catalog in 0.158.0; still on the API, prices
   // unchanged.
   'gpt-5.4-mini':       { input: 0.75, output: 4.5, cachedInput: 0.075, fastMult: 2 },
   'gpt-5.4-nano':       { input: 0.2,  output: 1.25, cachedInput: 0.02 },
-  'gpt-5.4-pro':        { input: 30,   output: 180, cachedInput: 30 },
+  'gpt-5.4-pro':        { input: 30,   output: 180, cachedInput: 30, longContext: true },
   'gpt-5.4':            { input: 2.5,  output: 15,  cachedInput: 0.25, longContext: true, fastMult: 2 },
   'gpt-5.3-codex':      { input: 1.75, output: 14,  cachedInput: 0.175, fastMult: 2 },
   'gpt-5.2-pro':        { input: 21,   output: 168, cachedInput: 21 },
@@ -1277,19 +1371,30 @@ const PRICING_OPENAI = {
   // Older strings that can appear in history. NOTE: unlike Anthropic's dated
   // snapshots, OpenAI suffixes (-mini/-pro/-nano) are DIFFERENT models at
   // different prices — each needs its own exact row. Shutdowns (prices hold
-  // until then; rows stay for history): o3-mini + o4-mini 2026-10-23; the
-  // dated gpt-5 / gpt-5-mini / gpt-5-nano / gpt-5-pro / o3 / o3-pro snapshots
-  // 2026-12-11 (→ the 5.6 family).
+  // until then; rows stay for history): gpt-4.1-nano, o3-mini and o4-mini
+  // (bare + dated) 2026-10-23; gpt-5, gpt-5-mini, gpt-5-nano, gpt-5-pro, o3
+  // and o3-pro (bare + dated) 2026-12-11 (→ gpt-6.2-sol for gpt-5 / o3, and
+  // for gpt-5-pro / o3-pro with reasoning.mode "pro"; gpt-5-mini →
+  // gpt-6.1-terra; gpt-5-nano → gpt-6-luna); the DATED gpt-4o / gpt-4o-mini /
+  // gpt-4.1 / gpt-4.1-mini snapshots 2027-01-14 (→ gpt-6-luna; the bare
+  // aliases have no date); gpt-5.5-cyber-preview 2027-02-01; gpt-5.3-codex
+  // and gpt-5.1 2027-04-01 (→ gpt-6.2-sol), gpt-5.4-nano 2027-04-01 (→
+  // gpt-6-luna). EU data residency with Fast/priority on gpt-5.2 / 5.4 /
+  // 5.4-mini ends 2027-01-11 (the regional uplift is unmodelled anyway).
   'o3-deep-research':   { input: 10,   output: 40,  cachedInput: 2.5 },
   'o3-mini':            { input: 1.1,  output: 4.4, cachedInput: 0.55 },
   'o3-pro':             { input: 20,   output: 80,  cachedInput: 20 },
   'o3':                 { input: 2,    output: 8,   cachedInput: 0.5 },
   'o4-mini':            { input: 1.1,  output: 4.4, cachedInput: 0.275 },
-  'gpt-4.1-mini':       { input: 0.4,  output: 1.6, cachedInput: 0.1 },
+  // Fast (formerly Priority) prices for the 4.x rows are one uniform multiple
+  // of each row's Standard rates: 4.1 / 4.1-mini 1.75×, 4o 1.7×, 4o-mini 5/3×
+  // (a fraction, so 1M output comes to exactly $1.00). gpt-4.1-nano has no
+  // Fast row. No effective date is published.
+  'gpt-4.1-mini':       { input: 0.4,  output: 1.6, cachedInput: 0.1, fastMult: 1.75 },
   'gpt-4.1-nano':       { input: 0.1,  output: 0.4, cachedInput: 0.025 },
-  'gpt-4.1':            { input: 2,    output: 8,   cachedInput: 0.5 },
-  'gpt-4o-mini':        { input: 0.15, output: 0.6, cachedInput: 0.075 },
-  'gpt-4o':             { input: 2.5,  output: 10,  cachedInput: 1.25 },
+  'gpt-4.1':            { input: 2,    output: 8,   cachedInput: 0.5, fastMult: 1.75 },
+  'gpt-4o-mini':        { input: 0.15, output: 0.6, cachedInput: 0.075, fastMult: 5 / 3 },
+  'gpt-4o':             { input: 2.5,  output: 10,  cachedInput: 1.25, fastMult: 1.7 },
   // DeepSeek via Codex (see DSO_FLASH). No cache-write charge.
   'deepseek-flash':     DSO_FLASH,
   'deepseek-v4-flash':  DSO_V4_FLASH,
