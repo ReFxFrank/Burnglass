@@ -28,7 +28,7 @@ import { Section, Panel, Btn, Seg, Swatch, Est, EffortLabel, FastChip, Tip, Empt
 import { ModelLogo } from '../logos.jsx';
 import {
   money, moneyAxis, tokens, num, ago, srcLabel, prettyModel, exportHref, effortLabel,
-  EFFORT_LEVELS, WEEKDAYS, useMedia, BP,
+  effortRank, WEEKDAYS, useMedia, BP,
 } from '../lib.js';
 import './Activity.css';
 
@@ -268,7 +268,8 @@ function splitTitle(s) {
   return { proj, text, id };
 }
 
-const effortRank = (lv) => EFFORT_LEVELS.indexOf(lv);
+// Highest recorded level first (Codex's "ultra" above max); an unknown level
+// ranks last (effortRank -1), never dropped.
 function sessionEffort(s) {
   const levels = (s.efforts || []).slice().sort((a, b) => effortRank(b) - effortRank(a));
   const top = s.ultracode ? 'ultracode' : levels[0] || null;

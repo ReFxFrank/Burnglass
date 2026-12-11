@@ -4,8 +4,10 @@
 # Z.ai list rates; the full Gemini table at Google list rates, incl. the
 # tier-suffix guard (an unknown -flash-lite must take the LOGGED default, never
 # the parent flash rate); Claude cache multipliers at exact rates; both sides
-# of Sonnet 5's introductory-price date boundary. The only unknown-model
-# warning allowed in the server log is the deliberate guard case.
+# of Sonnet 5's introductory-price date boundary and of the GPT-5.6 Sol promo
+# (pinned months, never Date.now(): a promo price must not be asserted at
+# "now"). The only unknown-model warning allowed in the server log is the
+# deliberate guard case.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TMP=$(mktemp -d)
@@ -182,15 +184,16 @@ const iso = (ms) => new Date(ms).toISOString();
 // the 272K long-context threshold (100K + cached) so each row asserts its
 // plain rate: cost = 0.1*input$ + output$ (+ 0.1*cached$ where cached).
 // Entries are stamped "now" -> current (post-cut) prices; a second rollout
-// below is pinned to 2026-07-15 to assert the pre-cut history steps.
+// below is pinned to 2026-07-15 to assert the pre-cut history steps. Rows
+// whose price moved on a dated step (GPT-5.6 Sol and its gpt-5.6 alias) are
+// NOT stamped "now": they are pinned on both sides of the step below.
 const MODELS = [
-  ["gpt-5.6-sol", 100000, 1000000, 0], ["gpt-5.6-terra", 100000, 1000000, 0], ["gpt-5.6-luna", 100000, 1000000, 0],
+  ["gpt-5.6-terra", 100000, 1000000, 0], ["gpt-5.6-luna", 100000, 1000000, 0],
   ["gpt-5.5", 100000, 1000000, 0], ["gpt-5.4", 100000, 1000000, 0], ["gpt-5.4-mini", 100000, 1000000, 0],
   ["gpt-5.3-codex", 100000, 1000000, 0], ["codex-auto-review", 100000, 1000000, 0],
   // GPT-6 Astra: 100K in + 1M out + 100K cached (200K prompt, short context)
   ["gpt-6-astra", 100000, 1000000, 100000],
   ["gpt-6-astra-wm", 100000, 1000000, 0],          // Codex daybreak variant -> Astra rate
-  ["gpt-5.6", 100000, 1000000, 0],                 // official alias of Sol
   ["gpt-5.6-cyber", 100000, 1000000, 0],
   ["us.openai.gpt-5.6-terra", 100000, 1000000, 0], // Bedrock-routed id -> canonical lookup
   // long-context: 300K prompt on a dated gpt-5.4 snapshot -> 2x in / 1.5x out
@@ -236,7 +239,7 @@ fs.writeFileSync(dir + "/sessions/2026/07/15/rollout-v131.jsonl", v131("price-v1
   // 100K uncached + 100K cache-WRITTEN at 1.25x + 100K out, alias -> cyber:
   // 1.25 + 1.5625 + 7.5 = 10.3125 (written tokens billed as plain input: 10.00)
   ["gpt-daybreak-red-latest", 100000, 100000, 0, 100000, null],
-  ["gpt-daybreak-blue-latest", 100000, 1000000, 0, 0, null], // -> 5.6 Sol now: 0.4 + 20 = 20.4
+  ["gpt-daybreak-blue-latest", 100000, 1000000, 0, 0, null], // -> 5.6 Sol PROMO step (2026-08-21..11-30): 0.4 + 20 = 20.4
   ["gpt-5.2", 100000, 1000000, 0, 0, null],            // 0.175 + 14 = 14.175
   ["gpt-5.2-codex", 100000, 1000000, 0, 0, null],      // 14.175
   ["gpt-5.2-pro", 100000, 1000000, 0, 0, null],        // 2.1 + 168 = 170.1
@@ -247,6 +250,15 @@ fs.writeFileSync(dir + "/sessions/2026/07/15/rollout-v131.jsonl", v131("price-v1
 fs.writeFileSync(dir + "/sessions/2026/07/15/rollout-history.jsonl",
   rollout("price-jul", Date.parse("2026-07-15T12:00:00.000Z"),
     [["gpt-5.6-sol", 100000, 1000000, 0], ["gpt-5.6-terra", 100000, 1000000, 0], ["gpt-5.6-luna", 100000, 1000000, 0]]));
+// GPT-5.6 Sol promo ($4/$20, 2026-08-21..2026-11-30) vs its $5/$30 list
+// price from 2026-12-01: Sol and the bare gpt-5.6 alias, pinned mid-month at
+// midday (an entry-local `until` date is the same in every timezone there).
+fs.writeFileSync(dir + "/sessions/2026/07/15/rollout-sol-oct.jsonl",
+  rollout("price-sol-oct", Date.parse("2026-10-15T12:00:00.000Z"),
+    [["gpt-5.6-sol", 100000, 1000000, 0], ["gpt-5.6", 100000, 1000000, 0]]));
+fs.writeFileSync(dir + "/sessions/2026/07/15/rollout-sol-dec.jsonl",
+  rollout("price-sol-dec", Date.parse("2026-12-05T12:00:00.000Z"),
+    [["gpt-5.6-sol", 100000, 1000000, 0], ["gpt-5.6", 100000, 1000000, 0]]));
 ' "$CX"
 
 PORT=4882
@@ -263,9 +275,9 @@ const log = require("fs").readFileSync(process.argv[1] + "/srv.log", "utf8");
 let fail = 0;
 const ok = (cond, msg) => { console.log((cond ? "PASS" : "FAIL") + "  " + msg); if (!cond) fail = 1; };
 // 0.1*input$ + output$ (+0.1*cached$) at the CURRENT (post-cut) rates:
-const WANT = { "gpt-5.6-sol": 20.4, "gpt-5.6-terra": 12.2, "gpt-5.6-luna": 1.22, "gpt-5.5": 30.5,
+const WANT = { "gpt-5.6-terra": 12.2, "gpt-5.6-luna": 1.22, "gpt-5.5": 30.5,
                "gpt-5.4": 15.25, "gpt-5.4-mini": 4.575, "gpt-5.3-codex": 14.175, "codex-auto-review": 15.25,
-               "gpt-6-astra": 51.1, "gpt-6-astra-wm": 51, "gpt-5.6": 20.4, "gpt-5.6-cyber": 76.25,
+               "gpt-6-astra": 51.1, "gpt-6-astra-wm": 51, "gpt-5.6-cyber": 76.25,
                "us.openai.gpt-5.6-terra": 12.2,
                // 300K prompt > 272K: 300K x $5 + 100K x $22.50 = 1.5 + 2.25
                "gpt-5.4-2026-03-05": 3.75 };
@@ -279,6 +291,15 @@ const jul26 = ((s.periods || []).find((p) => p.key === "2026-07") || {}).byModel
 for (const [m, want] of Object.entries({ "gpt-5.6-sol": 30.5, "gpt-5.6-terra": 15.25, "gpt-5.6-luna": 6.1 })) {
   const r = jul26[m];
   ok(r && Math.abs(r.cost - want) < 0.005, m + " July 2026 entry at the PRE-cut rate $" + want + " (got " + (r ? r.cost.toFixed(2) : "missing") + ")");
+}
+// GPT-5.6 Sol promo boundary, keyed on the entry OWN date: October at the
+// $4/$20 promo (0.4 + 20), December at the $5/$30 list price (0.5 + 30).
+for (const [k, want] of [["2026-10", 20.4], ["2026-12", 30.5]]) {
+  const bm = ((s.periods || []).find((p) => p.key === k) || {}).byModel || {};
+  for (const m of ["gpt-5.6-sol", "gpt-5.6"]) {
+    const r = bm[m];
+    ok(r && Math.abs(r.cost - want) < 0.005, m + " " + k + " entry = $" + want + (k === "2026-10" ? " (promo 4/20)" : " (list 5/30 since 2026-12-01)") + " (got " + (r ? r.cost.toFixed(2) : "missing") + ")");
+  }
 }
 // GLM via ~/.claude — Z.ai list prices (input$ + output$ for 1M+1M):
 const GLM = { "glm-4.6": 2.8, "glm-4.5": 2.8, "glm-4.5-air": 1.3, "glm-4.5-x": 11.1, "glm-5": 4.2, "glm-4.7-flash": 0 };

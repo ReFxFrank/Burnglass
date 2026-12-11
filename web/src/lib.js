@@ -41,39 +41,11 @@ export function homePath(data, sub) {
 // style={{ background }}, SVG fill/stroke attributes and innerHTML alike.
 export const SERIES = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)', 'var(--s6)'];
 
-// Effort levels, low → max, as an ordinal one-hue ramp (--ef1…--ef5). Never
-// the only cue: pair it with <Signal>/<EffortLabel> (ui.jsx) or text.
-export const EFFORT_LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
-export const EFFORT_RAMP = {
-  minimal: 'var(--ef1)',
-  low: 'var(--ef1)',
-  medium: 'var(--ef2)',
-  high: 'var(--ef3)',
-  xhigh: 'var(--ef4)',
-  max: 'var(--ef5)',
-  ultracode: 'var(--ef5)', // draw hatched (class "hatch") so it differs from max
-  default: 'var(--ef-def)', // no level recorded
-};
-const EFFORT_NAMES = {
-  minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high',
-  max: 'Max', ultracode: 'Ultracode', default: 'Default',
-};
-// "xhigh" → "Extra high"; unknown levels are capitalised.
-export function effortLabel(level) {
-  if (!level) return '';
-  return EFFORT_NAMES[level] || String(level).charAt(0).toUpperCase() + String(level).slice(1);
-}
-// Number of lit bars (0–5) in the 5-bar signal glyph for a level.
-export function effortBars(level) {
-  switch (level) {
-    case 'minimal': case 'low': return 1;
-    case 'medium': return 2;
-    case 'high': return 3;
-    case 'xhigh': return 4;
-    case 'max': case 'ultracode': return 5;
-    default: return 0;
-  }
-}
+// Effort levels (minimal → max → Codex's "ultra"), the ordinal one-hue ramp
+// (--ef1…--ef5), names, the 5-bar signal count and the sort rank live in the
+// React-free effort.js so a Node test can import them. Never colour-only:
+// pair the ramp with <Signal>/<EffortLabel> (ui.jsx) or text.
+export { EFFORT_LEVELS, EFFORT_RAMP, effortLabel, effortBars, effortRank } from './effort.js';
 
 // ---- display currency --------------------------------------------------------
 // Every cost in the payload is US dollars. payload.currency (server-computed:
