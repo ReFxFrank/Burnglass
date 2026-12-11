@@ -258,7 +258,12 @@ import(pathToFileURL(path.join(root, "web", "src", "model-families.js")).href).t
   const lib = fs.readFileSync(path.join(root, "web", "src", "lib.js"), "utf8").replace(/\r\n/g, "\n");
   const srv = fs.readFileSync(path.join(root, "server.js"), "utf8").replace(/\r\n/g, "\n");
   const libFn = cut(lib, "export function prettyModel(model) {");
-  const srvSrc = [cut(srv, "function canonicalClaudeModel(model) {"), cut(srv, "function canonicalOpenAIModel(model) {"), cut(srv, "function prettyModelName(model) {")];
+  // canonicalClaudeModel uses two top-level constants (the partner-prefix
+  // regex and the Foundry -fast id map): cut them too, from their first line
+  // to the line before the function, so the extracted code runs as the real one.
+  const constBlock = (src, from, to) => { const i = src.indexOf(from), j = src.indexOf(to, i); return i < 0 || j < 0 ? null : src.slice(i, j); };
+  const srvSrc = [constBlock(srv, "const CLAUDE_FAST_IDS = new Map([", "function canonicalClaudeModel(model) {"),
+    cut(srv, "function canonicalClaudeModel(model) {"), cut(srv, "function canonicalOpenAIModel(model) {"), cut(srv, "function prettyModelName(model) {")];
   ok(libFn && srvSrc.every(Boolean), "G: found prettyModel (lib.js) and prettyModelName (server.js)");
   const pm = new Function(libFn.replace(/^export /, "") + "\nreturn prettyModel;")();
   const pn = new Function(srvSrc.join("\n") + "\nreturn prettyModelName;")();
