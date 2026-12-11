@@ -629,22 +629,64 @@ function once(fn) {
 // edit here.
 // ---------------------------------------------------------------------------
 // DeepSeek rows (shared by aliases). No cache-write premium (cacheWriteMult 1:
-// DeepSeek reports no write tokens; if it ever did they are plain input) and
-// no per-call web-search fee (it bills the search as model tokens).
+// DeepSeek reports no write tokens; if it ever did they are plain input).
+// Web search: the server-side Search & Fetch calls Claude Code (and Codex,
+// DeepSeek Harness) trigger were free at launch (2026-10-17 notice), billed
+// per call from 2026-10-31 16:00Z (= 11-01 00:00 Beijing) at the Search /
+// Fetch endpoint rate, $0.75 per 1,000 each (5 CNY), and "no longer billed"
+// from 2026-11-18 12:00 Beijing (04:00Z) — since then only the result tokens
+// bill (api-docs.deepseek.com news261017 + quick_start/pricing). That closed
+// window is DS_SEARCH_FEE_STEPS, keyed on the entry's own time. The fee is
+// flat (timeOfDayPrice never halves webSearchPer1k). Only Claude Code's
+// usage.server_tool_use.web_search_requests is priced: DeepSeek billed
+// SUCCESSFUL calls while that field counts attempts (errored ones included —
+// a slight over-count), fetch calls billed too but are not parsed (an
+// under-count), and Codex logs no search count at all.
 const DS_ROW = { cacheWriteMult: 1, webSearchPer1k: 0, tod: 'deepseek' };
-const DS_FLASH = { ...DS_ROW, input: 0.30, output: 1.20, cacheReadMult: 0.02 }; // V4.1-Flash, 2026-09-10 04:00Z
+// Order matters: priceStep takes the FIRST step whose window holds the entry,
+// so the empty step keeps every earlier entry (not caught by an older price
+// step) out of the fee step. Neither step restates a token rate, so entries
+// in them keep the row's current prices. Appended LAST to every history.
+const DS_SEARCH_FEE_STEPS = [
+  { untilMs: Date.parse('2026-10-31T16:00:00Z') },                       // free launch period
+  { untilMs: Date.parse('2026-11-18T04:00:00Z'), webSearchPer1k: 0.75 }, // per-call fee
+];
+// deepseek-flash: the V4.1-Flash price since 2026-09-10 04:00Z, served by the
+// DeepSeek-V4.1-Flash-1017 checkpoint since 2026-10-17 ("pricing remain[s]
+// unchanged").
+const DS_FLASH = { ...DS_ROW, input: 0.30, output: 1.20, cacheReadMult: 0.02, history: DS_SEARCH_FEE_STEPS };
 const DS_V4_FLASH_HISTORY = [
   { untilMs: Date.parse('2026-08-16T16:00:00Z'), input: 0.14, output: 0.28, cacheReadMult: 0.02, tod: null },
   { untilMs: Date.parse('2026-09-10T04:00:00Z'), input: 0.44, output: 1.32, cacheReadMult: 0.014 / 0.44 },
 ];
-// The legacy v4-flash names are served by V4.1-Flash at the Flash price now.
-const DS_V4_FLASH = { ...DS_FLASH, history: DS_V4_FLASH_HISTORY };
+// The legacy v4-flash names are still accepted, but those models are retired:
+// served by DeepSeek-V4.1-Flash-1017 at the Flash price.
+const DS_V4_FLASH = { ...DS_FLASH, history: [...DS_V4_FLASH_HISTORY, ...DS_SEARCH_FEE_STEPS] };
+// deepseek-v4-pro = the DeepSeek-V4-Pro-0813 checkpoint.
 const DS_V4_PRO = { ...DS_ROW, input: 1.32, output: 3.96, cacheReadMult: 0.044 / 1.32,
-  history: [{ untilMs: Date.parse('2026-08-16T16:00:00Z'), input: 0.435, output: 0.87, cacheReadMult: 0.003625 / 0.435, tod: null }] };
+  history: [{ untilMs: Date.parse('2026-08-16T16:00:00Z'), input: 0.435, output: 0.87, cacheReadMult: 0.003625 / 0.435, tod: null },
+    ...DS_SEARCH_FEE_STEPS] };
 const DS_LEGACY_CHAT = { ...DS_FLASH, history: [
   { untilMs: Date.parse('2026-04-24T00:00:00Z'), input: 0.28, output: 0.42, cacheReadMult: 0.1, tod: null },
   ...DS_V4_FLASH_HISTORY,
+  ...DS_SEARCH_FEE_STEPS,
 ] };
+// Moonshot Kimi rows: (input, cached input, output, 5m write, 1h write) in
+// $/MTok, exactly as Kimi's price table lists them. A K3 cache write bills BY
+// TTL — 5m at the input price, 1h at twice it — so cacheWriteMult is the
+// [5m, 1h] pair (claudeWriteMults); a row without write prices (K2: implicit
+// caching, no write charge listed) passes them as null = plain input.
+const KIMI = (input, cached, output, w5m, w1h) => ({ input, output, cacheReadMult: cached / input,
+  cacheWriteMult: w5m != null ? [w5m / input, w1h / input] : 1 });
+// Z.ai GLM rows: (input, cached input, output) in $/MTok as Z.ai lists them.
+// Z.ai caching is implicit: new content bills at the plain input price, hits
+// at the published "Cached Input" price (about 0.14–0.20× input, NOT Claude's
+// 0.10×), and cached-input storage is "Limited-time Free" — there is no
+// cache-write charge, so a reported cache_creation token bills as plain input
+// (GLM_ROW's cacheWriteMult 1, like DS_ROW). Whether Z.ai's Anthropic endpoint
+// reports write tokens at all is unverified; either way this is the price.
+const GLM_ROW = { cacheWriteMult: 1 };
+const ZAI = (input, cached, output) => ({ ...GLM_ROW, input, output, cacheReadMult: cached / input });
 const PRICING = {
   // model string : { input, output }  in $/MTok
   //
@@ -659,7 +701,10 @@ const PRICING = {
   // cache tokens off price.input (per the docs).
   // cacheReadMult = per-row cache-READ multiplier when a model departs from the
   // standard 0.10×: Fable/Mythos 5.1 + 5.2 bill cache reads at 0.025× ($0.25/M
-  // and $0.20/M), Opus 5.5 and Sonnet 5.5 at 0.05× ($0.20/M and $0.10/M).
+  // and $0.20/M), Opus 5.5 and Sonnet 5.5 at 0.05× ($0.20/M and $0.10/M); the
+  // Z.ai GLM and Kimi rows carry their provider's published cached-input ratio.
+  // cacheWriteMult = a row-level write multiplier for BOTH TTLs (DeepSeek, GLM:
+  // 1 = plain input), or a [5m, 1h] pair (Kimi K3: 1× / 2×).
   // longContext = prompt-length tiering (Haiku 5.5): a request whose prompt —
   // input + cache reads + cache writes — is OVER `over` tokens bills every
   // category at the higher input/output (cache rates scale off input).
@@ -729,28 +774,67 @@ const PRICING = {
   'claude-3-haiku':    { input: 0.25, output: 1.25 },
 
   // Zhipu / Z.ai GLM — commonly used THROUGH Claude Code via Z.ai's
-  // Anthropic-compatible endpoint, so glm-* model ids land in ~/.claude and are
-  // priced here (Claude-style cache multipliers apply). Z.ai list prices
-  // ($/MTok), 2026-07. priceFor picks the LONGEST key that prefixes the model,
-  // so the specific variants (…-air/-airx/-x/-flash/-v) must each be listed or
-  // a longer name would fall back to the base row.
-  'glm-5.2':           { input: 1.4,  output: 4.4 },
-  'glm-5.1':           { input: 1.4,  output: 4.4 },
-  'glm-5-turbo':       { input: 1.2,  output: 4.0 },
-  'glm-5':             { input: 1,    output: 3.2 },
-  'glm-4.7-flashx':    { input: 0.07, output: 0.4 },
-  'glm-4.7-flash':     { input: 0,    output: 0 },
-  'glm-4.7':           { input: 0.6,  output: 2.2 },
-  'glm-4.6v-flash':    { input: 0,    output: 0 },
-  'glm-4.6v':          { input: 0.3,  output: 0.9 },
-  'glm-4.6':           { input: 0.6,  output: 2.2 },
-  'glm-4.5v':          { input: 0.6,  output: 1.8 },
-  'glm-4.5-airx':      { input: 1.1,  output: 4.5 },
-  'glm-4.5-air':       { input: 0.2,  output: 1.1 },
-  'glm-4.5-flash':     { input: 0,    output: 0 },
-  'glm-4.5-x':         { input: 2.2,  output: 8.9 },
-  'glm-4.5':           { input: 0.6,  output: 2.2 },
-  'glm-4-32b':         { input: 0.1,  output: 0.1 },
+  // Anthropic-compatible endpoint (ANTHROPIC_BASE_URL=https://api.z.ai/api/
+  // anthropic), so glm-* model ids land in ~/.claude and are priced here.
+  // ZAI(input, cached, output): cache READS at Z.ai's own published cached
+  // price, cache WRITES as plain input (see ZAI / GLM_ROW). Z.ai list prices
+  // ($/MTok) verified 2026-12-11 against docs.z.ai/guides/overview/pricing
+  // (built-in web search $0.01/use = the default $10/1k). glm-5-turbo is no
+  // longer on that page: it keeps its 2026-07 price and the standard 0.10×
+  // reads (unverified). glm-4-32b has no cached price ("-"): 0.10×. The page
+  // gives no dates; GLM-5.3 shipped 2026-08-18, GLM-5.3-Flash 2026-08-26 and
+  // GLM-5.4 2026-11-23 (API 2026-12-02 on BigModel), each at this price — a
+  // reported 50%-off GLM-5.3-Flash launch fortnight has no Z.ai source, so it
+  // is not modelled. Only glm-4.7-flash / glm-4.6v-flash / glm-4.5-flash are
+  // free: from GLM-5.3 on the flash rows are PAID.
+  // priceFor picks the LONGEST key that prefixes the model, so the specific
+  // variants (…-air/-airx/-x/-flash/-flashx/-v) must each be listed or a longer
+  // name would fall back to a shorter row — every -flash row needs its -flashx
+  // sibling, or glm-5.3-flashx would inherit the flash price (and
+  // glm-4.6v-flashx was billed $0 through glm-4.6v-flash before v2.5.0).
+  'glm-5.4':              ZAI(1.4,  0.26,  4.4),
+  'glm-5.3-flashx-legal': ZAI(0.37, 0.075, 1.25),
+  'glm-5.3-flashx':       ZAI(0.37, 0.075, 1.25),
+  'glm-5.3-flash':        ZAI(0.15, 0.03,  0.5),
+  'glm-5.3':              ZAI(1.4,  0.26,  4.4),
+  'glm-5.2':              ZAI(1.4,  0.26,  4.4),
+  'glm-5.1':              ZAI(1.4,  0.26,  4.4),
+  'glm-5-turbo':          { ...GLM_ROW, input: 1.2, output: 4.0 },
+  'glm-5':                ZAI(1,    0.2,   3.2),
+  'glm-4.7-flashx':       ZAI(0.07, 0.01,  0.4),
+  'glm-4.7-flash':        { ...GLM_ROW, input: 0, output: 0 },
+  'glm-4.7':              ZAI(0.6,  0.11,  2.2),
+  'glm-4.6v-flashx':      ZAI(0.04, 0.004, 0.4),
+  'glm-4.6v-flash':       { ...GLM_ROW, input: 0, output: 0 },
+  'glm-4.6v':             ZAI(0.3,  0.05,  0.9),
+  'glm-4.6':              ZAI(0.6,  0.11,  2.2),
+  'glm-4.5v':             ZAI(0.6,  0.11,  1.8),
+  'glm-4.5-airx':         ZAI(1.1,  0.22,  4.5),
+  'glm-4.5-air':          ZAI(0.2,  0.03,  1.1),
+  'glm-4.5-flash':        { ...GLM_ROW, input: 0, output: 0 },
+  'glm-4.5-x':            ZAI(2.2,  0.45,  8.9),
+  'glm-4.5':              ZAI(0.6,  0.11,  2.2),
+  'glm-4-32b-0414-128k':  { ...GLM_ROW, input: 0.1, output: 0.1 }, // Z.ai's own model code
+  'glm-4-32b':            { ...GLM_ROW, input: 0.1, output: 0.1 },
+
+  // Moonshot Kimi — used THROUGH Claude Code via Kimi's Anthropic-compatible
+  // endpoint (ANTHROPIC_BASE_URL=https://api.moonshot.ai/anthropic, Kimi's own
+  // Claude Code guide). Its response `model` is "the model specified in the
+  // request", which Claude Code sends without its "[1m]" marker, so kimi-*
+  // ids land in ~/.claude like glm-*. That endpoint serves only the K3 series
+  // and documents no server tools (no web-search count to price); the K2 rows
+  // (retiring end of December 2026) price older transcripts, and a retired K2
+  // id that is no longer on the price list (kimi-k2-0905-preview, …) falls to
+  // the LOGGED default.
+  // platform.kimi.ai list prices ($/MTok, pricing page dated 2026-11-12),
+  // verified 2026-12-11. Kimi publishes no price history, so these apply to
+  // every date. KIMI(input, cached, output[, 5m write, 1h write]): see KIMI.
+  'kimi-k3.1-pro-highspeed': KIMI(4,    0.2,  20, 4, 8),
+  'kimi-k3.1-pro':           KIMI(2,    0.2,  10, 2, 4),
+  'kimi-k3':                 KIMI(3,    0.3,  15, 3, 6),
+  'kimi-k2.7-code-highspeed': KIMI(1.9, 0.38, 8),
+  'kimi-k2.7-code':          KIMI(0.95, 0.19, 4),
+  'kimi-k2.6':               KIMI(0.95, 0.16, 4),
 
   // DeepSeek — used THROUGH Claude Code via DeepSeek's Anthropic-compatible
   // endpoint (ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic), so
@@ -758,15 +842,22 @@ const PRICING = {
   // Rows hold the PEAK list price; tod:'deepseek' halves every rate off-peak
   // (deepseekOffPeak, since 2026-08-16 16:00 UTC). Cache reads bill at the
   // row's own hit/miss ratio; DeepSeek has no cache-write charge and no
-  // per-search fee. Current prices verified 2026-09-29 (api-docs.deepseek.com);
-  // the older history steps come from third-party price trackers (DeepSeek's
-  // docs keep no history), each `untilMs` an EXCLUSIVE UTC instant.
+  // per-search fee since 2026-11-18 04:00Z ($0.75/1k from 2026-10-31 16:00Z
+  // until then: DS_SEARCH_FEE_STEPS). Current prices verified 2026-12-11
+  // (api-docs.deepseek.com/quick_start/pricing; deepseek-flash =
+  // DeepSeek-V4.1-Flash-1017, deepseek-v4-pro = DeepSeek-V4-Pro-0813, both
+  // unchanged since 2026-09-10); the older history steps come from third-party
+  // price trackers (DeepSeek's docs keep no history), each `untilMs` an
+  // EXCLUSIVE UTC instant.
   'deepseek-flash':               DS_FLASH,
   'deepseek-v4-flash':            DS_V4_FLASH,
   'deepseek-v4-flash-vision-exp': DS_V4_FLASH,
   'deepseek-v4-pro':              DS_V4_PRO,
-  // Retired 2026-07-24 (V3.2 until 2026-04-24, then served by V4-Flash);
-  // DeepSeek's Anthropic endpoint now maps unknown names to deepseek-flash.
+  // Retired 2026-07-24 15:59 UTC (V3.2 until 2026-04-24, then served by
+  // V4-Flash). DeepSeek's Anthropic endpoint maps claude-opus* names to
+  // deepseek-v4-pro and other claude* names to deepseek-flash; any other
+  // unsupported name, these two included, gets a 400 — so these rows only
+  // price pre-retirement history.
   'deepseek-chat':                DS_LEGACY_CHAT,
   'deepseek-reasoner':            DS_LEGACY_CHAT,
 
@@ -836,7 +927,12 @@ function claudePromptTokens(e) {
 // promptTokens (optional) selects a row's `longContext` tier; callers without
 // an entry (the list-price view) get the base tier.
 function priceFor(model, ts, speed, listPrice, promptTokens) {
-  const m = canonicalClaudeModel(model);
+  let m = canonicalClaudeModel(model);
+  // Z.ai names its models in display case ("GLM-5.3-Flash" in its Claude Code
+  // guide's default mapping): an id that arrives that way must not drop to the
+  // $3/$15 default. Lowercased for the lookup only; no GLM / Kimi row differs
+  // from another by case.
+  if (m && /^(?:glm|kimi)-/i.test(m)) m = m.toLowerCase();
   let p = PRICING[m];
   if (!p && m) {
     // Dated / suffixed variants (e.g. claude-haiku-4-5-20251001) price as their
@@ -856,8 +952,11 @@ function priceFor(model, ts, speed, listPrice, promptTokens) {
     // model Pulse has NO row for — typically a point release (a future
     // claude-sonnet-5-6 would land on claude-sonnet-5). Keep the parent's rate as the closest
     // estimate, but say so: claude-opus-5-5 sat silently on Opus 5's $5/$25
-    // (vs its real $4/$20) until this was made visible.
-    if (best && best.startsWith('claude-') && !/^(?:-v\d+)?-(?:\d{8}|latest)$/.test(m.slice(best.length))) {
+    // (vs its real $4/$20) until this was made visible. The same for glm-* and
+    // kimi-*: glm-5.3 / glm-5.4 sat silently on glm-5's $1/$3.20 and
+    // glm-5.3-flash 6× too high there. (deepseek-* needs no such rule: its
+    // endpoint answers an unlisted non-claude name with a 400.)
+    if (best && /^(?:claude|glm|kimi)-/.test(best) && !/^(?:-v\d+)?-(?:\d{8}|latest)$/.test(m.slice(best.length))) {
       logUnknownModel(model, best);
     }
   }
@@ -872,8 +971,9 @@ function priceFor(model, ts, speed, listPrice, promptTokens) {
   // Cache reads bill at the ROW's multiplier when it has one (Fable/Mythos 5.1
   // = 0.025×), else the standard 0.10× — carried on the resolved price so every
   // cost path (cost, standard baseline, cache economics) agrees. Same for a
-  // row-level cache-write multiplier (DeepSeek: 1 = no write premium) and
-  // web-search fee (DeepSeek: none).
+  // row-level cache-write multiplier (DeepSeek, Z.ai GLM: 1 = no write
+  // premium; Kimi K3: the [5m, 1h] pair) and web-search fee (DeepSeek: none,
+  // except its dated 2026-10-31 → 11-18 window).
   const cacheReadMult = p.cacheReadMult != null ? p.cacheReadMult : CACHE_READ_MULT;
   const cacheWriteMult = p.cacheWriteMult != null ? p.cacheWriteMult : null;
   const webSearchPer1k = p.webSearchPer1k != null ? p.webSearchPer1k : WEB_SEARCH_PER_1K;
@@ -897,8 +997,11 @@ function priceFor(model, ts, speed, listPrice, promptTokens) {
 // 4.6+ models) bills EVERY token category at 1.1× — the surcharge applies to
 // the token terms only, never to per-call server tools (web search).
 const INFERENCE_GEO_US_MULT = 1.1;
+// [5m, 1h] cache-write multipliers: a row's pair (Kimi K3 prices the TTLs
+// apart), a row's single multiplier for both, else Anthropic's 1.25× / 2×.
 function claudeWriteMults(price) {
   const w = price.cacheWriteMult;
+  if (Array.isArray(w)) return w;
   return w != null ? [w, w] : [CACHE_WRITE_5M_MULT, CACHE_WRITE_1H_MULT];
 }
 function claudeTokenCost(e, price) {
@@ -969,8 +1072,9 @@ function cacheEconomicsForEntry(e) {
   const geo = e.geoUs ? INFERENCE_GEO_US_MULT : 1; // the surcharge scales savings and premiums alike
   const [w5, w1] = claudeWriteMults(price);
   return {
-    // Same zero-price rule as above — covers "<synthetic>" and the free
-    // glm-*-flash rows, whose reads are real tokens but worth nothing saved.
+    // Same zero-price rule as above — covers "<synthetic>" and the free GLM-4.x
+    // flash rows (glm-4.7-flash / glm-4.6v-flash / glm-4.5-flash), whose reads
+    // are real tokens but worth nothing saved.
     read: price.input > 0 ? read : 0,
     saved: (read / 1e6) * price.input * (1 - price.cacheReadMult) * geo,
     writePremium: ((e.cacheWrite5m / 1e6) * price.input * (w5 - 1)
@@ -1165,6 +1269,11 @@ const CN_PUBLIC_HOLIDAYS = new Set([
   // 2026 (国办发明电〔2025〕7号)
   ['2026-01-01', 3], ['2026-02-15', 9], ['2026-04-04', 3], ['2026-05-01', 5],
   ['2026-06-19', 3], ['2026-09-25', 3], ['2026-10-01', 7],
+  // 2027 (国办发明电〔2026〕10号, 2026-11-05). Its make-up workdays 01-31,
+  // 02-14, 05-08, 09-26 and 10-09 all fall on weekends, so DeepSeek's Mon–Fri
+  // peak never reaches them and the set (rest days only) needs no exception.
+  ['2027-01-01', 3], ['2027-02-05', 9], ['2027-04-03', 3], ['2027-05-01', 5],
+  ['2027-06-09', 1], ['2027-09-15', 1], ['2027-10-01', 7],
 ].flatMap(([start, days]) => Array.from({ length: days }, (_, i) =>
   new Date(Date.parse(start + 'T00:00:00Z') + i * 864e5).toISOString().slice(0, 10))));
 function deepseekOffPeak(ts) {
@@ -7269,6 +7378,8 @@ function prettyModelName(model) {
   if (m.startsWith('glm-')) return 'GLM-' + m.slice(4);
   // deepseek-v4-pro → "DeepSeek V4 Pro", deepseek-flash → "DeepSeek Flash"
   if (m.startsWith('deepseek-')) return 'DeepSeek ' + m.slice(9).split('-').map((p) => (/^v\d/.test(p) ? p.toUpperCase() : cap(p))).join(' ');
+  // kimi-k3.1-pro-highspeed → "Kimi K3.1 Pro Highspeed", kimi-k3 → "Kimi K3"
+  if (m.startsWith('kimi-')) return 'Kimi ' + m.slice(5).split('-').map((p) => (/^k\d/.test(p) ? p.toUpperCase() : cap(p))).join(' ');
   // gemini-3.1-pro → "Gemini 3.1 Pro" (Antigravity's Gemini models)
   if (m.startsWith('gemini-')) return 'Gemini ' + m.slice(7).split('-').map(cap).join(' ');
   return m;

@@ -9,6 +9,8 @@ export function modelFamily(model) {
   if (/gemini|^gemma|palm|bison/.test(m)) return 'google';
   if (/deepseek/.test(m)) return 'deepseek';
   if (/glm|chatglm|zhipu|z-ai|z\.ai/.test(m)) return 'glm';
+  // Moonshot Kimi (kimi-k3 …), through Claude Code's Anthropic-compatible path
+  if (/kimi|moonshot/.test(m)) return 'kimi';
   if (/llama|^meta/.test(m)) return 'meta';
   if (/grok/.test(m)) return 'xai';
   if (/qwen/.test(m)) return 'qwen';
@@ -26,6 +28,8 @@ export const FAMILY_META = {
   google:   { label: 'Google',    color: '#4285F4', css: 'var(--fam-google)' },
   deepseek: { label: 'DeepSeek',  color: '#4D6BFE', css: 'var(--fam-deepseek)' },
   glm:      { label: 'Z.ai GLM',  color: '#0EA5C4', css: 'var(--fam-glm)' },
+  // No glyph in logos.jsx: Kimi falls back to the "K" monogram.
+  kimi:     { label: 'Kimi',      color: '#D9559B', css: 'var(--fam-kimi)' },
   meta:     { label: 'Meta',      color: '#0668E1', css: 'var(--fam-meta)' },
   xai:      { label: 'xAI',       color: '#c7c9cc', css: 'var(--fam-xai)' },
   qwen:     { label: 'Qwen',      color: '#7A6FF0', css: 'var(--fam-qwen)' },

@@ -288,6 +288,8 @@ export function prettyModel(model) {
   if (m.startsWith('glm-')) return 'GLM-' + m.slice(4);
   // deepseek-v4-pro → "DeepSeek V4 Pro", deepseek-flash → "DeepSeek Flash"
   if (m.startsWith('deepseek-')) return 'DeepSeek ' + m.slice(9).split('-').map((p) => (/^v\d/.test(p) ? p.toUpperCase() : cap(p))).join(' ');
+  // kimi-k3.1-pro-highspeed → "Kimi K3.1 Pro Highspeed", kimi-k3 → "Kimi K3"
+  if (m.startsWith('kimi-')) return 'Kimi ' + m.slice(5).split('-').map((p) => (/^k\d/.test(p) ? p.toUpperCase() : cap(p))).join(' ');
   if (m.startsWith('gemini-')) return 'Gemini ' + m.slice(7).split('-').map(cap).join(' ');
   return m;
 }
