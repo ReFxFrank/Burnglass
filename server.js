@@ -917,8 +917,10 @@ function claudeTokenCost(e, price) {
 function costForEntry(e) {
   if (e.provider === 'openai') return openaiTokenCost(e, priceForOpenAI(e.model, e.ts), e.speed);
   if (e.provider === 'google') {
-    const p = priceForGoogle(e.model);
-    // Gemini context caching bills cached input at ~10% of the input rate.
+    const p = googlePriceForEntry(e);
+    // Cached input = the row's own cachedInput (5% on Gemini 4), else ~10% of
+    // the input rate. Gemini 4 cache WRITES (1.25x from 2027-01-12) are in no
+    // log, so they bill as plain input — see the GOOGLE / GEMINI PRICING banner.
     const cachedPrice = p.cachedInput != null ? p.cachedInput : p.input * GOOGLE_CACHE_READ_MULT;
     return (
       (e.inputTokens  / 1e6) * p.input +
@@ -946,18 +948,22 @@ function cacheEconomicsForEntry(e) {
   // cost shown beside it. No price row we trust ⇒ no savings claim.
   if (e.costFromSource) return { read: 0, saved: 0, writePremium: 0 };
   if (e.provider === 'openai' || e.provider === 'google') {
-    const p = e.provider === 'openai' ? priceForOpenAI(e.model, e.ts) : priceForGoogle(e.model);
+    const p = e.provider === 'openai' ? priceForOpenAI(e.model, e.ts) : googlePriceForEntry(e);
     const mult = e.provider === 'openai' ? OPENAI_CACHE_READ_MULT : GOOGLE_CACHE_READ_MULT;
     const cached = p.cachedInput != null ? p.cachedInput : p.input * mult;
     // The long-context tier scales the input AND cached rates alike, so the
-    // read saving scales with it (openaiTokenCost applies the same test).
+    // read saving scales with it (openaiTokenCost applies the same test; a
+    // Google row arrives with its tier already applied by googlePriceForEntry).
     const isOpenAI = e.provider === 'openai';
     const im = isOpenAI && openaiLongContext(e, p) ? OPENAI_LONG_CTX_INPUT_MULT : 1;
     // Fast / Ultrafast scale every rate, so the read saving and write premium
     // scale too.
     const fm = isOpenAI ? openaiSpeedMult(e, p, e.speed) : 1;
     // Only OpenAI rows with a PUBLISHED cache-write price (cacheWriteMult)
-    // carry a write premium; Gemini caching is implicit, no surcharge.
+    // carry a write premium. Google rows contribute 0: Gemini 4 bills its
+    // implicit cache writes at 1.25x input from 2027-01-12, but no log reports
+    // a write count, so those writes price as plain input (a known under-count,
+    // never inferred from uncached input — see the GOOGLE / GEMINI banner).
     const wp = isOpenAI && p.cacheWriteMult
       ? (e.cacheWrite5m / 1e6) * p.input * (p.cacheWriteMult - 1) * im * fm : 0;
     // read is reported only when the input price is non-zero: a free row saves
@@ -1139,8 +1145,9 @@ function canonicalOpenAIModel(model) {
 // each valid through its `until` (inclusive, entry-local date) or before its
 // `untilMs` (exclusive UTC instant); the first step the entry falls within
 // wins, else the row's current price. The step inherits row-level flags
-// (longContext, tod) it doesn't restate. Shared by the Claude and OpenAI
-// tables.
+// (longContext, tod) it doesn't restate — and any rate, so a step on a row
+// with a cachedInput must restate cachedInput (null = the table's default
+// multiplier). Shared by the Claude, OpenAI and Google tables.
 function priceStep(p, ts) {
   if (!p.history || ts == null) return p;
   let ds = null;
@@ -1236,40 +1243,115 @@ function openaiTokenCost(e, p, speed) {
 
 // ---------------------------------------------------------------------------
 // GOOGLE / GEMINI PRICING
-// $/MTok at Google Gemini API list prices (ai.google.dev/gemini-api/docs/pricing),
-// November 2026. Reached via the Gemini CLI (source 'gemini') and Antigravity
-// (source 'antigravity'). On a paid key these are actual API rates; on the
-// free tier they express relative usage, same caveat as the other tables.
-// Context caching bills cached input at ~10% of the input rate (5% on Gemini 4). Longest-prefix
-// match, but fallback is allowed ONLY for snapshot-style suffixes
-// (-preview/-latest/-exp/-thinking plus an optional date/build stamp, or a
-// bare stamp like -001). Tier and modality suffixes (-lite, -8b, -image,
+// $/MTok at Google Gemini API list prices, Standard paid tier
+// (aistudio.google.com/docs/pricing — ai.google.dev/gemini-api/docs/pricing
+// now redirects there), verified 2026-12-11. Reached via the Gemini CLI
+// (source 'gemini') and Antigravity (source 'antigravity'). On a paid key
+// these are actual API rates; on the free tier they express relative usage,
+// same caveat as the other tables.
+// Cached input bills at the row's own `cachedInput` (5% of input on Gemini 4),
+// else ~10% of the input rate. Rows may carry dated `history` steps
+// (priceStep, keyed on the ENTRY's own timestamp; Google dates its changes
+// without a time of day, so `until` is an inclusive local date) and a
+// `longContext` tier {over, input, output, cachedInput} that bills EVERY
+// category of a request whose prompt is STRICTLY over `over` tokens
+// (googlePriceForEntry).
+// Retired ids: Gemini CLI logs the id it REQUESTED, so a call Google routes to
+// a newer model still arrives under the old id. Where Google says the routed
+// calls bill "at <newer model> rates", the old id prices as that model from
+// the routing date; where it doesn't say, the row keeps its last known price.
+// Gemini 4 cache WRITES cost 1.25x the tier's input rate from 2027-01-12
+// (Gemini 3 and older unchanged). No log carries a write count — the API's
+// usageMetadata has only cachedContentTokenCount, Gemini CLI records
+// {input, output, cached, thoughts, tool, total}, and Antigravity's usage
+// message has no known write field — so they bill as plain input: a known
+// under-count. Never guess them from uncached input (a turn that opted out
+// with cache_control mode "off" writes nothing). If a write count ever
+// appears in those logs, price it here as a dated step from 2027-01-12.
+// Longest-prefix match, but fallback is allowed ONLY for snapshot-style
+// suffixes (-preview/-latest/-exp/-thinking plus an optional date/build stamp,
+// or a bare stamp like -001). Tier and modality suffixes (-lite, -8b, -image,
 // -preview-tts, …) are DIFFERENT models at different prices: without a row of
-// their own they fall through to the LOGGED default — "gemini-3.5-flash-lite"
-// must never silently price at gemini-3.5-flash rates (same rule as the
-// OpenAI table's -mini/-pro).
+// their own they fall through to the LOGGED default — "gemini-3.6-flash-lite"
+// must never silently price at gemini-3.6-flash rates (same rule as the
+// OpenAI table's -mini/-pro). A same-priced endpoint variant hidden behind
+// -preview (gemini-3.1-pro-preview-customtools) gets an EXPLICIT key sharing
+// its parent's row object instead of a looser rule.
 // ---------------------------------------------------------------------------
+// Gemini 4 Carbon: $4/$20, cached $0.20 since 2026-12-01; its introductory
+// $2/$10 ran "through November 30, 2026" (Gemini API changelog, 2026-11-10 and
+// 2026-12-01). Google never published an introductory CACHED rate: the step's
+// $0.10 is inferred (5% of input, the ratio of every Gemini 4 row). Argon is
+// deprecated: its standard rates equal Carbon's since 2026-12-01, and from
+// 2026-12-15 Google routes gemini-4-argon to Carbon "at Gemini 4 Carbon
+// rates", so both ids share ONE row object. Argon's own introductory figures
+// were never published either; the step keeps the $2/$10 v2.4.0 listed.
+const GEMINI4_CARBON = { input: 4, output: 20, cachedInput: 0.20,
+  history: [{ until: '2026-11-30', input: 2, output: 10, cachedInput: 0.10 }] };
+// Gemini 3.8 Flash; Google lists 3.6 Flash at the same prices on the same
+// dates: $0.75/$3.75, cached $0.075 "through December 31, 2026", then
+// $1.50/$7.50, cached $0.15 "starting January 1, 2027" (cache storage, which
+// doubles too, is not modelled).
+const GEMINI_38_FLASH = { input: 1.5, output: 7.5, cachedInput: 0.15,
+  history: [{ until: '2026-12-31', input: 0.75, output: 3.75, cachedInput: 0.075 }] };
+// Gemini 3.1 Pro Preview and its custom-tools endpoint (Gemini CLI picks
+// gemini-3.1-pro-preview-customtools) share one price table: $2/$12, cached
+// $0.20 for prompts up to 200K tokens; $4/$18, cached $0.40 over 200K (no
+// change since the 2026-02-19 launch; storage not modelled). Google doesn't
+// say what counts toward the 200K: the prompt here is the uncached input
+// (Gemini CLI folds its tool-use prompt into it) plus the cached input.
+const GEMINI_31_PRO = { input: 2, output: 12, cachedInput: 0.20,
+  longContext: { over: 200000, input: 4, output: 18, cachedInput: 0.40 } };
 const PRICING_GOOGLE = {
-  'gemini-4-carbon':       { input: 2,    output: 10,   cachedInput: 0.10 },  // intro through 2026-11-30
-  'gemini-4-argon':        { input: 2,    output: 10,   cachedInput: 0.10 },  // intro through 2026-11-30
+  'gemini-4-carbon':       GEMINI4_CARBON,
+  'gemini-4-argon':        GEMINI4_CARBON, // deprecated; routed to Carbon from 2026-12-15
+  'gemini-4-neon':         { input: 3,    output: 15,   cachedInput: 0.15 },  // GA 2026-11-18, no intro price
   'gemini-4-hydrogen':     { input: 1.5,  output: 7.5,  cachedInput: 0.075 },
-  'gemini-3.8-flash':      { input: 0.75, output: 3.75 }, // intro through 2026-12-31
-  'gemini-3.7-flash':      { input: 0.75, output: 3.75 }, // intro through 2026-12-31
-  'gemini-3.6-flash':      { input: 0.75, output: 3.75 },
+  'gemini-3.8-flash':      GEMINI_38_FLASH,
+  'gemini-3.6-flash':      GEMINI_38_FLASH,
+  // Deprecated and routed to gemini-3.8-flash since 2026-10-08. Its
+  // introductory price ran through 2026-12-31, no regular price was ever
+  // published (it is gone from the pricing page) and Google doesn't say how
+  // the routed calls bill, so it keeps its last known price. If they bill as
+  // 3.8 Flash, entries from 2027-01-01 read low.
+  'gemini-3.7-flash':      { input: 0.75, output: 3.75 },
+  // Gemini 3 Pro Preview shut down 2026-03-09 (the id now points at 3.1 Pro
+  // Preview). Its own >200K tier is NOT modelled: old usage is not re-priced.
   'gemini-3-pro':          { input: 2,    output: 12 },
-  'gemini-3.1-pro':        { input: 2,    output: 12 },
+  'gemini-3.1-pro':        GEMINI_31_PRO,
+  'gemini-3.1-pro-preview-customtools': GEMINI_31_PRO,
+  // Routed to gemini-3.6-flash since 2026-10-08; Google doesn't say how the
+  // routed calls bill, so it keeps its last known price.
   'gemini-3.5-flash':      { input: 1.5,  output: 9 },
+  'gemini-3.5-flash-lite': { input: 0.30, output: 2.50, cachedInput: 0.03 }, // GA 2026-07-21
   'gemini-3.1-flash-lite': { input: 0.25, output: 1.5 },
   'gemini-3-flash':        { input: 0.5,  output: 3 },
-  'gemini-2.5-pro':        { input: 1.25, output: 10 }, // >200k prompt: 2.50/15 (not modelled)
+  // Shut down 2026-12-01: Google routes gemini-2.5-pro to gemini-3.8-flash and
+  // bills it "at Gemini 3.8 Flash rates". Steps: 2.5 Pro's own $1.25/$10
+  // through 2026-11-30 (cachedInput null = the 10% it always priced at; its
+  // >200K tier stays unmodelled, old usage is not re-priced), then 3.8 Flash's
+  // own steps — spread from GEMINI_38_FLASH so the two never drift apart.
+  'gemini-2.5-pro':        { ...GEMINI_38_FLASH, history: [
+    { until: '2026-11-30', input: 1.25, output: 10, cachedInput: null },
+    ...GEMINI_38_FLASH.history] },
   'gemini-2.5-flash-lite': { input: 0.1,  output: 0.4 },
+  // Shut down 2026-12-01 and routed to gemini-3.5-flash-lite at its rates —
+  // $0.30/$2.50, cached $0.03 — which equal this row, so no step is needed.
   'gemini-2.5-flash':      { input: 0.3,  output: 2.5 },
+  // Gemma 4 on the Gemini API: the two hosted sizes (Gemini CLI lists both in
+  // VALID_GEMINI_MODELS). Pricing page: "Free of charge" on the free tier,
+  // "Not available" on the paid tier, so there is no rate to charge. Exact
+  // ids only: a "gemma-4" prefix would never match ("-31b-it" is not a
+  // snapshot suffix), and the smaller sizes aren't hosted.
+  'gemma-4-31b-it':        { input: 0,    output: 0,    cachedInput: 0 },
+  'gemma-4-26b-a4b-it':    { input: 0,    output: 0,    cachedInput: 0 },
   // Fallback for unknown / new gemini strings (logged once, same as the others).
   '__default__':           { input: 1.25, output: 10 },
 };
 const GOOGLE_CACHE_READ_MULT = 0.10;
 
-function priceForGoogle(model) {
+// The row in force at `ts` (its dated `history` step; ts null = today's row).
+function priceForGoogle(model, ts) {
   let p = PRICING_GOOGLE[model];
   if (!p && model) {
     // Longest PRICING_GOOGLE key that prefixes the model string wins, but only
@@ -1292,7 +1374,19 @@ function priceForGoogle(model) {
     logUnknownModel(model);
     p = PRICING_GOOGLE.__default__;
   }
-  return p;
+  return priceStep(p, ts);
+}
+// The rates ONE entry pays: the row in force on its date, then — when the row
+// has a `longContext` tier and the prompt (uncached + cached input; Google
+// entries never carry cache writes) is STRICTLY over its threshold — the
+// tier's rates for every category, the way Google bills a ">200k" prompt.
+// costForEntry and cacheEconomicsForEntry both price through this, so the
+// "cache saved you" figure stays consistent with the cost beside it.
+function googlePriceForEntry(e) {
+  const p = priceForGoogle(e.model, e.ts);
+  const lc = p.longContext;
+  if (!lc || (e.inputTokens || 0) + (e.cacheRead || 0) <= lc.over) return p;
+  return { ...p, input: lc.input, output: lc.output, cachedInput: lc.cachedInput, longContext: undefined };
 }
 
 // ---------------------------------------------------------------------------
@@ -1383,13 +1477,27 @@ function codexSessionsRoot() {
 // Gemini CLI, Continue, and Cline. Each shows up as its own `source`, only when
 // its logs are actually present on the machine.
 
-// Gemini CLI — ~/.gemini/tmp/<projectHash>/chats/session-*.jsonl (one JSON
-// record per line, with a `tokens` object and a `model`). GEMINI_DIR /
-// GEMINI_CLI_HOME relocate the home (mirrors Gemini CLI's own env var).
-function geminiDir() {
-  return process.env.GEMINI_DIR || process.env.GEMINI_CLI_HOME || path.join(os.homedir(), '.gemini');
+// Gemini CLI — <home>/.gemini/tmp/<projectHash>/chats/session-*.jsonl (one
+// JSON record per line, with a `tokens` object and a `model`). <home> is
+// GEMINI_CLI_HOME, else the OS home: GEMINI_CLI_HOME is Gemini CLI's OWN
+// variable and names the folder it creates `.gemini` INSIDE (gemini-cli
+// paths.ts homedir(), since 2026-01-07; an empty value counts as unset, as
+// there). Burnglass used to read it as the .gemini folder itself, so a
+// relocated Gemini CLI was never found. GEMINI_DIR is Burnglass's own override
+// and pins the `.gemini` folder itself.
+function geminiHome() { return process.env.GEMINI_CLI_HOME || os.homedir(); }
+function geminiDir() { return process.env.GEMINI_DIR || path.join(geminiHome(), '.gemini'); }
+// Since Gemini CLI v0.61.0 (2026-09-23, #29214) a session run under the macOS
+// Seatbelt sandbox (SANDBOX=sandbox-exec) keeps its runtime state, chats
+// included, in <home>/.cache/.gemini (Storage.getGlobalRuntimeDir: the
+// Seatbelt profiles deny writes to ~/.gemini). Read-only like every agent dir,
+// and an absent folder walks to []. GEMINI_DIR pins Gemini to ONE folder
+// (run-all.sh and the agent suites set it), so it turns this root off.
+function geminiChatsRoots() {
+  const roots = [path.join(geminiDir(), 'tmp')];
+  if (!process.env.GEMINI_DIR) roots.push(path.join(geminiHome(), '.cache', '.gemini', 'tmp'));
+  return roots;
 }
-function geminiChatsRoot() { return path.join(geminiDir(), 'tmp'); }
 
 // Continue — ~/.continue/dev_data/<version>/tokensGenerated.jsonl (one record
 // per generation: model/provider + promptTokens/generatedTokens). These are
@@ -2293,8 +2401,10 @@ function agentEntry(fields) {
 }
 
 // Gemini CLI — one JSON object per line; usage records carry a `tokens` object
-// ({input,output,cached,thoughts,tool}) and a `model`. `input` includes cached
-// (Gemini usageMetadata semantics), so uncached input = input - cached; thoughts
+// ({input,output,cached,thoughts,tool,total} — no cache-write count) and a
+// `model` (the id Gemini CLI REQUESTED, even when Google routed the call).
+// `input` includes cached (Gemini usageMetadata semantics), so uncached input =
+// input - cached, and the tool-use prompt is added to it; thoughts
 // (reasoning) bill as output. Dedup within a file by message id, LAST write wins
 // (an edited turn is rewritten in place).
 function parseGeminiFile(filePath) {
@@ -2478,8 +2588,12 @@ function parseClineFile(filePath, source = 'cline') {
 // it is split off into `effort` so the base model prices from its own row.
 // Its own codenames (gemini-3.8-flash-n, gemini-4-argon-trial) have no public
 // price and fall to the logged default, like any unknown model.
+// The folder follows ANTIGRAVITY_DIR, else GEMINI_DIR (Burnglass's pin of the
+// .gemini folder), else ~/.gemini — but NOT GEMINI_CLI_HOME: that is Gemini
+// CLI's own variable, and nothing says Antigravity (a separate app) reads it.
 function antigravityDir() {
-  return process.env.ANTIGRAVITY_DIR || path.join(geminiDir(), 'antigravity');
+  return process.env.ANTIGRAVITY_DIR
+    || path.join(process.env.GEMINI_DIR || path.join(os.homedir(), '.gemini'), 'antigravity');
 }
 function antigravityConversationFiles() {
   const dir = path.join(antigravityDir(), 'conversations');
@@ -2727,8 +2841,12 @@ function pbMsg(buf) {
 function pbNum(fields, n) { const v = pbOne(fields, n); return typeof v === 'number' ? v : 0; }
 function pbStr(fields, n) { const v = pbOne(fields, n); return Buffer.isBuffer(v) ? v.toString('utf8') : ''; }
 
-// Antigravity's reasoning-level suffix → [base model, effort].
-const ANTIGRAVITY_EFFORT_SUFFIX = /-(low|medium|high|thinking)$/;
+// Antigravity's reasoning-level suffix → [base model, effort]. `xhigh` is the
+// fourth thinking level Gemini 4 Hydrogen (2026-11-12) and Neon (2026-11-18)
+// added; Antigravity CLI 1.5.8 lists "Hydrogen (Low, Medium, High, and XHigh)"
+// and its ids carry the level as `<model>-<level>`. Anchored at the end, so
+// "-xhigh" never matches as "-high".
+const ANTIGRAVITY_EFFORT_SUFFIX = /-(low|medium|high|xhigh|thinking)$/;
 function antigravityModel(name) {
   const m = ANTIGRAVITY_EFFORT_SUFFIX.exec(name);
   if (!m) return [name, null];
@@ -2802,13 +2920,26 @@ function parseAntigravityFile(filePath) {
     const [model, effort] = antigravityModel(raw);
     const provider = model.startsWith('claude') ? 'anthropic'
       : /^(gpt|o[0-9])/.test(model) ? 'openai' : 'google';
+    // Dedup key: the response id (usage 11) when present. Antigravity 2.39.0
+    // (2026-12-08) forks a local conversation into a NEW <uuid>.db; if a fork
+    // copies the parent's steps, copies that carry the response id share its
+    // key and the global merge counts them once. A step WITHOUT one used to be
+    // keyed by file + row index, so a copied one would count twice; it is
+    // keyed by its content instead (created ms + model enum + the three token
+    // counts), the same in every file, and two real calls never share all of
+    // it. How a fork stores its history is undocumented: one that re-stamps
+    // the copies AND drops the id defeats both keys (manual check on a real
+    // install). Keys live in memory only, so the format can change freely.
     const e = agentEntry({
       ts, provider, model, source: 'antigravity',
       inputTokens, outputTokens, cacheRead,
       sessionId: sid, project,
-      key: 'ag:' + (rid || sid + ':' + s.idx),
+      key: 'ag:' + (rid || 'c:' + ts + ':' + pbNum(usage, 1) + ':' + inputTokens + ':' + outputTokens + ':' + cacheRead),
+      // The suffix level goes in parseEffort, like Codex's: annotateModes
+      // rebuilds e.effort from it on every pass, so an e.effort set here was
+      // wiped before any payload saw it (the suffix never showed as effort).
+      parseEffort: effort,
     });
-    if (effort) e.effort = effort;
     e.cost = costForEntry(e);
     entries.push(e);
   }
@@ -2954,7 +3085,10 @@ function parseAll() {
   // Other agents — each discovered independently; absent dirs yield [] so the
   // source simply never appears. Continue's dev_data holds several .jsonl kinds;
   // only tokensGenerated.jsonl carries usage. Cline's are .json (not .jsonl).
-  const geminiFiles = walkJsonl(geminiChatsRoot());
+  // Gemini CLI's two roots share one `seen` set, so a ~/.cache/.gemini that
+  // links to ~/.gemini is walked once (and the 'gm:' id key dedups the rest).
+  const geminiFiles = [];
+  { const seen = new Set(); for (const r of geminiChatsRoots()) walkJsonl(r, geminiFiles, seen, 0); }
   const continueFiles = walkJsonl(continueDevDataRoot()).filter((f) => path.basename(f) === 'tokensGenerated.jsonl');
   const clineFiles = clineTaskFiles();
   const rooFiles = rooTaskFiles();
