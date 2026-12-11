@@ -670,8 +670,8 @@ function Integrations({ data, notify, thresholds, ovr }) {
             ? 'Account meters on. The limit gauges appear on the next refresh (~10 s).'
             : 'Account meters off.'), 'Meters toggle failed: ')}
         >
-          Official 5-hour and weekly limits from api.anthropic.com, plus Codex account tokens from chatgpt.com. Uses the
-          logins those tools already saved, read-only.
+          Official 5-hour and weekly limits from api.anthropic.com, plus Codex plan limits and account tokens from
+          chatgpt.com. Uses the logins those tools already saved, read-only.
         </ToggleRow>
 
         <ToggleRow

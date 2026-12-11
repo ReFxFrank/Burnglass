@@ -8,8 +8,11 @@
 //   data        payload; reads
 //                 meters{enabled,status,buckets[]{key,label,pct,resetsAt,stale,projLeftAtReset},
 //                        lastGoodAt,fetchedAt,error}  (status: ok|loading|no-login|expired|error|rate-limited)
-//                 codexMeters{asOf,buckets[]} · codexUsage{enabled,status,stats{todayTokens,
-//                        last7Tokens,last30Tokens,lifetimeTokens,peakDailyTokens,currentStreakDays,buckets[]},lastGoodAt,error}
+//                 codexMeters{asOf,source,buckets[]{key,label,pct,resetsAt,stale,asOf,windowMinutes,source},
+//                        planType?,credits?{hasCredits,unlimited,balance},reachedType?,reachedAt?,extra?[]}
+//                 codexUsage{enabled,status,stats{todayTokens,last7Tokens,last30Tokens (null = history
+//                        unavailable),lifetimeTokens,peakDailyTokens,currentStreakDays,longestStreakDays,
+//                        totalThreads,statsAsOf,partial,buckets[]},lastGoodAt,error,limits{status,fetchedAt,…}}
 //                 budget{target,period,label,spent,pct,remaining,resetsAt,state,projected,currency,amount}|null
 //                 planValue{configured,cost,label,spend30,multiplier,months[]{key,spend,multiplier,partial,elapsedFraction,fastCredits},
 //                        fastCredits30,currency,amount}  (fastCredits = the Claude fast-mode part, paid from usage credits)

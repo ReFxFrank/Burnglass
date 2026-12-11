@@ -21,7 +21,8 @@
  *     asset (the Burnglass Strip is refreshed to the server's version).
  *     Opt-out for all of it: --no-update-check.
  *   - api.anthropic.com — Claude account limit meters. Opt-in.
- *   - chatgpt.com — Codex account token totals. Opt-in.
+ *   - chatgpt.com — Codex account token totals (wham/profiles/me) + plan
+ *     limits (wham/usage). Opt-in (one consent for both).
  *   - api.meshy.ai — Meshy 3D credit balance + task credit usage. Opt-in
  *     TWICE (config `meshy: true` AND a stored `meshyApiKey`). The API key is
  *     the one credential Burnglass stores: header-only, never logged, never
@@ -48,6 +49,7 @@ const path = require('path');
 const os = require('os');
 const url = require('url');
 const crypto = require('crypto');
+const zlib = require('zlib'); // zstdDecompressSync (Node >= 22.15 / 23.8) for compressed Codex rollouts
 
 // Version — keep in sync with package.json (build/make-exe.mjs enforces this).
 // The constant keeps its v1 NAME: make-exe's drift check greps for it.
@@ -1086,7 +1088,7 @@ function claudeTokenCost(e, price) {
 // §5 per-entry cost. Cache-creation tokens without a TTL breakdown are treated
 // as 5-minute writes (×1.25) — documented assumption, handled at normalize().
 function costForEntry(e) {
-  if (e.provider === 'openai') return openaiTokenCost(e, priceForOpenAI(e.model, e.ts), e.speed);
+  if (e.provider === 'openai') return openaiTokenCost(e, priceForOpenAI(e.model, e.ts), e.speed) + (e.webSearches || 0) * OPENAI_WEB_SEARCH_PER_CALL;
   if (e.provider === 'google') {
     const p = googlePriceForEntry(e);
     // Cached input = the row's own cachedInput (5% on Gemini 4), else ~10% of
@@ -1159,10 +1161,11 @@ function cacheEconomicsForEntry(e) {
 // costForEntry with the fast-mode premium taken back out — the baseline the
 // "what fast mode cost you extra" figure is measured against. Two providers
 // carry speed === 'fast': Anthropic (usage.speed) and OpenAI Codex (the
-// rollout's effective service_tier "priority"); each prices through its own
+// rollout's REQUESTED service_tier "priority" / "ultrafast", counted fast only
+// on a row with that multiplier — codexSpeedFor); each prices through its own
 // table, forced to standard.
 function standardCostForEntry(e) {
-  if (e.provider === 'openai') return openaiTokenCost(e, priceForOpenAI(e.model, e.ts), 'standard');
+  if (e.provider === 'openai') return openaiTokenCost(e, priceForOpenAI(e.model, e.ts), 'standard') + (e.webSearches || 0) * OPENAI_WEB_SEARCH_PER_CALL;
   const price = priceFor(e.model, e.ts, 'standard', false, claudePromptTokens(e));
   return claudeTokenCost(e, price) + (e.webSearches / 1000) * price.webSearchPer1k;
 }
@@ -1289,7 +1292,7 @@ const PRICING_OPENAI = {
   'gpt-6-astra-wm':     { input: 10,   output: 50,  cachedInput: 1, longContext: true, fastMult: 2, ultrafastMult: 6, cacheWriteMult: 1.25 },
   // GPT-6 Sol + Luna (2026-09-22; in Codex's catalog since 0.156). Codex's
   // TUI runs BOTH on Fast (service_tier "priority") by default — the rollout
-  // records the effective tier, see parseCodexFile.
+  // records the selected tier, see parseCodexFile.
   'gpt-6-sol':          { input: 2,    output: 10,  cachedInput: 0.2, longContext: true, fastMult: 2, cacheWriteMult: 1.25 },
   'gpt-6-luna':         { input: 0.1,  output: 0.5, cachedInput: 0.01, longContext: true, fastMult: 2, cacheWriteMult: 1.25 },
   // GPT-5.6 family (GA 2026-07-09). Terra and Luna were cut 2026-07-30 (−20% /
@@ -1411,6 +1414,11 @@ const OPENAI_CACHE_READ_MULT = 0.10; // default when a row has no cachedInput
 const OPENAI_LONG_CONTEXT_TOKENS = 272000;
 const OPENAI_LONG_CTX_INPUT_MULT = 2;
 const OPENAI_LONG_CTX_OUTPUT_MULT = 1.5;
+// OpenAI's web_search tool (the non-preview tool Codex sends): $10.00 per 1K
+// calls, search content tokens billed at model rates (pricing page "Tools",
+// verified 2026-12-11). Only search actions are counted (parseCodexFile).
+// A flat per-call fee: no Fast / long-context multiplier, like Claude's.
+const OPENAI_WEB_SEARCH_PER_CALL = 10 / 1000;
 
 // Bedrock-routed Codex sessions log "[<region>.]openai.<id>" — reduced to the
 // bare id for the lookup only (raw string stays the display model). Same
@@ -1698,7 +1706,8 @@ function claudeDir() {
 // cap recursion depth as a backstop. Without this, a single junction cycle in
 // ~/.claude wedges the whole server (the request never returns).
 const WALK_MAX_DEPTH = 40;
-function walkJsonl(dir, out, seen, depth) {
+// `zst` (Codex only) also collects compressed `*.jsonl.zst` rollouts.
+function walkJsonl(dir, out, seen, depth, zst) {
   if (out === undefined) { out = []; seen = new Set(); depth = 0; }
   if (depth > WALK_MAX_DEPTH) return out;
 
@@ -1731,8 +1740,8 @@ function walkJsonl(dir, out, seen, depth) {
       } catch (_) { continue; }
     }
     if (isDir) {
-      walkJsonl(full, out, seen, depth + 1);
-    } else if (isFile && ent.name.endsWith('.jsonl')) {
+      walkJsonl(full, out, seen, depth + 1, zst);
+    } else if (isFile && (ent.name.endsWith('.jsonl') || (zst && ent.name.endsWith('.jsonl.zst')))) {
       out.push(full);
     }
   }
@@ -1744,13 +1753,44 @@ function projectsRoot() {
 }
 
 // OpenAI Codex CLI home (same read-only rules as ~/.claude). Codex writes
-// rollout logs to ~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl.
+// rollout logs to ~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl,
+// moves archived threads to ~/.codex/archived_sessions/ and can compress cold
+// rollouts to rollout-….jsonl.zst (all read below, never written).
 function codexDir() {
   return process.env.CODEX_DIR || process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
 }
 
 function codexSessionsRoot() {
   return path.join(codexDir(), 'sessions');
+}
+
+// `/archive` (TUI) and thread/archive (app / IDE) MOVE a rollout, and its
+// spawned subagent rollouts, to <codex>/archived_sessions/<same file name>
+// (a flat folder; a restore moves it back). Same bytes and same name give
+// the same replay-safe keys, so reading both trees never double-counts.
+// Without this an archived thread's usage vanished from every live view
+// (sealed history kept only its per-day totals).
+function codexArchivedRoot() {
+  return path.join(codexDir(), 'archived_sessions');
+}
+
+// Every Codex rollout: sessions/ FIRST, then archived_sessions/ — if a move
+// lands between the two walks the file shows up twice (the stale path fails
+// statSync, the keys dedup) instead of zero times (which would drop its
+// cached parse for one cycle).
+// Codex's OPT-IN rollout compression (features.local_thread_store_compression,
+// or the experimental app-server rollout/compress RPC; still off by default
+// on 2026-12-11) replaces a rollout whose mtime is >= 7 days old with
+// rollout-….jsonl.zst and deletes the .jsonl; an append / resume decodes it
+// back to .jsonl. Mid-swap both can exist: the plain sibling wins.
+function codexRolloutFiles() {
+  const pick = (all) => {
+    const plain = new Set(all.filter((f) => f.endsWith('.jsonl')));
+    return all.filter((f) => !f.endsWith('.jsonl.zst') || !plain.has(f.slice(0, -4)));
+  };
+  const live = pick(walkJsonl(codexSessionsRoot(), undefined, undefined, undefined, true));
+  const archived = pick(walkJsonl(codexArchivedRoot(), undefined, undefined, undefined, true));
+  return { files: live.concat(archived), archived: new Set(archived) };
 }
 
 // --- Other agents (all read-only, same as ~/.claude) --------------------------
@@ -1995,8 +2035,13 @@ function userText(rec) {
 // thread stopped: the kind of its last meaningful line and any tool calls
 // still waiting for a result. computeAgentState() turns that — plus Claude
 // Code's own live status file — into working / thinking / waiting / idle.
-// Tools whose open call means Claude is waiting on YOU, not working.
-const WAITING_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode']);
+// Open tool calls that mean the agent is waiting on YOU, not working.
+// Claude Code: AskUserQuestion / ExitPlanMode. Codex: its own
+// request_user_input (Plan-mode questions by default): the function_call is
+// persisted before the tool runs and its output only after the answer. NOT
+// request_user_input_async, which returns {"accepted":true} at once (see
+// codexConvStep for how a foreign namespace is kept out).
+const WAITING_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode', 'request_user_input']);
 // Classify one main-thread transcript record, updating `open` (tool_use id →
 // tool name) as calls start and resolve. Returns the step kind or null.
 function claudeConvStep(rec, open, st) {
@@ -2514,34 +2559,143 @@ function parseFile(filePath) {
 //   {"timestamp":"ISO","type":"session_meta"|"turn_context"|"event_msg"|…,
 //    "payload":{…}}
 // Usage arrives in event_msg payloads of type "token_count":
-//   payload.info.last_token_usage   — this turn's usage (preferred)
-//   payload.info.total_token_usage  — cumulative session usage (delta fallback)
+//   payload.info.last_token_usage   — the newest response's usage
+//   payload.info.total_token_usage  — cumulative session usage
 // with { input_tokens (INCLUDES cached), cached_input_tokens, output_tokens
 // (includes reasoning), reasoning_output_tokens, total_tokens }.
-// Model + reasoning effort come from turn_context; the session id, cwd and
-// first user prompt from session_meta / user_message events.
-// Shapes verified against a real rollout written by codex 0.144.3.
+// Model + reasoning effort come from turn_context; the session id and cwd
+// from the FIRST session_meta; the first user prompt from user_message
+// (legacy) / item_completed UserMessage (paginated, Codex >= 0.147.0) events.
+// Shapes verified against a real rollout written by codex 0.144.3, and
+// against openai/codex main (codex-rs/protocol, codex-rs/rollout) 2026-12-11.
 // ---------------------------------------------------------------------------
+const CODEX_USAGE_FIELDS = ['input_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'output_tokens', 'reasoning_output_tokens', 'total_tokens'];
 function diffUsage(tot, prev) {
   const d = {};
-  for (const k of ['input_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'output_tokens', 'reasoning_output_tokens', 'total_tokens']) {
-    d[k] = Math.max(0, num(tot[k]) - num(prev[k]));
-  }
+  for (const k of CODEX_USAGE_FIELDS) d[k] = Math.max(0, num(tot[k]) - num(prev[k]));
   return d;
 }
+// Every field of a cumulative total at least the previous one's (a missing
+// field counts as 0, like num()).
+function usageAdvanced(tot, prev) {
+  return CODEX_USAGE_FIELDS.every((k) => num(tot[k]) >= num(prev[k]));
+}
+
+// The quota family of a rate_limits snapshot (`limit_id`). Absent / empty =
+// 'codex', as in Codex's own merge_rate_limit_fields; normalised like its
+// normalize_limit_id (lowercase, '-' → '_'). null = unusable → ignored.
+function codexLimitFamily(v) {
+  if (v == null || v === '') return 'codex';
+  if (typeof v !== 'string') return null;
+  const s = v.trim().toLowerCase().replace(/-/g, '_');
+  if (!s) return 'codex';
+  return /^[a-z0-9_]{1,40}$/.test(s) && !METER_KEY_RESERVED.has(s) ? s : null;
+}
+
+// Model providers that run on the user's OWN hardware (or a server they run
+// themselves): nobody bills per token, so their usage costs $0 and their
+// model names (gpt-oss:20b, qwen2.5-coder:7b…) never reach a price table
+// (no "unknown model" line, no borrowed default rate).
+//   Codex (session_meta.model_provider / thread_settings.model_provider_id):
+//   its built-in OSS providers "ollama" and "lmstudio" (model-provider-info
+//   OLLAMA_OSS_PROVIDER_ID / LMSTUDIO_OSS_PROVIDER_ID), "oss" (the single
+//   --oss provider id of older releases) and "ollama-chat" (removed, older
+//   rollouts still carry it).
+//   Continue (`provider` on every tokensGenerated event): Ollama, LM Studio,
+//   llama.cpp, llamafile, Msty, text-generation-webui, Docker Model Runner,
+//   Lemonade, Llama Stack and vLLM (core/llm/llms providerName values).
+// Ollama's paid cloud models ride the same provider; they bill by
+// subscription, not per token, so $0 is still the honest per-token figure.
+const LOCAL_MODEL_PROVIDERS = new Set(['ollama', 'lmstudio', 'oss', 'ollama-chat',
+  'llama.cpp', 'llamacpp', 'llamafile', 'msty', 'text-gen-webui', 'docker', 'lemonade', 'llamastack', 'vllm']);
+
+// Codex >= 0.151.0 sends NO service tier on a guardian-reviewer request
+// (core/src/client.rs: header x-codex-guardian: reviewer → request.service_tier
+// = None), whatever the reviewer thread's own settings say.
+const CODEX_GUARDIAN_NO_TIER = versionNum('0.151.0');
+
+// Codex's thread_settings.service_tier is the tier the session SELECTED, not
+// the one billed: per request Codex drops a tier the model's catalog entry
+// doesn't list (ModelInfo::service_tier_for_request; flex always passes) and
+// the explicit-standard "default". An entry therefore counts as Fast /
+// Ultrafast only on a row with a published multiplier — the same rows
+// openaiSpeedMult prices — so a priority turn on a model without a Fast price
+// is a standard message, not a zero-premium "fast" one.
+function codexSpeedFor(model, tier, ts) {
+  if (tier !== 'priority' && tier !== 'fast' && tier !== 'ultrafast') return 'standard';
+  const p = priceForOpenAI(model, ts);
+  return (tier === 'ultrafast' ? p.ultrafastMult : p.fastMult) ? 'fast' : 'standard';
+}
+
+// Compressed rollouts (*.jsonl.zst, see codexRolloutFiles). zlib's zstd is
+// Node >= 22.15 / 23.8 (the packaged executables build on Node 22.x, which
+// has it); older Node skips them with one log line.
+// Returns the text, null = transient (retried next request) or undefined =
+// permanent (an empty parse is cached until the file's mtime changes).
+const ZSTD_MAX_OUT = require('buffer').constants.MAX_STRING_LENGTH; // can't become a string past this anyway
+let zstdMissingWarned = false;
+const zstdBadWarned = new Set();
+function readCodexZst(f) {
+  if (typeof zlib.zstdDecompressSync !== 'function') {
+    if (!zstdMissingWarned) {
+      zstdMissingWarned = true;
+      console.warn(`[burnglass] compressed Codex rollouts (*.jsonl.zst) skipped — reading them needs Node >= 22.15 or >= 23.8 (running ${process.version})`);
+    }
+    return undefined;
+  }
+  let buf;
+  try { buf = fs.readFileSync(f); } catch (_) { return null; }
+  try {
+    return zlib.zstdDecompressSync(buf, { maxOutputLength: ZSTD_MAX_OUT }).toString('utf8');
+  } catch (err) {
+    if (!zstdBadWarned.has(f)) {
+      zstdBadWarned.add(f);
+      console.warn(`[burnglass] could not decompress Codex rollout ${path.basename(f)}: ${err.code || err.message}`);
+    }
+    return undefined;
+  }
+}
+
+const CODEX_EMPTY_PARSE = () => ({ entries: [], sessionMeta: {}, ultracodeSessions: [], effortEvents: [], codexRateSnapshot: null, conv: null });
 
 function parseCodexFile(filePath) {
   let raw;
-  try {
-    raw = fs.readFileSync(filePath, 'utf8');
-  } catch (_) {
-    return null; // locked mid-write — retry next request, do not cache
+  if (filePath.endsWith('.zst')) {
+    raw = readCodexZst(filePath);
+    if (raw === null) return null;
+    if (raw === undefined) return CODEX_EMPTY_PARSE();
+  } else {
+    try {
+      raw = fs.readFileSync(filePath, 'utf8');
+    } catch (_) {
+      return null; // locked mid-write — retry next request, do not cache
+    }
   }
+  // The file's own name without .jsonl / .jsonl.zst — the identity of a
+  // rollout without a session_meta. Shared by both forms so a compressed
+  // rollout keeps its plain twin's keys (global dedup + archive identity).
+  const base = path.basename(filePath).replace(/\.jsonl(\.zst)?$/, '');
   const entries = [];
   const sessionMeta = {};
   let sid = '';
   let groupSid = ''; // session the rollout's usage belongs to (see session_meta)
   let isSub = false; // a subagent rollout (spawned agent, auto-reviewer, /review)
+  let isGuardian = false; // the auto-reviewer's own rollout (see token_usage_record)
+  // FORKS (/fork, `codex fork`, spawn_agent fork mode) copy the parent's
+  // history into the child's rollout, re-stamped with the fork time — its
+  // session_meta and every token_count included. The FIRST session_meta is
+  // the file's own (Codex's recorder uses the same rule); everything before
+  // the child's own startup snapshot (the first thread_settings_applied whose
+  // thread_id is the file's own id — Codex's fork boundary, core/src/agent/
+  // history.rs) is inherited: no entries, no rate readings, no live state.
+  // LIMITATION: Codex < 0.152 wrote no thread_id on that snapshot, so those
+  // forks still count their copy (fail open, as before).
+  let metaSeen = false;
+  let ownId = '';
+  let forked = false;
+  let boundaryAt = -1;    // entries.length at the boundary
+  let cliVersion = 0;     // versionNum(session_meta.cli_version), 0 = unknown
+  let providerId = '';    // model provider; '' = not recorded (older rollouts)
   // Where the turn stopped (live state for the Discord art): turn start/end
   // events and tool calls still waiting for their output.
   const openCalls = new Map();
@@ -2549,23 +2703,100 @@ function parseCodexFile(filePath) {
   let project = '';
   let model = 'gpt-unknown';
   let effort = null;
-  let serviceTier = 'standard'; // effective tier from thread_settings_applied (state snapshot)
+  let serviceTier = 'standard'; // REQUESTED tier from thread_settings_applied (state snapshot)
   let prevTotal = null;
+  let pendingSearches = 0; // billed web searches since the last usage entry
   // Codex token_count events also carry a rate_limits snapshot of the ChatGPT
-  // account's Codex allowance (primary=session window, secondary=weekly) —
-  // official meters, straight from the local log. Keep the newest one.
-  let rateSnapshot = null;
+  // account's Codex allowance — official meters, straight from the local log.
+  // Snapshots come one per quota FAMILY (`limit_id`) and Codex persists only
+  // the LAST family recorded for a response, so "the newest snapshot of any
+  // kind" can be another model's quota (codex_bengalfox / gpt-5.2-codex-sonic,
+  // a Reserve bucket). Only the 'codex' family counts, and each window (slot)
+  // keeps its OWN newest usable reading: Codex 0.175 merges partial updates
+  // that carry one window only.
+  let rateWins = null;    // { primary?: {ts, w}, secondary?: {ts, w} }
+  let rateLatest = null;  // newest codex-family snapshot of ANY shape: {ts, reached}
+  let ratePlan = null;    // newest non-null plan_type: {ts, v}
+  let rateCredits = null; // newest credits snapshot: {ts, v}
   // token_count events can precede the first turn_context in a rollout; buffer
   // those entries and backfill the model (and cost) once it is known instead
   // of leaving a "gpt-unknown" row on the dashboard.
   const preModelEntries = [];
+  const recEntries = []; // guardian rollouts: one entry per token_usage_record
+
+  // A guardian-reviewer request carries no tier on current Codex.
+  const tierNow = () => (isGuardian && cliVersion >= CODEX_GUARDIAN_NO_TIER ? 'standard' : serviceTier);
+  // One usage entry from a Codex TokenUsage object. Every field stays in the
+  // literal (memory rule: no add-then-delete on entry objects).
+  const usageEntry = (u, ts, o) => {
+    const input = num(u.input_tokens), cached = num(u.cached_input_tokens), output = num(u.output_tokens);
+    if (input + output <= 0) return null;
+    // cache_write_input_tokens (rollouts ≥ 0.145) is ALSO a subset of input,
+    // disjoint from cached; absent in older rollouts → 0.
+    const written = Math.min(num(u.cache_write_input_tokens), Math.max(0, input - cached));
+    const local = LOCAL_MODEL_PROVIDERS.has(providerId);
+    const e = {
+      ts,
+      provider: 'openai',
+      model: o.model,
+      source: 'codex',
+      // Ultrafast (2026-09-29, GPT-6 Astra) is a faster, pricier tier of the
+      // same kind — speed 'fast' keeps the fast-mode spend and chips; its own
+      // multiplier comes from serviceTier (openaiSpeedMult).
+      speed: local ? 'standard' : codexSpeedFor(o.model, o.tier, ts),
+      serviceTier: intern(local ? 'standard' : o.tier), // a local server has no tiers
+      // OpenAI semantics: input INCLUDES cached and cache-written; split so
+      // tokensOf() and the per-category cost both come out right.
+      inputTokens: Math.max(0, input - cached - written),
+      outputTokens: output,
+      cacheWrite5m: written,
+      cacheWrite1h: 0,
+      cacheRead: cached,
+      webSearches: o.webSearches || 0,
+      sessionId: groupSid || sid || base,
+      project,
+      sidechain: o.sidechain, // never the "what you're running" model (activeNow)
+      // Parse-time effort lives in its own immutable field; annotateModes
+      // seeds from it every pass, so e.effort stays a pure per-pass output
+      // (cached entries are re-annotated on every request).
+      parseEffort: o.effort,
+      key: o.key,
+    };
+    if (local) { e.cost = 0; e.costFromSource = true; } // nothing re-prices it
+    else e.cost = costForEntry(e);
+    return e;
+  };
+  const noteRateLimits = (rl, ts) => {
+    if (!rl || typeof rl !== 'object') return;
+    // Only OpenAI's own Codex quota: a custom provider can report quota
+    // headers of its own (Codex 0.175 shows them in /status).
+    if (providerId && providerId !== 'openai') return;
+    if (codexLimitFamily(rl.limit_id) !== 'codex') return;
+    for (const slot of ['primary', 'secondary']) {
+      const w = rl[slot];
+      // An at-limit snapshot can carry a window without used_percent.
+      if (!w || typeof w !== 'object' || typeof w.used_percent !== 'number' || !isFinite(w.used_percent)) continue;
+      rateWins = rateWins || {};
+      if (!rateWins[slot] || ts >= rateWins[slot].ts) rateWins[slot] = { ts, w };
+    }
+    // rate_limit_reached_type is set only on the snapshot written right after
+    // a usage-limit 429 (Codex never carries it forward), which is often one
+    // without used_percent — so it is read from the newest snapshot of any shape.
+    if (!rateLatest || ts >= rateLatest.ts) {
+      rateLatest = { ts, reached: typeof rl.rate_limit_reached_type === 'string' ? rl.rate_limit_reached_type : null };
+    }
+    // plan_type arrives only over Codex's websocket transport (null on header
+    // snapshots), credits on both: keep the newest non-null of each.
+    if (typeof rl.plan_type === 'string' && rl.plan_type && (!ratePlan || ts >= ratePlan.ts)) ratePlan = { ts, v: rl.plan_type };
+    if (rl.credits && typeof rl.credits === 'object' && (!rateCredits || ts >= rateCredits.ts)) rateCredits = { ts, v: rl.credits };
+  };
 
   for (const line of raw.split('\n')) {
     if (!line) continue;
     let rec;
     try { rec = JSON.parse(line); } catch (_) { continue; } // partial trailing write
     if (!rec || typeof rec !== 'object') continue;
-    const p = rec.payload || {};
+    const p = rec.payload && typeof rec.payload === 'object' ? rec.payload : {};
 
     if (rec.type === 'event_msg' || rec.type === 'response_item') {
       const k = codexConvStep(rec.type, p, openCalls);
@@ -2574,18 +2805,36 @@ function parseCodexFile(filePath) {
     }
 
     if (rec.type === 'session_meta') {
+      if (metaSeen) {
+        // Copied fork history: never re-identify the file.
+        if (typeof p.id === 'string' && p.id && p.id !== ownId) forked = true;
+        continue;
+      }
+      metaSeen = true;
+      ownId = typeof p.id === 'string' ? p.id : '';
+      if (p.forked_from_id) forked = true;
       sid = p.session_id || p.id || sid;
-      // Subagent rollouts (spawn_agent threads, the auto-reviewer, /review):
-      // source {subagent: …} and/or parent_thread_id. Current Codex already
-      // gives them the ROOT's session_id; legacy ones (< 0.144) only carry
-      // their own thread id, so group them under the parent — one session,
-      // like Claude Code subagents. `sid` stays the file's own identity for
-      // the replay-safe dedup key.
-      const src = p.source && typeof p.source === 'object' ? p.source.subagent : null;
-      isSub = !!(src || p.parent_thread_id || p.thread_source === 'subagent');
+      // Subagent rollouts (spawn_agent threads, the auto-reviewer, /review,
+      // memory consolidation): source {subagent: …} / {internal: …} and/or
+      // parent_thread_id. Current Codex already gives them the ROOT's
+      // session_id; legacy ones (< 0.144) only carry their own thread id, so
+      // group them under the parent — one session, like Claude Code
+      // subagents. `sid` (= session_id, else the file's own id) feeds the
+      // dedup key and sessionMeta, so for a CURRENT subagent it is the ROOT
+      // id, shared with the parent's rollout. That is harmless for the key,
+      // which also carries the ms timestamp and this thread's own cumulative
+      // total; sessionMeta merges first-fill and subagents never set the
+      // title, so the root's own prompt wins.
+      const so = p.source && typeof p.source === 'object' ? p.source : null;
+      const src = so ? so.subagent : null;
+      isGuardian = !!((so && (so.internal === 'guardian' || (src && typeof src === 'object' && src.other === 'guardian')))
+        || p.thread_source === 'guardian_review');
+      isSub = !!(src || (so && so.internal) || p.parent_thread_id || p.thread_source === 'subagent' || isGuardian);
       const parentId = p.parent_thread_id || (src && src.thread_spawn && src.thread_spawn.parent_thread_id) || '';
       groupSid = p.session_id || (isSub && parentId) || sid;
       project = p.cwd || project;
+      cliVersion = typeof p.cli_version === 'string' ? versionNum(p.cli_version) : 0;
+      if (typeof p.model_provider === 'string' && p.model_provider) providerId = p.model_provider.toLowerCase();
       if (sid && !sessionMeta[sid]) sessionMeta[sid] = { firstUserText: '', project };
       continue;
     }
@@ -2595,6 +2844,10 @@ function parseCodexFile(filePath) {
         while (preModelEntries.length) {
           const pe = preModelEntries.pop();
           pe.model = model;
+          if (pe.costFromSource) continue; // a local model stays $0
+          // The speed depends on the price row (codexSpeedFor): resolve it
+          // again now the model is known — gpt-unknown has no multiplier.
+          pe.speed = codexSpeedFor(model, pe.serviceTier, pe.ts);
           pe.cost = costForEntry(pe);
         }
       }
@@ -2603,105 +2856,209 @@ function parseCodexFile(filePath) {
       if (eff) effort = String(eff);
       continue;
     }
-    // Effective service tier (state snapshot, latest wins). Codex persists a
-    // thread_settings_applied event whose thread_settings.service_tier is the
-    // tier the session actually runs — including a MODEL DEFAULT the TUI
-    // resolved (GPT-6 Sol/Luna default to "priority" = Fast = 2× list).
+    // Requested service tier (state snapshot, latest wins).
+    // thread_settings_applied.thread_settings.service_tier is the session's
+    // tier PREFERENCE, including a model default the TUI resolved (GPT-6
+    // Sol/Luna → "priority"). It is not the billed tier: per request Codex
+    // drops the explicit-standard sentinel "default", any tier the model's
+    // catalog entry doesn't list (flex always passes), an unadvertised tier on
+    // Bedrock, and every tier on guardian-reviewer requests. Values: priority
+    // (Fast; "fast" is its config alias), flex, default, catalog ids such as
+    // ultrafast; absent = no tier (core never applies the catalog default).
     if (rec.type === 'event_msg' && p.type === 'thread_settings_applied') {
-      const st = p.thread_settings && p.thread_settings.service_tier;
+      const tset = p.thread_settings && typeof p.thread_settings === 'object' ? p.thread_settings : {};
+      const st = tset.service_tier;
       serviceTier = typeof st === 'string' && st ? st.toLowerCase() : 'standard';
+      if (typeof tset.model_provider_id === 'string' && tset.model_provider_id) providerId = tset.model_provider_id.toLowerCase();
+      if (forked && boundaryAt < 0 && ownId && p.thread_id === ownId) {
+        // The fork boundary (see above): the copied readings above it are the
+        // parent's old ones under new timestamps, its turn events not this
+        // thread's live state.
+        boundaryAt = entries.length;
+        rateWins = null; rateLatest = null; ratePlan = null; rateCredits = null;
+        convKind = null; convTs = 0; openCalls.clear();
+        pendingSearches = 0;
+      }
       continue;
     }
-    if (rec.type === 'event_msg' && p.type === 'user_message') {
-      if (sid && sessionMeta[sid] && !sessionMeta[sid].firstUserText && typeof p.message === 'string') {
-        sessionMeta[sid].firstUserText = p.message.replace(/\s+/g, ' ').trim();
+    // First prompt = the session title. Legacy rollouts write a user_message
+    // event; PAGINATED rollouts (Codex >= 0.147.0 TUI, >= 0.148.0 `codex
+    // exec`, every non-ephemeral thread) persist only item_completed
+    // {item:{type:'UserMessage', content:[{type:'text', text}, …]}}, whose text
+    // parts are joined the way Codex's UserMessageItem::message does it.
+    // Subagent rollouts never set it: a current one carries the ROOT's
+    // session_id, so its synthetic prompt would become the root's title.
+    if (rec.type === 'event_msg' && (p.type === 'user_message' || p.type === 'item_completed')) {
+      let txt = null;
+      if (p.type === 'user_message') txt = typeof p.message === 'string' ? p.message : null;
+      else if (p.item && p.item.type === 'UserMessage' && Array.isArray(p.item.content)) {
+        txt = p.item.content.map((c) => (c && c.type === 'text' && typeof c.text === 'string' ? c.text : '')).join('');
       }
+      if (txt !== null && !isSub && sid && sessionMeta[sid] && !sessionMeta[sid].firstUserText) {
+        sessionMeta[sid].firstUserText = txt.replace(/\s+/g, ' ').trim();
+      }
+      continue;
+    }
+    // Web searches: OpenAI bills its web_search tool per SEARCH action
+    // ("Search actions incur a tool call cost"; $10 per 1K calls,
+    // OPENAI_WEB_SEARCH_PER_CALL); the search content tokens are billed at
+    // model rates and already arrive in the response's usage. open_page /
+    // find_in_page actions are not counted — OpenAI doesn't say they are
+    // billed. Codex persists web_search_call items in both history modes,
+    // before the token_count of the response they belong to.
+    if (rec.type === 'response_item' && p.type === 'web_search_call') {
+      const a = p.action;
+      if (a && typeof a === 'object' && a.type === 'search' && p.status !== 'failed') pendingSearches++;
+      continue;
+    }
+    // Guardian usage (Codex >= 0.175.0): auto-review, background review
+    // compaction and guardian-v2 classifier requests are recorded in the
+    // REQUESTING session's rollout as raw_response_completed with a
+    // `guardian` attribution (persisted only with one). No tier is recorded
+    // (reviewer requests send none), and guardian.model is whatever made the
+    // request — never fall back to this thread's model or effort.
+    // incomplete_error responses still reported usage: billed.
+    if (rec.type === 'event_msg' && p.type === 'raw_response_completed') {
+      const g = p.guardian;
+      if (!g || typeof g !== 'object' || !p.token_usage || typeof p.token_usage !== 'object'
+        || typeof p.response_id !== 'string' || !p.response_id) continue;
+      const ts = Date.parse(rec.timestamp);
+      if (!isFinite(ts)) continue;
+      const e = usageEntry(p.token_usage, ts, {
+        model: typeof g.model === 'string' && g.model ? g.model : 'gpt-unknown',
+        tier: 'standard', effort: null, sidechain: true, key: 'cxr:' + p.response_id,
+      });
+      if (e) entries.push(e);
+      continue;
+    }
+    // A non-ephemeral reviewer ALSO writes its own rollout, with the same
+    // response ids in top-level token_usage_record lines. Read them ONLY in a
+    // guardian rollout (Codex writes one for every response of every session;
+    // in a main rollout token_count already carries that usage), under the
+    // same cxr:<response_id> key, so the response counts once. Records copied
+    // from a forked parent carry the parent's thread_id and are skipped.
+    if (rec.type === 'token_usage_record') {
+      if (!isGuardian) continue;
+      const rid = p.response_id;
+      if (typeof rid !== 'string' || !rid || !p.usage || typeof p.usage !== 'object') continue;
+      if (ownId && typeof p.thread_id === 'string' && p.thread_id && p.thread_id !== ownId) continue;
+      const ts = Date.parse(rec.timestamp);
+      if (!isFinite(ts)) continue;
+      const m = typeof p.model === 'string' && p.model ? p.model : model;
+      const e = usageEntry(p.usage, ts, { model: m, tier: tierNow(), effort, sidechain: true, key: 'cxr:' + rid });
+      if (e) { recEntries.push(e); if (m === 'gpt-unknown') preModelEntries.push(e); }
       continue;
     }
     if (rec.type === 'event_msg' && p.type === 'token_count') {
-      const info = p.info || {};
+      const info = p.info && typeof p.info === 'object' ? p.info : {};
       const ts = Date.parse(rec.timestamp);
       if (!isFinite(ts)) continue;
-      const rl = p.rate_limits;
-      const rlUsable = rl && typeof rl === 'object' && [rl.primary, rl.secondary].some(
-        (w) => w && typeof w === 'object' && typeof w.used_percent === 'number' && isFinite(w.used_percent));
-      if (rlUsable && (!rateSnapshot || ts >= rateSnapshot.ts)) {
-        rateSnapshot = { ts, limits: rl };
-      }
-      const tot = info.total_token_usage || null;
-      let u = info.last_token_usage || null;
-      if (!u && tot) u = prevTotal ? diffUsage(tot, prevTotal) : tot;
+      noteRateLimits(p.rate_limits, ts);
+      const tot = info.total_token_usage && typeof info.total_token_usage === 'object' ? info.total_token_usage : null;
+      const last = info.last_token_usage && typeof info.last_token_usage === 'object' ? info.last_token_usage : null;
+      // The usage is what the cumulative total ADVANCED by. Codex re-emits
+      // token_count with an UNCHANGED total when only the rate limits moved
+      // (every request's headers up to 0.130; still on local compaction,
+      // usage/spend-limit errors and attempts that end without
+      // response.completed), and on incomplete / resampled responses it adds
+      // to the total while last_token_usage still holds the PREVIOUS
+      // response. The delta is 0 for a re-emit, the response itself normally
+      // and the real usage of an incomplete one. last_token_usage is used
+      // only when the total went DOWN (fill_to_context_window resets it; its
+      // own "usage" has no input or output) or there is no earlier total.
+      // The rate limits of a re-emit were read above.
+      let u;
+      if (tot && prevTotal && usageAdvanced(tot, prevTotal)) u = diffUsage(tot, prevTotal);
+      else u = last || (tot && prevTotal ? diffUsage(tot, prevTotal) : tot);
       if (tot) prevTotal = tot;
       if (!u) continue;
-      const input = num(u.input_tokens), cached = num(u.cached_input_tokens), output = num(u.output_tokens);
-      if (input + output <= 0) continue;
-      // cache_write_input_tokens (rollouts ≥ 0.145) is ALSO a subset of input,
-      // disjoint from cached; absent in older rollouts → 0.
-      const written = Math.min(num(u.cache_write_input_tokens), Math.max(0, input - cached));
-      // Ultrafast (2026-09-29, GPT-6 Astra) is a faster, pricier tier of the
-      // same kind — speed 'fast' keeps the fast-mode spend and chips; its own
-      // multiplier comes from serviceTier (openaiSpeedMult).
-      const fast = serviceTier === 'priority' || serviceTier === 'fast' || serviceTier === 'ultrafast';
-      const e = {
-        ts,
-        provider: 'openai',
-        model,
-        source: 'codex',
-        speed: fast ? 'fast' : 'standard',
-        serviceTier: intern(serviceTier),
-        // OpenAI semantics: input INCLUDES cached and cache-written; split so
-        // tokensOf() and the per-category cost both come out right.
-        inputTokens: Math.max(0, input - cached - written),
-        outputTokens: output,
-        cacheWrite5m: written,
-        cacheWrite1h: 0,
-        cacheRead: cached,
-        webSearches: 0,
-        sessionId: groupSid || sid || path.basename(filePath, '.jsonl'),
-        project,
-        sidechain: isSub, // never the "what you're running" model (activeNow)
-        // Parse-time effort lives in its own immutable field; annotateModes
-        // seeds from it every pass, so e.effort stays a pure per-pass output
-        // (cached entries are re-annotated on every request).
-        parseEffort: effort,
+      const e = usageEntry(u, ts, {
+        model, tier: tierNow(), effort, sidechain: isSub, webSearches: pendingSearches,
         // Replay-safe key: a resumed rollout replaying the same cumulative
         // snapshot at the same timestamp dedups to one entry. Falls back to
         // the filename so sid-less files can never collide with each other.
-        key: 'cx:' + (sid || path.basename(filePath, '.jsonl')) + ':' + ts + ':' + (tot ? num(tot.total_tokens) : input + output),
-      };
-      e.cost = costForEntry(e);
+        key: 'cx:' + (sid || base) + ':' + ts + ':' + (tot ? num(tot.total_tokens) : num(u.input_tokens) + num(u.output_tokens)),
+      });
+      if (!e) continue;
+      pendingSearches = 0;
       entries.push(e);
       if (model === 'gpt-unknown') preModelEntries.push(e);
       continue;
     }
   }
-  const convSid = groupSid || sid || path.basename(filePath, '.jsonl');
+  // A guardian rollout's token_usage_record entries replace its token_count
+  // ones (same usage, one per response; token_count carries no response id
+  // to dedup against the parent's copy). One written by Codex before the
+  // records existed keeps the token_count path.
+  const own = isGuardian && recEntries.length ? recEntries
+    : boundaryAt > 0 ? entries.slice(boundaryAt) : entries;
+  const convSid = groupSid || sid || base;
   // A subagent rollout only ever signals "the session's helpers are busy".
   const subActiveTs = isSub && (convKind === 'prompt' || convKind === 'tool_use' || convKind === 'tool_result') ? convTs : 0;
   const conv = convKind
     ? (isSub ? { provider: 'codex', sessionId: convSid, kind: null, ts: 0, open: [], sideTs: convTs, subActiveTs }
       : { provider: 'codex', sessionId: convSid, kind: convKind, ts: convTs, open: Array.from(openCalls.values()), sideTs: 0, subActiveTs: 0 })
     : null;
-  return { entries, sessionMeta, ultracodeSessions: [], effortEvents: [], codexRateSnapshot: rateSnapshot, conv };
+  let rate = null;
+  if (rateWins || rateLatest || ratePlan || rateCredits) {
+    const wts = rateWins ? Object.values(rateWins).map((x) => x.ts) : [];
+    rate = {
+      ts: wts.length ? Math.max(...wts) : (rateLatest ? rateLatest.ts : 0),
+      windows: rateWins || {}, latest: rateLatest, plan: ratePlan, credits: rateCredits,
+    };
+  }
+  return { entries: own, sessionMeta, ultracodeSessions: [], effortEvents: [], codexRateSnapshot: rate, conv };
+}
+
+// Merge the per-file Codex rate readings (parseCodexFile's codexRateSnapshot)
+// into one: the newest reading PER WINDOW across all rollouts, so a newer
+// file that reported one window can't hide an older file's other window;
+// the newest extras likewise. Also used to lay an account reading
+// (refreshCodexLimits) over the rollouts — each window then comes from
+// whichever is fresher.
+function mergeCodexRate(acc, rs) {
+  if (!rs) return acc;
+  const out = acc || { ts: 0, windows: {}, latest: null, plan: null, credits: null };
+  for (const slot of ['primary', 'secondary']) {
+    const w = rs.windows && rs.windows[slot];
+    if (w && (!out.windows[slot] || w.ts > out.windows[slot].ts)) out.windows[slot] = w;
+  }
+  for (const k of ['latest', 'plan', 'credits']) {
+    if (rs[k] && (!out[k] || rs[k].ts > out[k].ts)) out[k] = rs[k];
+  }
+  if (rs.extra && (!out.extra || rs.ts > out.extraTs)) { out.extra = rs.extra; out.extraTs = rs.ts; }
+  const wts = Object.values(out.windows).map((x) => x.ts);
+  out.ts = wts.length ? Math.max(...wts) : Math.max(out.ts || 0, rs.ts || 0);
+  return out;
 }
 
 // Codex counterpart of claudeConvStep: turn_started/task_started open a turn
 // (model thinking), a function/custom/shell call without its output yet is a
 // running tool, task_complete / turn_aborted end the turn. Codex never
-// persists approval requests, so it has no "waiting on you" state.
+// persists approval requests (ExecApprovalRequest, ApplyPatchApprovalRequest,
+// RequestPermissions and RequestUserInput are transient events), so a pending
+// approval still reads as a running tool. Its request_user_input TOOL CALL is
+// different: a persisted function_call that stays open until the user
+// answers — in WAITING_TOOLS, so "waiting".
 function codexConvStep(type, p, open) {
   const t = p && p.type;
   if (type === 'event_msg') {
     // A new turn: calls left open by a killed turn (no turn_aborted) are dead.
-    // A mid-turn user_message is injected into the running turn — keep them.
     if (t === 'task_started' || t === 'turn_started') { open.clear(); return 'prompt'; }
-    if (t === 'user_message') return 'prompt';
+    // A mid-turn user message (steering) is injected into the running turn —
+    // keep the open calls. Paginated rollouts persist it as an item_completed
+    // UserMessage instead of a user_message.
+    if (t === 'user_message' || (t === 'item_completed' && p.item && p.item.type === 'UserMessage')) return 'prompt';
     if (t === 'task_complete' || t === 'turn_complete' || t === 'turn_aborted') { open.clear(); return 'reply'; }
     return null;
   }
   if (t === 'function_call' || t === 'custom_tool_call' || t === 'local_shell_call') {
     const id = p.call_id || p.id;
-    if (typeof id === 'string') open.set(id, String(p.name || t));
+    // A foreign namespace stays in the stored name, so an MCP tool that
+    // happens to be called request_user_input never reads as Codex's own
+    // (namespace message_user on current builds, none on older ones).
+    const ns = typeof p.namespace === 'string' && p.namespace && p.namespace !== 'message_user' ? p.namespace + '/' : '';
+    if (typeof id === 'string') open.set(id, ns + String(p.name || t));
     return 'tool_use';
   }
   if (t === 'function_call_output' || t === 'custom_tool_call_output' || t === 'local_shell_call_output') {
@@ -2813,7 +3170,12 @@ function parseContinueFile(filePath) {
       sessionId: 'continue', project: '',
       key: 'ct:' + filePath + ':' + i,
     });
-    e.cost = costForEntry(e);
+    // ...EXCEPT a local / self-hosted provider (Ollama, LM Studio, llama.cpp…,
+    // LOCAL_MODEL_PROVIDERS): the model runs on the user's own hardware, so
+    // it costs $0 whatever its name looks like (an Ollama "gpt-oss:20b" is
+    // not an OpenAI API call) and never reaches a price table.
+    if (LOCAL_MODEL_PROVIDERS.has(prov)) { e.cost = 0; e.costFromSource = true; }
+    else e.cost = costForEntry(e);
     entries.push(e);
   }
   const sessionMeta = entries.length ? { continue: { firstUserText: '', project: '' } } : {};
@@ -3368,44 +3730,101 @@ function parseCustomFile(filePath, src) {
   return { entries: Array.from(byId.values()), sessionMeta, ultracodeSessions: [], effortEvents: [] };
 }
 
-// Turn the newest Codex rate_limits snapshot into display buckets. resets_at
-// has been absolute (epoch seconds or ISO) in recent versions and
-// resets_in_seconds (relative to the event) in older ones — handle all three.
-// used_percent is 0–100. A bucket whose reset time has already passed is
-// marked stale: the window rolled over since the snapshot, so its percentage
-// no longer means anything.
-function codexMetersFromSnapshot(snap) {
-  if (!snap || !snap.limits) return null;
-  const buckets = [];
-  const addWindow = (key, w) => {
-    if (!w || typeof w !== 'object') return;
+// Turn the merged Codex rate readings (mergeCodexRate: rollouts, plus the
+// opt-in account reading) into display buckets. resets_at has been absolute
+// (epoch seconds or ISO) in recent versions and resets_in_seconds (relative
+// to the reading) in older ones — handle all three. used_percent is 0–100
+// (Codex says it "can exceed 100"; the bar clamps).
+// Each window keeps its OWN reading time (additive `asOf`): a turn that
+// reported one window keeps the other from an earlier reading. A window of
+// the NEWEST reading whose reset has passed is marked stale (it rolled over
+// since; dimmed, never alerted). An OLDER carried-over window is dropped
+// instead once its reset passed (or, without a reset time, once its own
+// length since the reading did), and when a newer reading put a window of
+// the same length in the other slot — slots are not kinds (the primary slot
+// can hold the weekly window), which is also why the label, the additive
+// `windowMinutes` and every consumer go by the window's LENGTH, never by the
+// codex_primary / codex_secondary key.
+const CODEX_REACHED_TYPES = new Set(['rate_limit_reached', 'workspace_owner_credits_depleted',
+  'workspace_member_credits_depleted', 'workspace_owner_usage_limit_reached', 'workspace_member_usage_limit_reached']);
+function codexWindowIsWeekly(b) {
+  if (!b) return false;
+  if (b.windowMinutes) return b.windowMinutes >= 8000 && b.windowMinutes <= 12000;
+  return /weekly/i.test(typeof b.label === 'string' ? b.label : ''); // a pre-2.5 payload
+}
+function codexMetersFromSnapshot(snap, now = Date.now()) {
+  if (!snap || !snap.windows) return null;
+  const parsed = {};
+  for (const slot of ['primary', 'secondary']) {
+    const rw = snap.windows[slot];
+    if (!rw || !rw.w || typeof rw.w !== 'object' || !isFinite(rw.ts)) continue;
+    const w = rw.w;
     const pct = w.used_percent;
-    if (typeof pct !== 'number' || !isFinite(pct)) return;
+    if (typeof pct !== 'number' || !isFinite(pct)) continue;
     const mins = num(w.window_minutes || w.window_duration_mins);
     let resetsAt = null;
     const ra = w.resets_at;
     if (typeof ra === 'number' && isFinite(ra)) resetsAt = ra < 1e12 ? ra * 1000 : ra;
     else if (typeof ra === 'string') { const t = Date.parse(ra); if (isFinite(t)) resetsAt = t; }
     else if (typeof w.resets_in_seconds === 'number' && isFinite(w.resets_in_seconds)) {
-      resetsAt = snap.ts + w.resets_in_seconds * 1000;
+      resetsAt = rw.ts + w.resets_in_seconds * 1000; // relative to THIS window's reading
     }
+    parsed[slot] = { ts: rw.ts, pct, mins, resetsAt, src: rw.src === 'account' ? 'account' : 'rollout' };
+  }
+  const got = Object.values(parsed);
+  if (!got.length) return null;
+  const newest = Math.max(...got.map((x) => x.ts));
+  const buckets = [];
+  let newestSrc = 'rollout';
+  for (const slot of ['primary', 'secondary']) {
+    const x = parsed[slot];
+    if (!x) continue;
+    if (x.ts < newest) {
+      if (x.resetsAt != null ? x.resetsAt < now : (x.mins > 0 && x.ts + x.mins * 60e3 < now)) continue;
+      const other = parsed[slot === 'primary' ? 'secondary' : 'primary'];
+      if (other && other.ts > x.ts && x.mins > 0 && other.mins === x.mins) continue;
+    } else newestSrc = x.src;
+    const mins = x.mins;
     let label;
     if (mins && mins <= 360) label = 'Codex · session (5h)';
     else if (mins && mins >= 8000 && mins <= 12000) label = 'Codex · weekly';
     else if (mins) label = 'Codex · ' + (mins % 1440 === 0 ? (mins / 1440) + '-day' : mins + '-min');
-    else label = key === 'primary' ? 'Codex · session' : 'Codex · weekly';
+    else label = slot === 'primary' ? 'Codex · session' : 'Codex · weekly';
     buckets.push({
-      key: 'codex_' + key,
+      key: 'codex_' + slot,
       label,
-      pct: Math.max(0, Math.min(100, pct)),
-      resetsAt,
-      stale: resetsAt != null && resetsAt < Date.now(),
+      pct: Math.max(0, Math.min(100, x.pct)),
+      resetsAt: x.resetsAt,
+      stale: x.resetsAt != null && x.resetsAt < now,
+      asOf: x.ts,
+      windowMinutes: mins || null,
+      source: x.src,
     });
-  };
-  addWindow('primary', snap.limits.primary);
-  addWindow('secondary', snap.limits.secondary);
+  }
   if (!buckets.length) return null;
-  return { asOf: snap.ts, buckets };
+  const out = { asOf: newest, buckets, source: newestSrc };
+  // Quota extras (all additive). The plan and the credits are the newest
+  // ones any reading carried; CREDITS ARE THEIR OWN UNIT (like Meshy's):
+  // never a cost, never converted by the display currency.
+  const pt = snap.plan && snap.plan.v;
+  if (typeof pt === 'string' && /^[a-z][a-z0-9_]{0,39}$/.test(pt) && pt !== 'unknown' && !METER_KEY_RESERVED.has(pt)) out.planType = pt;
+  const c = snap.credits && snap.credits.v;
+  if (c && typeof c === 'object' && typeof c.has_credits === 'boolean' && typeof c.unlimited === 'boolean') {
+    const b = typeof c.balance === 'string' ? c.balance.trim() : typeof c.balance === 'number' && isFinite(c.balance) ? String(c.balance) : '';
+    out.credits = { hasCredits: c.has_credits, unlimited: c.unlimited, balance: /^\d{1,12}(\.\d{1,6})?$/.test(b) ? b : null };
+  }
+  // Why a meter is maxed ("workspace out of credits"…) — only from the NEWEST
+  // reading: Codex writes it once, right after the 429, and the next reading
+  // clears it. A plain rate_limit_reached over windows that all rolled since
+  // is over.
+  const lt = snap.latest;
+  const rt = lt && lt.ts >= newest ? lt.reached : null;
+  if (typeof rt === 'string' && CODEX_REACHED_TYPES.has(rt) && !(rt === 'rate_limit_reached' && buckets.every((x) => x.stale))) {
+    out.reachedType = rt;
+    out.reachedAt = lt.ts;
+  }
+  if (Array.isArray(snap.extra) && snap.extra.length) out.extra = snap.extra;
+  return out;
 }
 
 // Walk all files; reuse cached parse when mtime is unchanged. Returns the merged
@@ -3414,7 +3833,8 @@ function codexMetersFromSnapshot(snap) {
 function parseAll() {
   const walkT0 = Date.now();
   const claudeFiles = walkJsonl(projectsRoot());
-  const codexFiles = walkJsonl(codexSessionsRoot());
+  // sessions/ + archived_sessions/, plain and compressed (codexRolloutFiles).
+  const { files: codexFiles, archived: codexArchivedSet } = codexRolloutFiles();
   // Other agents — each discovered independently; absent dirs yield [] so the
   // source simply never appears. Continue's dev_data holds several .jsonl kinds;
   // only tokensGenerated.jsonl carries usage. Cline's are .json (not .jsonl).
@@ -3518,7 +3938,11 @@ function parseAll() {
       ultracodeSessions: result.ultracodeSessions || [],
       effortEvents: result.effortEvents || [],
       codexRateSnapshot: result.codexRateSnapshot || null,
-      conv: result.conv || null,
+      // Codex refuses to archive a thread that still has an active writer, so
+      // an archived rollout is never live: one that ended mid-tool must not
+      // show "working" for the next 15 minutes. (Its rate readings stay —
+      // still real account readings.)
+      conv: codexArchivedSet.has(f) ? null : (result.conv || null),
     });
     parsed++;
   }
@@ -3554,6 +3978,11 @@ function parseAll() {
       const prevIdx = globalSeen.get(e.key);
       if (prevIdx !== undefined) {
         if (e.provider === 'custom' && e.ts >= merged[prevIdx].ts) merged[prevIdx] = e;
+        // A guardian response recorded twice (the requesting session's
+        // raw_response_completed + the reviewer's own token_usage_record):
+        // keep the higher-priced copy, so the result never depends on which
+        // file was parsed first.
+        else if (e.key.startsWith('cxr:') && e.cost > merged[prevIdx].cost) merged[prevIdx] = e;
         continue;
       }
       globalSeen.set(e.key, merged.length);
@@ -3561,7 +3990,7 @@ function parseAll() {
     }
     for (const sid of us || []) ultracodeSessions.add(sid);
     for (const e of ev || []) effortEvents.push(e);
-    if (rs && (!codexRateSnapshot || rs.ts > codexRateSnapshot.ts)) codexRateSnapshot = rs;
+    codexRateSnapshot = mergeCodexRate(codexRateSnapshot, rs); // newest reading per window
     for (const sid of Object.keys(sm)) {
       const cur = sessionMeta[sid];
       const inc = sm[sid];
@@ -4932,10 +5361,14 @@ function buildSummary(sourceFilter, opts) {
   if (payload.currentBlock && !payload.currentBlock.official && payload.meters.noFiveHour) payload.currentBlock.noLimit = true;
   // Codex official meters come from rate_limits snapshots already present in
   // the local rollout logs — no opt-in needed, nothing leaves the machine.
-  // Account-level, so computed from the unfiltered parse.
-  payload.codexMeters = codexMetersFromSnapshot(codexRateSnapshot);
+  // With the Codex account opt-in on, the account-wide reading from
+  // chatgpt.com (wham/usage) is laid over them: each window comes from
+  // whichever reading is fresher. Account-level, so computed from the
+  // unfiltered parse.
+  payload.codexMeters = codexMetersFromSnapshot(mergeCodexRate(codexRateSnapshot, codexLimitsForPayload(background)));
   // Codex account TOKEN totals (all devices) — opt-in, ChatGPT endpoint.
   payload.codexUsage = codexUsageForPayload(background);
+  if (payload.codexUsage.enabled) payload.codexUsage.limits = codexLimitsStatus();
   // Meshy 3D credits — opt-in, api.meshy.ai, API-key authenticated. CREDITS
   // ARE NOT DOLLARS: this block is deliberately self-contained and is never
   // folded into totals/periods/planValue/budget, because Meshy publishes no
@@ -6843,13 +7276,31 @@ function readCodexAuth() {
 // Normalize TokenUsageProfile.stats. All fields are optional server-side;
 // aggregates (today / last 7 / last 30 days) are computed here so the UI
 // stays dumb. Bucket dates are YYYY-MM-DD (UTC day keys).
+// The reply's `metadata` (2026-09-15 in Codex's client) adds stats_as_of —
+// shown as "as of", never used as the window end: Codex's own chart anchors
+// on the UTC wall clock too, and re-anchoring would relabel yesterday as
+// "Today" — and stats_error, which only flips a `partial` flag (Codex treats
+// the text as sensitive: it is never copied, returned or logged). The
+// `profile` block (display name, username) is never read.
 function normalizeCodexUsage(j) {
   if (!j || typeof j !== 'object') return null;
   const hasStats = j.stats && typeof j.stats === 'object';
   const s = hasStats ? j.stats : j;
   const n = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
+  const pct = (v) => (typeof v === 'number' && isFinite(v) && v >= 0 && v <= 100 ? v : null);
+  const meta = hasStats && j.metadata && typeof j.metadata === 'object' ? j.metadata : null;
+  let statsAsOf = null;
+  if (meta && typeof meta.stats_as_of === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(meta.stats_as_of)) {
+    const t = Date.parse(meta.stats_as_of + 'T00:00:00Z');
+    if (isFinite(t) && new Date(t).toISOString().slice(0, 10) === meta.stats_as_of) statsAsOf = meta.stats_as_of;
+  }
+  const partial = !!(meta && typeof meta.stats_error === 'string' && meta.stats_error.trim() !== '');
+  const effortRaw = typeof s.most_used_reasoning_effort === 'string' ? s.most_used_reasoning_effort.trim() : '';
   const buckets = [];
-  if (Array.isArray(s.daily_usage_buckets)) {
+  // No bucket list at all = Codex's "token activity history unavailable": the
+  // day aggregates are unknown (null), not zero. An explicit [] keeps zeros.
+  const hasBuckets = Array.isArray(s.daily_usage_buckets);
+  if (hasBuckets) {
     for (const b of s.daily_usage_buckets) {
       if (!b || typeof b.start_date !== 'string' || typeof b.tokens !== 'number' || !isFinite(b.tokens)) continue;
       const date = b.start_date.slice(0, 10);
@@ -6880,8 +7331,19 @@ function normalizeCodexUsage(j) {
     lifetimeTokens: n(s.lifetime_tokens),
     peakDailyTokens: n(s.peak_daily_tokens),
     currentStreakDays: n(s.current_streak_days),
-    todayTokens, last7Tokens: last7, last30Tokens: last30,
+    todayTokens: hasBuckets ? todayTokens : null,
+    last7Tokens: hasBuckets ? last7 : null,
+    last30Tokens: hasBuckets ? last30 : null,
     buckets: buckets.slice(-30), // enough for the daily mini-chart
+    // Additive (Codex's own profile card shows these too).
+    longestStreakDays: n(s.longest_streak_days),
+    longestRunningTurnSec: n(s.longest_running_turn_sec),
+    totalThreads: n(s.total_threads),
+    fastModePct: pct(s.fast_mode_usage_percentage),
+    mostUsedEffort: /^[a-z][a-z_-]{0,15}$/i.test(effortRaw) ? effortRaw.toLowerCase() : null,
+    mostUsedEffortPct: pct(s.most_used_reasoning_effort_percentage),
+    statsAsOf,
+    partial,
   };
 }
 
@@ -6963,9 +7425,203 @@ function refreshCodexUsage(done) {
     codexUsageState.status = 'ok';
     codexUsageState.lastGoodAt = Date.now();
     codexUsageState.error = null;
-    console.log('[burnglass] codex account usage refreshed (' + stats.buckets.length + ' day bucket(s))');
+    // A partial reply stays 'ok' (a new status would read as "stale" in the
+    // UI); the flag rides on the stats, and the error text is never logged.
+    console.log('[burnglass] codex account usage refreshed (' + stats.buckets.length + ' day bucket(s))' + (stats.partial ? ' (partial)' : ''));
     done && done(codexUsageState);
   });
+}
+
+// ---- Codex plan limits (same opt-in) ---------------------------------------
+// GET chatgpt.com/backend-api/wham/usage — the account read behind Codex's own
+// /status (backend-client get_rate_limits): the plan's 5-hour / weekly
+// windows account-wide, current even when no local Codex turn ran lately
+// (a rollout snapshot is only as fresh as this device's last turn).
+// SAME consent (codexAccountUsage), token, headers and host as wham/profiles/me
+// above; plain GET, no query, and NOT the x-openai-codex-luna-reserve header
+// (Codex sends it only from clients that can apply Reserve, "not for passive
+// account usage readers"). The token is never logged. Only the windows, the
+// plan, the credits, the limit-reached reason and the other named limits
+// are kept — never account_id / user_id / rate_limit_reset_credits /
+// rate_limit_upsell. It SUPPLEMENTS the rollout snapshot: per window the
+// fresher reading wins (mergeCodexRate), and a reply without windows (a
+// spend-controlled account) leaves the rollouts in charge.
+// A test or proxy that redirects the profiles endpoint (BURNGLASS_CODEX_USAGE_API)
+// without naming a limits URL (BURNGLASS_CODEX_LIMITS_API) skips this call:
+// the token must not go to the real host behind that redirect's back.
+const CODEX_LIMITS_API_URL = envv('CODEX_LIMITS_API') ||
+  (envv('CODEX_USAGE_API') ? '' : 'https://chatgpt.com/backend-api/wham/usage');
+const CODEX_LIMITS_OK_MS = parseInt(envv('CODEX_LIMITS_CACHE_MS'), 10) || 5 * 60 * 1000;
+const CODEX_LIMITS_ERR_MS = Math.min(CODEX_LIMITS_OK_MS * 2, 20 * 60 * 1000);
+const codexLimitsState = {
+  status: 'off',  // off | ok | no-login | expired | error | rate-limited | skipped
+  reading: null,  // normalizeCodexLimits() — last good, kept through errors
+  fetchedAt: null,
+  lastGoodAt: null,
+  nextAttemptAt: 0,
+  error: null,
+};
+let codexLimitsInFlight = false;
+let codexLimits429Streak = 0;
+let codexLimitsOwner = false; // the port owner (set in the listen callback) is the only one that asks
+
+// wham/usage reply → a reading in parseCodexFile's codexRateSnapshot shape
+// (windows / latest / plan / credits, + extra), so mergeCodexRate and
+// codexMetersFromSnapshot treat it like a rollout reading. Window fields are
+// integers here (used_percent, limit_window_seconds, reset_at in unix
+// SECONDS); Codex converts the length to minutes rounding up.
+function normalizeCodexLimits(j, now = Date.now()) {
+  if (!j || typeof j !== 'object' || Array.isArray(j)) return null;
+  const rl = j.rate_limit && typeof j.rate_limit === 'object' ? j.rate_limit : null;
+  if (!rl && typeof j.plan_type !== 'string') return null; // not this endpoint's shape
+  const win = (x) => {
+    if (!x || typeof x !== 'object') return null;
+    const used = x.used_percent;
+    const secs = x.limit_window_seconds;
+    const reset = x.reset_at;
+    if (typeof used !== 'number' || !isFinite(used) || typeof reset !== 'number' || !isFinite(reset) || reset <= 0) return null;
+    return {
+      used_percent: used,
+      window_minutes: typeof secs === 'number' && isFinite(secs) && secs > 0 ? Math.ceil(secs / 60) : 0,
+      resets_at: reset,
+    };
+  };
+  const windows = {};
+  const p = rl && win(rl.primary_window);
+  const s = rl && win(rl.secondary_window);
+  if (p) windows.primary = { ts: now, w: p, src: 'account' };
+  if (s) windows.secondary = { ts: now, w: s, src: 'account' };
+  const clean = (v, max) => (typeof v === 'string' ? v.replace(CONTROL_CHARS, '').replace(/[​-‏‪-‮⁦-⁩﻿]/g, '').trim().slice(0, max) : '');
+  const plan = clean(j.plan_type, 40).toLowerCase();
+  const rt = j.rate_limit_reached_type && typeof j.rate_limit_reached_type === 'object' ? j.rate_limit_reached_type.type : null;
+  const c = j.credits && typeof j.credits === 'object' ? j.credits : null;
+  const extra = [];
+  if (Array.isArray(j.additional_rate_limits)) {
+    for (const a of j.additional_rate_limits) {
+      if (extra.length >= 8) break;
+      if (!a || typeof a !== 'object') continue;
+      const name = clean(a.limit_name, 40);
+      const feature = clean(a.metered_feature, 40);
+      if (!name || METER_KEY_RESERVED.has(name) || METER_KEY_RESERVED.has(feature)) continue;
+      const ar = a.rate_limit && typeof a.rate_limit === 'object' ? a.rate_limit : null;
+      const fmt = (w) => {
+        const x = w && win(w);
+        return x ? { pct: Math.max(0, Math.min(100, x.used_percent)), windowMinutes: x.window_minutes || null, resetsAt: x.resets_at * 1000 } : null;
+      };
+      extra.push({ name, feature: feature || null, primary: fmt(ar && ar.primary_window), secondary: fmt(ar && ar.secondary_window) });
+    }
+  }
+  return {
+    ts: now,
+    windows,
+    latest: { ts: now, reached: typeof rt === 'string' ? rt : null },
+    plan: plan ? { ts: now, v: plan } : null,
+    credits: c ? { ts: now, v: { has_credits: c.has_credits, unlimited: c.unlimited, balance: c.balance } } : null,
+    extra,
+  };
+}
+
+function refreshCodexLimits(done) {
+  if (!codexLimitsOwner) return done && done(codexLimitsState);
+  if (!codexUsageEnabled()) { codexLimitsState.status = 'off'; return done && done(codexLimitsState); }
+  if (!CODEX_LIMITS_API_URL) { codexLimitsState.status = 'skipped'; return done && done(codexLimitsState); }
+  if (codexLimitsInFlight) return done && done(codexLimitsState);
+  codexLimitsInFlight = true;
+  const schedule = (ms) => { codexLimitsState.nextAttemptAt = Date.now() + ms; };
+  const auth = readCodexAuth();
+  if (!auth) {
+    codexLimitsInFlight = false;
+    schedule(CODEX_LIMITS_OK_MS);
+    codexLimitsState.status = 'no-login';
+    codexLimitsState.error = null; // codexUsage already explains the missing login
+    return done && done(codexLimitsState);
+  }
+  const headers = {
+    'Authorization': 'Bearer ' + auth.token,
+    'Content-Type': 'application/json',
+    'User-Agent': 'burnglass/' + PULSE_VERSION,
+  };
+  if (auth.accountId) headers['ChatGPT-Account-Id'] = auth.accountId;
+  fetchUrl(CODEX_LIMITS_API_URL, { timeoutMs: 8000, headers }, (err, body) => {
+    codexLimitsInFlight = false;
+    if (!codexUsageEnabled()) { codexLimitsState.status = 'off'; return done && done(codexLimitsState); }
+    codexLimitsState.fetchedAt = Date.now();
+    if (err) {
+      if (err.status === 429) {
+        codexLimits429Streak++;
+        let waitMs = null;
+        const ra = err.retryAfter;
+        if (ra != null) {
+          const sec = parseInt(ra, 10);
+          if (isFinite(sec) && sec > 0) waitMs = sec * 1000;
+          else { const t = Date.parse(ra); if (isFinite(t)) waitMs = t - Date.now(); }
+        }
+        if (waitMs == null || !isFinite(waitMs) || waitMs <= 0) {
+          waitMs = Math.min(CODEX_LIMITS_OK_MS * Math.pow(2, codexLimits429Streak - 1), CODEX_USAGE_429_MAX_MS);
+        }
+        waitMs = Math.max(5000, Math.min(waitMs, CODEX_USAGE_429_MAX_MS));
+        schedule(waitMs);
+        codexLimitsState.status = 'rate-limited';
+        codexLimitsState.error = codexUsageRateLimitMessage(waitMs);
+        console.warn('[burnglass] codex plan limits: ' + codexLimitsState.error);
+        return done && done(codexLimitsState);
+      }
+      schedule(CODEX_LIMITS_ERR_MS);
+      codexLimitsState.status = /HTTP 401|HTTP 403/.test(err.message) ? 'expired' : 'error';
+      codexLimitsState.error = 'codex plan limits fetch failed: ' + err.message;
+      console.warn('[burnglass] ' + codexLimitsState.error);
+      return done && done(codexLimitsState);
+    }
+    codexLimits429Streak = 0;
+    let j = null;
+    try { j = JSON.parse(body); } catch (_) {}
+    const reading = normalizeCodexLimits(j);
+    if (!reading) {
+      schedule(CODEX_LIMITS_ERR_MS);
+      codexLimitsState.status = 'error';
+      codexLimitsState.error = 'unexpected codex plan limits response';
+      return done && done(codexLimitsState);
+    }
+    schedule(CODEX_LIMITS_OK_MS);
+    codexLimitsState.reading = reading;
+    codexLimitsState.status = 'ok';
+    codexLimitsState.lastGoodAt = Date.now();
+    codexLimitsState.error = null;
+    console.log('[burnglass] codex plan limits refreshed (' + Object.keys(reading.windows).length + ' window(s))');
+    done && done(codexLimitsState);
+  });
+}
+
+// Lazily refresh on summary builds (same trickle as the token totals) and
+// hand the last good reading to the payload merge; null while off.
+function codexLimitsForPayload(background) {
+  if (!codexLimitsOwner || !codexUsageEnabled() || !CODEX_LIMITS_API_URL) return null;
+  const due = Date.now() >= (codexLimitsState.nextAttemptAt || 0);
+  const bgOk = !background || (Date.now() - (codexLimitsState.fetchedAt || 0) >= BACKGROUND_METERS_MS);
+  if (due && bgOk) refreshCodexLimits(); // async; the next poll picks it up
+  return codexLimitsState.reading;
+}
+// The call's own state for payload.codexUsage.limits (additive; no data).
+function codexLimitsStatus() {
+  return {
+    status: !CODEX_LIMITS_API_URL ? 'skipped' : codexLimitsState.status === 'off' ? 'loading' : codexLimitsState.status,
+    fetchedAt: codexLimitsState.fetchedAt,
+    lastGoodAt: codexLimitsState.lastGoodAt,
+    error: codexLimitsState.status === 'rate-limited'
+      ? codexUsageRateLimitMessage((codexLimitsState.nextAttemptAt || 0) - Date.now())
+      : codexLimitsState.error,
+  };
+}
+function resetCodexLimits(clear) {
+  codexLimits429Streak = 0;
+  codexLimitsState.nextAttemptAt = 0;
+  if (clear) {
+    codexLimitsState.status = 'off';
+    codexLimitsState.reading = null;
+    codexLimitsState.error = null;
+    codexLimitsState.fetchedAt = null;
+    codexLimitsState.lastGoodAt = null;
+  }
 }
 
 // Lazily refresh on summary builds; serve the cached state immediately.
@@ -8272,7 +8928,8 @@ function statuslineMeterPcts(s) {
     if (s.meters.noFiveHour) out.claudeNoFiveHour = true;
   }
   if (s.codexMeters && Array.isArray(s.codexMeters.buckets)) {
-    const cw = s.codexMeters.buckets.find((b) => b.key === 'codex_secondary' && !b.stale);
+    // By window LENGTH, not slot: the primary slot can hold the weekly window.
+    const cw = s.codexMeters.buckets.find((b) => codexWindowIsWeekly(b) && !b.stale);
     if (cw) out.codexWeekly = Math.round(cw.pct);
   }
   return out;
@@ -10724,6 +11381,7 @@ function startServer(port, host, opts) {
           codexUsageState.stats = null;
           codexUsageState.error = null;
           codexUsageState.fetchedAt = null;
+          resetCodexLimits(true); // the account's plan-limit reading goes too
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: true, meters: { enabled: false } }));
           return;
@@ -10736,6 +11394,8 @@ function startServer(port, host, opts) {
         codexUsage429Streak = 0;
         codexUsageState.nextAttemptAt = 0;
         refreshCodexUsage(); // async; the summary poll picks it up
+        resetCodexLimits(false);
+        refreshCodexLimits();
         // Respond after the first fetch so the card can render immediately.
         refreshAccountMeters(() => {
           res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -10762,6 +11422,8 @@ function startServer(port, host, opts) {
         codexUsage429Streak = 0;
         codexUsageState.nextAttemptAt = 0;
         refreshCodexUsage();
+        resetCodexLimits(false);
+        refreshCodexLimits();
         refreshAccountMeters(() => {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: true, meters: metersForPayload() }));
@@ -11229,6 +11891,9 @@ function startServer(port, host, opts) {
     // Only the port owner fetches exchange rates and writes fx-rates.json.
     fxOwner = true;
     maybeRefreshFx();
+    // ...and asks chatgpt.com for the Codex plan limits (a short-lived
+    // --summary would only start the request and exit).
+    codexLimitsOwner = true;
     // Packaged exe on Windows: open the dashboard for the user.
     if (seaApi && process.platform === 'win32' && (!opts || opts.open !== false) && LOOPBACK_HOSTS.has(host)) {
       openBrowser(port);
@@ -12365,8 +13030,9 @@ function summaryLines(s) {
   const wk = buckets.find((b) => (b.key === 'seven_day' || b.key === 'seven_day_overall') && !b.stale);
   if (fh) meterRows.push(['5h', fh]);
   if (wk) meterRows.push(['weekly', wk]);
+  // The weekly window by LENGTH (codexWindowIsWeekly), not by slot key.
   const cx = (s.codexMeters && Array.isArray(s.codexMeters.buckets) ? s.codexMeters.buckets : [])
-    .find((b) => b.key === 'codex_secondary' && !b.stale);
+    .find((b) => codexWindowIsWeekly(b) && !b.stale);
   if (cx) meterRows.push(['codex wk', cx]);
   // An account with no 5-hour limit (verified Ultra) says so instead of
   // silently leaving the row out (additive meters.noFiveHour; an older server
@@ -12800,4 +13466,6 @@ module.exports = {
   fmtMoney, parseEcbXml, currencyInfo, usableCurrency, statusLineToolName,
   sqliteOpen, sqliteTable, pbFields, parseAntigravityFile, antigravityModel,
   readConfiguredUltracode, readConfiguredEffort, readModes, formatStatusline, statuslineObservations,
+  parseCodexFile, mergeCodexRate, codexMetersFromSnapshot, codexLimitFamily, normalizeCodexLimits,
+  normalizeCodexUsage, codexWindowIsWeekly, parseContinueFile,
 };
