@@ -275,10 +275,13 @@ export function prettyModel(model) {
     .replace(/\[1m\]$/, '')
     .replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2}|latest)$/, '');
   if (m.startsWith('claude-')) {
-    const parts = m.slice(7).split('-');
+    // Microsoft Foundry's fast-mode deployment ids (claude-opus-5-5-fast) read
+    // "Opus 5.5 Fast", not "Opus Fast 5.5" — and stay apart from the plain row.
+    const fast = /-fast$/.test(m);
+    const parts = m.slice(7).replace(/-fast$/, '').split('-');
     const fam = parts.filter((p) => /^[a-z]/.test(p) && !/^v\d+$/.test(p));
     const ver = parts.filter((p) => /^\d+$/.test(p));
-    return fam.length ? fam.map(cap).join(' ') + (ver.length ? ' ' + ver.join('.') : '') : m;
+    return fam.length ? fam.map(cap).join(' ') + (ver.length ? ' ' + ver.join('.') : '') + (fast ? ' Fast' : '') : m;
   }
   if (m.startsWith('gpt-')) {
     const [v, ...rest] = m.slice(4).split('-');

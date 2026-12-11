@@ -64,7 +64,8 @@ lines.push({ type: "assistant", timestamp: "2026-09-17T13:00:00.000Z",
   sessionId: "op4-s", requestId: "rop4", cwd: "/p",
   message: { id: "mop4", model: "claude-opus-4-20250514", usage: { input_tokens: 1000000, output_tokens: 1000000 } } });
 // Partner-cloud ids (Claude Code on Bedrock / Vertex) price via the canonical
-// id, silently: sonnet-4-5 1M+1M = 18 for both forms.
+// id, silently: sonnet-4-5 1M+1M = 18 — x1.1 = 19.8 for the Bedrock "us."
+// REGIONAL endpoint (10% premium on Claude 4.5+; Vertex @date carries no region).
 lines.push({ type: "assistant", timestamp: "2026-09-17T14:00:00.000Z",
   sessionId: "br-s", requestId: "rbr", cwd: "/p",
   message: { id: "mbr", model: "us.anthropic.claude-sonnet-4-5-20250929-v1:0", usage: { input_tokens: 1000000, output_tokens: 1000000 } } });
@@ -72,7 +73,8 @@ lines.push({ type: "assistant", timestamp: "2026-09-17T15:00:00.000Z",
   sessionId: "vx-s", requestId: "rvx", cwd: "/p",
   message: { id: "mvx", model: "claude-sonnet-4-5@20250929", usage: { input_tokens: 1000000, output_tokens: 1000000 } } });
 // GovCloud ("us-gov.") and other hyphenated region prefixes must reduce too —
-// haiku-4-5 $1/$5 -> 1M+1M = 6, NOT the $3/$15 default (a 3x over-bill).
+// haiku-4-5 $1/$5 -> 1M+1M = 6, NOT the $3/$15 default (a 3x over-bill), and
+// no regional premium (the documented 10% is "outside AWS GovCloud").
 lines.push({ type: "assistant", timestamp: "2026-09-17T16:00:00.000Z",
   sessionId: "gov-s", requestId: "rgov", cwd: "/p",
   message: { id: "mgov", model: "us-gov.anthropic.claude-haiku-4-5-20251001-v1:0", usage: { input_tokens: 1000000, output_tokens: 1000000 } } });
@@ -326,7 +328,7 @@ const geo = (mon("2026-09").byModel || {})["claude-opus-4-6"];
 ok(geo && Math.abs(geo.cost - 33) < 0.005, "inference_geo us: opus-4-6 1M+1M = 30 x 1.1 = 33 (got " + (geo ? geo.cost.toFixed(2) : "missing") + ")");
 const sep26 = mon("2026-09").byModel || {};
 for (const [m, want] of Object.entries({ "claude-mythos-preview": 150, "claude-opus-4-20250514": 90,
-                                          "us.anthropic.claude-sonnet-4-5-20250929-v1:0": 18, "claude-sonnet-4-5@20250929": 18,
+                                          "us.anthropic.claude-sonnet-4-5-20250929-v1:0": 19.8, "claude-sonnet-4-5@20250929": 18,
                                           "us-gov.anthropic.claude-haiku-4-5-20251001-v1:0": 6 })) {
   const r = sep26[m];
   ok(r && Math.abs(r.cost - want) < 0.005, m + " = $" + want + " (got " + (r ? r.cost.toFixed(2) : "missing") + ")");
@@ -418,7 +420,8 @@ const lines = [
   // Refusal fallback: requested Sonnet 5.5 declined mid-stream, Opus 4.8
   // served — message.model still names the requested model, the top-level
   // usage is the served attempt, so it must bill at Opus 4.8 5/25 = 30 and be
-  // attributed to it. The declined "message" item is NOT added.
+  // attributed to it. The declined "message" item produced output, so it is
+  // billed ON TOP at its own model: Sonnet 5.5 1M in + 5 out = 2.00005.
   A("2026-09-29T11:00:00.000Z", "fb", "claude-sonnet-5-5", { iterations: [
     { type: "message", model: "claude-sonnet-5-5", input_tokens: 1000000, output_tokens: 5 },
     { type: "fallback_message", model: "claude-opus-4-8", input_tokens: 1000000, output_tokens: 1000000 },
@@ -482,11 +485,11 @@ for (const r of s.recentSessions || []) sess[r.sessionId] = r;
 const cost = (sid) => sess[sid] ? sess[sid].cost : undefined;
 const WANT = { "ds-f-peak": 1.5, "ds-f-off": 0.75, "ds-f-hol": 0.75, "ds-f-wkd": 0.75, "ds-f-cache": 0.306,
                "ds-v4-old": 1.76, "ds-v4-new": 0.75, "ds-p-aug": 1.305, "ds-p-now": 5.28,
-               "ds-fb": 30, "ds-plain": 12 };
+               "ds-fb": 32.00005, "ds-plain": 12 };
 for (const [sid, want] of Object.entries(WANT)) ok(near(cost(sid), want), sid + " = $" + want + " (got " + cost(sid) + ")");
 const sep = ((s.periods || []).find((p) => p.key === "2026-09") || {}).byModel || {};
 ok(sep["claude-opus-4-8"] && near(sep["claude-opus-4-8"].cost, 30), "refusal fallback is attributed to the SERVING model (claude-opus-4-8 = 30)");
-ok(sep["claude-sonnet-5-5"] && near(sep["claude-sonnet-5-5"].cost, 12), "the requested model keeps only its own ordinary turn (12)");
+ok(sep["claude-sonnet-5-5"] && near(sep["claude-sonnet-5-5"].cost, 14.00005), "the requested model keeps its ordinary turn (12) + its billed mid-output decline (2.00005)");
 const cx = { "gpt-6.1-sol": 10.21, "gpt-6-astra": 306, "deepseek-flash": 0.753 + 1.5 + 0.75 * 3 + 0.306,
              "us.openai.gpt-6.1-sol": 5.4, "gpt-6-sol": 10.2 };
 for (const [m, want] of Object.entries(cx)) ok(sep[m] && near(sep[m].cost, want), "Sep " + m + " = $" + want.toFixed(4) + " (got " + (sep[m] ? sep[m].cost.toFixed(4) : "missing") + ")");
