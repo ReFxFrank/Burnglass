@@ -153,24 +153,28 @@ fs.writeFileSync(process.argv[1] + "/projects/glm/s.jsonl",
 ' "$CL"
 
 # Gemini CLI fixture: 1M input (0 cached) + 1M output per model -> cost =
-# input$ + output$ at Google list rates. The last three rows exercise the
-# prefix matcher: a dated -preview variant must fall back to its base row,
-# while a tier variant (no gemini-3.5-flash-lite row exists) and a modality
-# variant hidden behind -preview (-preview-tts) must NOT price at the parent
-# flash rate — each takes __default__ (1.25+10) and warns.
+# input$ + output$ at Google list rates. Stamped on a FIXED day (2026-12-05,
+# read back from the "2026-12" month period): Google prices now change by
+# date, so a "now" stamp would flip 3.6/3.8 Flash and 2.5 Pro on 2027-01-01.
+# The last three rows exercise the prefix matcher: a dated -preview variant
+# must fall back to its base row, while a tier variant (no
+# gemini-3.6-flash-lite row exists) and a modality variant hidden behind
+# -preview (-preview-tts) must NOT price at the parent flash rate — each takes
+# __default__ (1.25+10) and warns.
 node -e '
 const fs = require("fs");
-const now = Date.now();
+const base = Date.parse("2026-12-05T12:00:00.000Z");
 const iso = (ms) => new Date(ms).toISOString();
 const MODELS = ["gemini-4-carbon", "gemini-4-argon", "gemini-4-hydrogen",
                 "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
                 "gemini-3-pro", "gemini-3.1-pro", "gemini-3.5-flash", "gemini-3-flash",
                 "gemini-3.1-flash-lite", "gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite",
-                "gemini-3-pro-preview-11-2025", "gemini-3.5-flash-lite", "gemini-2.5-flash-preview-tts"];
+                "gemini-3.5-flash-lite",
+                "gemini-3-pro-preview-11-2025", "gemini-3.6-flash-lite", "gemini-2.5-flash-preview-tts"];
 fs.writeFileSync(process.argv[1] + "/tmp/proj/chats/session-p.jsonl",
-  MODELS.map((m, i) => ({ id: "gp" + i, sessionId: "gp-s", timestamp: iso(now - (25 - i) * 60e3), model: m,
+  MODELS.map((m, i) => ({ id: "gp" + i, sessionId: "gp-s", timestamp: iso(base + i * 60e3), model: m,
     tokens: { input: 1000000, output: 1000000, cached: 0, thoughts: 0, tool: 0, total: 2000000 } }))
-    .concat([{ id: "gp-g4h-cache", sessionId: "gp-s", timestamp: iso(now - 60e3), model: "gemini-4-hydrogen",
+    .concat([{ id: "gp-g4h-cache", sessionId: "gp-s", timestamp: iso(base + 30 * 60e3), model: "gemini-4-hydrogen",
       tokens: { input: 1000000, output: 0, cached: 1000000, thoughts: 0, tool: 0, total: 1000000 } }])
     .map(JSON.stringify).join("\n") + "\n");
 ' "$GEM"
@@ -288,25 +292,29 @@ for (const [m, want] of Object.entries(GLM)) {
   const r = rows[m];
   ok(r && Math.abs(r.cost - want) < 0.005, "GLM " + m + " costs $" + want + " (got " + (r ? r.cost.toFixed(2) : "missing") + ")");
 }
-// Gemini via ~/.gemini — Google list prices (input$ + output$ for 1M+1M),
-// including the dated -preview fallback to its base row:
-const GOOG = { "gemini-4-carbon": 12, "gemini-4-argon": 12, "gemini-4-hydrogen": 9.075,
+// Gemini via ~/.gemini — Google list prices on 2026-12-05 (input$ + output$
+// for 1M+1M), including the dated -preview fallback to its base row. Carbon/
+// Argon are past their intro price ($4/$20), 2.5 Pro bills at the 3.8 Flash
+// December rate, and the 1M prompt of 3.1 Pro is over its 200K long-context line
+// ($4/$18). test/refresh-google.test.sh covers both sides of every step.
+const g26 = ((s.periods || []).find((p) => p.key === "2026-12") || {}).byModel || {};
+const GOOG = { "gemini-4-carbon": 24, "gemini-4-argon": 24, "gemini-4-hydrogen": 9.075,
                "gemini-3.8-flash": 4.5, "gemini-3.7-flash": 4.5, "gemini-3.6-flash": 4.5,
-               "gemini-3-pro": 14, "gemini-3.1-pro": 14, "gemini-3.5-flash": 10.5, "gemini-3-flash": 3.5,
-               "gemini-3.1-flash-lite": 1.75, "gemini-2.5-pro": 11.25, "gemini-2.5-flash": 2.8,
-               "gemini-2.5-flash-lite": 0.5, "gemini-3-pro-preview-11-2025": 14 };
+               "gemini-3-pro": 14, "gemini-3.1-pro": 22, "gemini-3.5-flash": 10.5, "gemini-3-flash": 3.5,
+               "gemini-3.1-flash-lite": 1.75, "gemini-2.5-pro": 4.5, "gemini-2.5-flash": 2.8,
+               "gemini-2.5-flash-lite": 0.5, "gemini-3.5-flash-lite": 2.8, "gemini-3-pro-preview-11-2025": 14 };
 for (const [m, want] of Object.entries(GOOG)) {
-  const r = rows[m];
+  const r = g26[m];
   ok(r && Math.abs(r.cost - want) < 0.005, "Gemini " + m + " costs $" + want + " (got " + (r ? r.cost.toFixed(2) : "missing") + ")");
 }
-// Tier-suffix guard: no gemini-3.5-flash-lite row exists, so it must take
-// __default__ (1.25+10 = 11.25), NOT the parent gemini-3.5-flash rate (10.5).
-const lite = rows["gemini-3.5-flash-lite"];
+// Tier-suffix guard: no gemini-3.6-flash-lite row exists, so it must take
+// __default__ (1.25+10 = 11.25), NOT the parent gemini-3.6-flash rate (4.5).
+const lite = g26["gemini-3.6-flash-lite"];
 ok(lite && Math.abs(lite.cost - 11.25) < 0.005,
-   "guarded gemini-3.5-flash-lite priced at __default__ 11.25, not flash 10.5 (got " + (lite ? lite.cost.toFixed(2) : "missing") + ")");
+   "guarded gemini-3.6-flash-lite priced at __default__ 11.25, not flash 4.5 (got " + (lite ? lite.cost.toFixed(2) : "missing") + ")");
 // Modality guard: a modality hidden behind a snapshot word (-preview-tts) is
 // NOT a snapshot of gemini-2.5-flash — it must also take __default__ + warn.
-const tts = rows["gemini-2.5-flash-preview-tts"];
+const tts = g26["gemini-2.5-flash-preview-tts"];
 ok(tts && Math.abs(tts.cost - 11.25) < 0.005,
    "guarded gemini-2.5-flash-preview-tts priced at __default__ 11.25, not flash 2.8 (got " + (tts ? tts.cost.toFixed(2) : "missing") + ")");
 // Claude cache multipliers at exact rates (opus-4-8: 5+25+6.25+10+0.5):
@@ -374,7 +382,7 @@ ok(typeof ofp === "number" && Math.abs(ofp - 48) < 0.005, "October fast premium 
 // — the guard must be VISIBLE (warn), every listed model must price silently.
 const unk = log.split("\n").filter((l) => /unknown model/.test(l));
 ok(!unk.some((l) => /fable-5-2|mythos-5-2|haiku-5-5|fable-5@/.test(l)), "fable-5-2 / mythos-5-2 / haiku-5-5 / dated fable-5 price silently (own rows)");
-const deliberate = /gemini-3\.5-flash-lite|gemini-2\.5-flash-preview-tts|claude-sonnet-5-6/;
+const deliberate = /gemini-3\.6-flash-lite|gemini-2\.5-flash-preview-tts|claude-sonnet-5-6/;
 ok(unk.length === 3 && unk.every((l) => deliberate.test(l)),
    "exactly the three deliberate unknown-model warnings, nothing else (got " + unk.length + ": " + unk.join(" | ") + ")");
 ok(!unk.some((l) => /claude-sonnet-5-5/.test(l)), "claude-sonnet-5-5 prices silently (its own row)");

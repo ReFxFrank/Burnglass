@@ -91,13 +91,14 @@ const idle = JSON.parse(fs.readFileSync(T + "/idle.json", "utf8"));
 ok((s.allSources || []).includes("antigravity"), "antigravity is a source (" + (s.allSources || []).join(",") + ")");
 const per = (s.periods || []).find((p) => p.bySource && p.bySource.antigravity);
 const bs = per ? per.bySource.antigravity : {}, bm = per ? per.byModel : {};
-// A opus-5-5: 0.1M*4 + 0.05M*20 + 1M*4*0.05 = 1.60 · B gemini-3.1-pro: 0.2*2 + 0.1*12 + 0.5*0.2 = 1.70
+// A opus-5-5: 0.1M*4 + 0.05M*20 + 1M*4*0.05 = 1.60 · B gemini-3.1-pro, a 0.7M prompt
+// (0.2M uncached + 0.5M cached) over its 200K long-context line: 0.2*4 + 0.1*18 + 0.5*0.4 = 2.80
 // C gemini-3.8-flash-n (no public price → logged default 1.25/10): 0.1*1.25 + 0.1*10 = 1.125
-ok(near(bs.cost, 4.425), "antigravity cost = 4.425 — committed WAL step counted, uncommitted one ignored (got " + bs.cost + ")");
+ok(near(bs.cost, 5.525), "antigravity cost = 5.525 — committed WAL step counted, uncommitted one ignored (got " + bs.cost + ")");
 ok(bs.tokens === 2150000, "antigravity tokens = 2.15M incl. cached input (got " + bs.tokens + ")");
 ok(bs.messages === 3, "3 model calls — the user step without usage is skipped (got " + bs.messages + ")");
 ok(bm["claude-opus-5-5"] && near(bm["claude-opus-5-5"].cost, 1.60), "-high suffix stripped: claude-opus-5-5 priced from its own row (1.60), across an overflow chain");
-ok(bm["gemini-3.1-pro"] && near(bm["gemini-3.1-pro"].cost, 1.70), "-low suffix stripped; model joined by enum when the response id is missing (1.70)");
+ok(bm["gemini-3.1-pro"] && near(bm["gemini-3.1-pro"].cost, 2.80), "-low suffix stripped; model joined by enum when the response id is missing (2.80, long-context tier)");
 ok(bm["gemini-3.8-flash-n"] && near(bm["gemini-3.8-flash-n"].cost, 1.125), "codename model kept as-is at the default price (1.125)");
 ok(!Object.keys(bm).some((m) => /-(high|low)$/.test(m)), "no model row keeps the effort suffix");
 const log = fs.readFileSync(T + "/srv.log", "utf8");
