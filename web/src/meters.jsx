@@ -30,13 +30,22 @@ const HOUR = 3600e3;
 const METER_NAMES = {
   five_hour: '5-hour session',
   seven_day: 'Weekly · all models',
-  codex_primary: 'Codex · 5-hour',
-  codex_secondary: 'Codex · weekly',
 };
+// Codex buckets are named by the window's LENGTH, never by the slot key: the
+// primary slot can hold the weekly window (an older server sends no
+// windowMinutes — then its label, which it already derived from the length).
+function codexWindowName(b) {
+  const m = b && typeof b.windowMinutes === 'number' ? b.windowMinutes : null;
+  const lbl = b && typeof b.label === 'string' ? b.label : '';
+  if (m != null ? m > 0 && m <= 360 : /5h/.test(lbl)) return 'Codex · 5-hour';
+  if (m != null ? m >= 8000 && m <= 12000 : /weekly/i.test(lbl)) return 'Codex · weekly';
+  return null;
+}
 export function meterName(b, provider) {
   // Own keys only: METER_NAMES['__proto__'] is Object.prototype — an object
   // as a React child blanks the whole page (React error #31).
   if (b && typeof b.key === 'string' && Object.prototype.hasOwnProperty.call(METER_NAMES, b.key)) return METER_NAMES[b.key];
+  if (provider === 'codex') { const n = codexWindowName(b); if (n) return n; }
   const raw = b ? (typeof b.label === 'string' && b.label ? b.label : b.key) : '';
   let s = String(raw || '').replace(/^(Claude|Codex)\s*·\s*/i, '').trim();
   s = s.replace(/^weekly\b/, 'Weekly');
@@ -77,7 +86,9 @@ export function MeterCell({ b, provider, thresholds }) {
       </span>
     );
   } else if (provider === 'codex' && !stale) {
-    proj = <span className="mc-proj" title="Codex meters come from the snapshot your last local Codex turn wrote">snapshot</span>;
+    proj = b.source === 'account'
+      ? <span className="mc-proj" title="Read from your ChatGPT account (chatgpt.com) — the same reading as Codex’s own /status">account</span>
+      : <span className="mc-proj" title="Codex meters come from the snapshot your last local Codex turn wrote">snapshot</span>;
   }
   return (
     <div className={cx('mc', tone, stale && 'stale')}>
@@ -204,13 +215,16 @@ export function CodexTokens({ cxu, hasCodexRows }) {
     return null; // loading / no-login / nothing yet — stay quiet
   }
   const stale = cxu.status !== 'ok' && cxu.lastGoodAt;
+  const days = (v) => num(v) + (v === 1 ? ' day' : ' days');
   const facts = [
     ['Today', s.todayTokens, tokens],
     ['7 days', s.last7Tokens, tokens],
     ['30 days', s.last30Tokens, tokens],
     ['Lifetime', s.lifetimeTokens, tokens],
     ['Peak day', s.peakDailyTokens, tokens],
-    ['Streak', s.currentStreakDays, (v) => num(v) + (v === 1 ? ' day' : ' days')],
+    ['Streak', s.currentStreakDays, days],
+    ['Best streak', s.longestStreakDays, days],
+    ['Threads', s.totalThreads, num],
   ].filter(([, v]) => v != null && isFinite(v));
   const buckets = Array.isArray(s.buckets) ? s.buckets.filter((b) => b && b.date) : [];
   return (
@@ -222,10 +236,13 @@ export function CodexTokens({ cxu, hasCodexRows }) {
           <Badge>All devices</Badge>
           <InfoTip text="Real token counts from your ChatGPT account (chatgpt.com) — the same numbers as Codex’s own usage chart, across every device. Anthropic’s API reports percentages only, so Claude has no equivalent." />
           {stale ? <span className="cx-stale">showing numbers from {ago(cxu.lastGoodAt)}</span> : null}
+          {!stale && typeof s.statsAsOf === 'string' ? <span className="cx-stale">as of {shortDate(s.statsAsOf)}</span> : null}
         </div>
         <dl className="cx-stats">
           {facts.map(([k, v, f]) => <div key={k}><dt>{k}</dt><dd>{f(v)}</dd></div>)}
         </dl>
+        {/* Codex's own wording; the server never passes the error text on. */}
+        {s.partial ? <p className="hint">Some Codex statistics are unavailable.</p> : null}
       </div>
       {buckets.length > 1 ? <CodexBars buckets={buckets} /> : null}
     </div>
@@ -233,7 +250,30 @@ export function CodexTokens({ cxu, hasCodexRows }) {
 }
 
 // ---- the panel -------------------------------------------------------------------------
-const LIMITS_INFO = 'Official 5-hour and weekly utilisation, not estimates. Claude (opt-in): Anthropic’s own account meter — unified across claude.ai, Claude Duet, cloud sessions and every device — read from api.anthropic.com with your existing Claude Code login, read-only. Claude Duet runs entirely in Anthropic’s cloud and shares these 5-hour and weekly limits (its background checks included), so its usage shows up here — and as its own row if Anthropic reports a Duet allowance — but never in the dollar estimates, which come from local logs. Codex: the rate-limit snapshot your newest local Codex rollout recorded; nothing leaves your machine, but it is only as fresh as your last Codex turn.';
+const LIMITS_INFO = 'Official 5-hour and weekly utilisation, not estimates. Claude (opt-in): Anthropic’s own account meter — unified across claude.ai, Claude Duet, cloud sessions and every device — read from api.anthropic.com with your existing Claude Code login, read-only. Claude Duet runs entirely in Anthropic’s cloud and shares these 5-hour and weekly limits (its background checks included), so its usage shows up here — and as its own row if Anthropic reports a Duet allowance — but never in the dollar estimates, which come from local logs. Codex: the newest reading of each window your local Codex rollouts recorded — nothing leaves your machine, but it is only as fresh as your last Codex turn — or, with account meters on, the account-wide reading from chatgpt.com (the same one as Codex’s /status) whenever that is fresher.';
+
+// Codex plan / credits / blocked reason (codexMeters extras, additive).
+const CODEX_PLANS = { plus: 'Plus', pro: 'Pro', prolite: 'Pro Lite', promax: 'Pro Max', team: 'Team', business: 'Business', enterprise: 'Enterprise', edu: 'Edu', free: 'Free', go: 'Go' };
+function codexPlanLabel(pt) {
+  if (typeof pt !== 'string' || !pt) return null;
+  return Object.prototype.hasOwnProperty.call(CODEX_PLANS, pt) ? CODEX_PLANS[pt] : pt.replace(/_/g, ' ');
+}
+// Mirrors Codex /status's Credits row. Credits are their own unit — never money.
+function codexCreditsText(c) {
+  if (!c || typeof c !== 'object') return null;
+  if (c.unlimited) return 'unlimited credits';
+  if (!c.hasCredits) return null;
+  const n = c.balance != null ? Number(c.balance) : NaN;
+  return isFinite(n) && n > 0 ? `${num(Math.round(n))} credits` : 'credits available';
+}
+// Codex's own copy for why requests are blocked.
+const CODEX_REACHED = {
+  workspace_owner_credits_depleted: 'Codex: your workspace is out of credits. Add credits to continue.',
+  workspace_member_credits_depleted: 'Codex: your workspace is out of credits. Ask your workspace owner to refill.',
+  workspace_owner_usage_limit_reached: 'Codex: you hit the spend cap set in your workspace.',
+  workspace_member_usage_limit_reached: 'Codex: you hit the spend cap set by your workspace owner.',
+  rate_limit_reached: 'Codex: usage limit reached',
+};
 
 // ---- why rate-limited: the usage-check journal + other pollers --------------------
 // payload.meters.checks (every check Burnglass made: result, the wait Anthropic
@@ -370,7 +410,12 @@ export function AccountLimits({ meters, codexMeters, codexUsage, thresholds, onR
     if (t) ctx.push(`Claude ${anth.status === 'ok' ? 'refreshed' : 'as of'} ${ago(t)}`);
     if (anth.observed && anth.observed.fresh) ctx.push('5-hour + weekly live from Claude Code');
   }
-  if (codexRows.length && codexMeters.asOf) ctx.push(`Codex snapshot ${ago(codexMeters.asOf)}`);
+  if (codexRows.length && codexMeters.asOf) {
+    const extras = [codexPlanLabel(codexMeters.planType), codexCreditsText(codexMeters.credits)].filter(Boolean);
+    ctx.push(`Codex ${codexMeters.source === 'account' ? 'account' : 'snapshot'} ${ago(codexMeters.asOf)}${extras.length ? ' · ' + extras.join(' · ') : ''}`);
+  }
+  const cxReached = codexRows.length && typeof codexMeters.reachedType === 'string'
+    && Object.prototype.hasOwnProperty.call(CODEX_REACHED, codexMeters.reachedType) ? codexMeters.reachedType : null;
 
   const legend = cells.length ? (
     <span className="legend-mini" aria-hidden="true">
@@ -424,6 +469,12 @@ export function AccountLimits({ meters, codexMeters, codexUsage, thresholds, onR
         </div>
       ) : null}
       {note}
+      {cxReached ? (
+        <div className={cx('lim-note', cxReached !== 'rate_limit_reached' && 'warn')}>
+          <Icon name="alert" size={14} />
+          <span className="ln-t">{CODEX_REACHED[cxReached]}{codexMeters.reachedAt ? ` · as of ${ago(codexMeters.reachedAt)}` : ''}</span>
+        </div>
+      ) : null}
       <CodexTokens cxu={cxu} hasCodexRows={codexRows.length > 0} />
     </Panel>
   );
