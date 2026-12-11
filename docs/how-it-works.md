@@ -9,7 +9,10 @@ Where Burnglass's numbers come from, how they're priced, how accurate they are, 
 ## Reading the logs
 
 - **Source of truth.** Claude Code writes newline-delimited JSON transcripts under
-  `~/.claude/projects/`, and Codex writes rollouts under `~/.codex/sessions/`. Burnglass
+  `~/.claude/projects/`, and Codex writes rollouts under `~/.codex/sessions/` (archived
+  threads move to `~/.codex/archived_sessions/`, which is read too, and so are rollouts
+  that Codex's optional compression stored as `.jsonl.zst`; that needs Node 22.15 or
+  later, which the packaged executables have). Burnglass
   walks those trees (and the [other agents' logs](#other-agents)), parses every entry
   that carries usage, and normalizes it. It only ever reads them.
 - **Fast rebuilds.** Parsed files are cached by modification time, so unchanged files are
@@ -27,6 +30,10 @@ Where Burnglass's numbers come from, how they're priced, how accurate they are, 
   writes subagent messages as several lines whose *first* line carries a partial
   streaming count.
 - **Subagents** are counted with their parent session.
+- **Set-aside transcripts.** When Claude Code sets a session's earlier transcript aside as
+  `<session>.orphaned-<timestamp>-<suffix>.jsonl`, Burnglass reads it like any other
+  transcript, and messages it shares with the current one are deduplicated.
+  `<session>.jsonl.superseded-<timestamp>` copies are not read.
 - **Advisor calls.** Claude Code's advisor runs as a separate server-side inference whose
   usage appears only inside the message's `usage.iterations`. Burnglass counts each call
   as its own entry at the advisor model's price.
@@ -37,6 +44,15 @@ Where Burnglass's numbers come from, how they're priced, how accurate they are, 
   table with their reasoning effort, read from each turn's context.
 - Rollouts of spawned agents, the auto-reviewer and `/review` are grouped under their
   parent session.
+- A forked session (`/fork`, `codex fork`, or a spawned agent that inherits its parent's
+  history) counts only its own turns; the copied history is already counted in the
+  original session. This needs Codex 0.152 or later; older forks still count the copy.
+- Auto-review, review compaction and classifier requests that Codex (0.175 or later)
+  records on the session that asked for them are counted once each, under their own model.
+- A turn that Codex logs again because only its rate limits changed is counted once.
+- Sessions are titled by their first prompt, including those from Codex 0.147 or later,
+  which log it differently.
+- Local models (`codex --oss` with Ollama or LM Studio) cost $0.
 - This covers the Codex **CLI**, which logs locally. ChatGPT in the browser or the mobile
   app writes no local logs (same as claude.ai), so it can't appear on any local dashboard.
 
@@ -44,8 +60,8 @@ Where Burnglass's numbers come from, how they're priced, how accurate they are, 
 
 | Agent | What Burnglass reads | Cost |
 | --- | --- | --- |
-| **Gemini CLI** | `~/.gemini/tmp/*/chats/session-*.jsonl` | Google Gemini API list prices |
-| **Continue** | `~/.continue/dev_data/*/tokensGenerated.jsonl` | Priced from Continue's own **local token estimates**, so the source is badged `est` |
+| **Gemini CLI** | `~/.gemini/tmp/*/chats/session-*.jsonl`, plus `~/.cache/.gemini/tmp/…` for sessions run in the macOS sandbox | Google Gemini API list prices |
+| **Continue** | `~/.continue/dev_data/*/tokensGenerated.jsonl` | Priced from Continue's own **local token estimates**, so the source is badged `est`; models on a local provider (Ollama, LM Studio, llama.cpp…) cost $0 |
 | **Cline** | the extension's task history (`globalStorage/saoudrizwan.claude-dev/tasks/`) | Cline's own recorded per-request cost |
 | **Roo Code** | the same layout under `rooveterinaryinc.roo-cline` / `.roo-code` | Roo's own recorded cost |
 | **Antigravity** | `~/.gemini/antigravity/conversations/<id>.db`, one SQLite database per conversation | API list prices for the model behind each call |
@@ -60,8 +76,9 @@ Where Burnglass's numbers come from, how they're priced, how accurate they are, 
 - Antigravity stores each model call as protobuf inside SQLite. Burnglass reads both with
   its own read-only code (Node built-ins only): the database and its `-wal` file, committed
   transactions only, never writing, locking or checkpointing. Each call keeps the model
-  Antigravity used; a reasoning suffix (`claude-opus-5-5-high`, `gemini-3.1-pro-low`) is
-  shown as the effort. Antigravity-only model names without a public price
+  Antigravity used; a reasoning suffix (`claude-opus-5-5-high`, `gemini-3.1-pro-low`,
+  `gemini-4-hydrogen-xhigh`) is shown as the effort. A model call copied into a forked
+  conversation is counted once. Antigravity-only model names without a public price
   (`gemini-3.8-flash-n`, …) are priced at the logged Google default. Its account limits
   are not shown. The project comes from the conversation's workspace, and the live state
   (running or idle) from `conversation_summaries.db`.
@@ -76,7 +93,7 @@ Your own agent can be added as a [custom source](custom-sources.md).
 
 Every entry is priced at its provider's **API list price**, at the rate in force on the
 entry's own date. The rates live in three commented tables near the top of `server.js`:
-`PRICING` (Anthropic, plus Z.ai GLM and DeepSeek models used through Claude Code),
+`PRICING` (Anthropic, plus Z.ai GLM, Kimi and DeepSeek models used through Claude Code),
 `PRICING_OPENAI` and `PRICING_GOOGLE`.
 
 **Claude:**
@@ -87,38 +104,78 @@ entry's own date. The rates live in three commented tables near the top of `serv
 - Haiku 5.5 is priced by prompt length: a request whose prompt (input plus cache reads and
   writes) is over 100,000 tokens costs $0.50 / $2.50 instead of $0.10 / $0.50, for every
   token type;
-- fast mode has its own rates on the models that offer it (Fable / Mythos 5.2, Opus 5.5,
-  Opus 5 and Opus 4.8), applied only when the entry records `speed: "fast"`;
+- fast mode has its own rates on the models that offer it (Fable / Mythos 5.2, Opus 5.5 and
+  Opus 5), applied only when the entry records `speed: "fast"`. Opus 4.8's fast mode ended
+  on 2026-11-30, and its earlier fast entries keep the fast rate. Microsoft Foundry's
+  fast-mode model ids (`claude-opus-5-5-fast`, `claude-fable-5-2-fast`,
+  `claude-mythos-5-2-fast`) price at that model's fast rate even when the entry records no
+  speed;
 - US-only inference (`inference_geo: "us"`) costs ×1.1;
+- Amazon Bedrock's regional endpoints (a `us.`, `eu.`, `apac.`, `jp.` or `au.` model id) cost
+  ×1.1 on Claude 4.5 and later. `global.` ids, AWS GovCloud (`us-gov.`) and ids with no prefix
+  price at list. Claude Code usually logs Bedrock's plain model name, so the prefix, and this
+  premium, are often missing from the log. Google Cloud's multi-region and regional endpoints
+  carry the same premium, but a Vertex id doesn't say which endpoint it used, so those price
+  at list;
 - web searches are $10 per 1,000.
 
-Dated ids and Bedrock / Vertex ids price as their base model.
+Dated ids and Bedrock / Vertex ids price as their base model (plus the regional premium above).
 
 **Refusal fallback:** when a model declines a request and another model answers it
 (Claude Code ≥ 2.1.285 lets the API do that), the turn is billed and listed under the
-model that **answered**, read from the transcript's `usage.iterations`.
+model that **answered**, read from the transcript's `usage.iterations`. A model that
+declined partway through its answer is billed too, at its own rates and under its own name.
+A decline before any output is billed only in some refusal categories, and the transcript
+doesn't record the category, so those declines aren't counted.
 
-**OpenAI (Codex):** list prices including the cached-input discount, the cache-write rate
-where OpenAI publishes one, the >272K-token long-context tier on the models that have one, and **Fast mode** with each
-model's published multiplier. **Ultrafast** (`service_tier: "ultrafast"`, GPT-6 Astra only)
-costs 6× the standard rates and counts as fast-mode spend. The Codex TUI runs GPT-6 Sol and
-Luna on Fast by default; GPT-6.1 Sol (the default model since Codex 0.159.1) starts on Standard.
-Fast mode is priced only where the rollout records the tier, and Codex doesn't record it
-for a brand-new session until it's resumed, compacted or its settings change. Until then,
-those turns price at standard: Burnglass can under-count, but it never guesses high.
+**OpenAI (Codex):** list prices including the cached-input discount, the 30-minute cache-write rate
+where OpenAI publishes one (a rollout doesn't say when a 12-hour write was used), the >272K-token long-context tier on the models that have one, and **Fast mode** with each
+model's published multiplier. **Ultrafast** (`service_tier: "ultrafast"`) costs 6× the
+standard rates on GPT-6 Astra and GPT-6.1 Sol, and 3× on GPT-6.2 Astra and Sol through
+February 28, 2027 (6× from March 1, Pacific time, priced by each turn's own date). It counts
+as fast-mode spend. The Codex TUI selects Fast for GPT-6 Sol and Luna by default; GPT-6.2 Sol
+(the default model since Codex 0.171.0) and the other GPT-6.x models start on Standard.
+Codex records the tier the session asked for and drops it on a model that doesn't offer
+it, so Burnglass prices and counts Fast and Ultrafast only on models with a published
+multiplier. Fast mode is priced only where the rollout records the tier, and Codex doesn't
+record it for a brand-new session until it's resumed, compacted or its settings change.
+Until then, those turns price at standard: Burnglass can under-count, but it doesn't guess
+a tier the session never selected. Auto-review requests carry no tier (Codex 0.151 or
+later) and price at standard. Web searches add $10 per 1,000 searches, OpenAI's price for
+its web search tool; the search results themselves are already in the turn's tokens.
 
-**Google Gemini:** Gemini API list prices, with cached input at 10% of the input rate.
+**Google Gemini:** Gemini API list prices at the rate in force on the entry's own date.
+Cached input bills at each model's published rate: 5% of the input rate on Gemini 4, 10%
+elsewhere. A Gemini 3.1 Pro request whose prompt is over 200,000 tokens is billed at its
+long-context rate for every token type. When Google answers an old model id with a newer
+model and says it bills at the newer model's rates, the old id prices as that model from
+that day (Gemini 2.5 Pro as 3.8 Flash since 2026-12-01); where Google doesn't say, the old
+price stays. Gemma 4 on the Gemini API is free. From 12 January 2027 Google charges 1.25×
+the input rate for Gemini 4 cache writes. Neither the Gemini CLI nor Antigravity records
+how many tokens were written, so Burnglass prices them as plain input, and Gemini 4 spend
+can read slightly low.
 
 **DeepSeek** (through Claude Code's `ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic`,
 or as a Codex model provider): DeepSeek's list prices, with cache hits at their own rate and
 no cache-write charge. DeepSeek bills **half price off-peak**: peak is 01:00–04:00 and
 06:00–10:00 UTC, Monday to Friday, except Chinese public holidays. Burnglass applies that per
-entry, from the entry's own timestamp. The holiday list covers 2026; a year that isn't listed
-yet prices its holidays at peak.
+entry, from the entry's own timestamp. The holiday list covers 2026 and 2027; a year that isn't
+listed yet prices its holidays at peak. A web search Claude Code runs on DeepSeek costs nothing per
+call, except from 31 October 2026 16:00 UTC to 18 November 2026 04:00 UTC, when DeepSeek charged
+$0.75 per 1,000. Searches in that window carry the fee, and off-peak does not halve it.
+
+**Z.ai GLM** (through Claude Code's `ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic`): Z.ai's
+list prices, with cache hits at Z.ai's own cached-input price (about 0.14–0.20× of the input rate)
+and no cache-write charge (cache writes bill as plain input).
+
+**Kimi** (through Claude Code's `ANTHROPIC_BASE_URL=https://api.moonshot.ai/anthropic`): Kimi's list
+prices for K3, K3.1 Pro and K3.1 Pro Highspeed (plus K2.6 and K2.7 Code for older sessions), with
+cache hits at Kimi's cached-input price. K3 and K3.1 cache writes are priced by lifetime: a
+5-minute write costs the input rate and a 1-hour write twice it.
 
 **Unknown models** fall back to a default price and are logged once in the server log. An
-unpriced point release (for example a new `claude-sonnet-5-6`) borrows its parent's rate and is
-logged too, so a gap is never silent.
+unpriced point release (for example a new `claude-sonnet-5-6` or `glm-5.5`) borrows its parent's
+rate and is logged too, so a gap is never silent.
 
 **Price changes** reach every day that's still in your logs, and the archive heals on
 its next seal. A day whose logs have already been pruned keeps the cost it was archived with.
@@ -131,13 +188,14 @@ The **Spend** section's strip shows:
   of what cache writes cost above plain input. Caching isn't free, so a write-heavy
   window can be genuinely negative, and it's shown that way.
 - **Fast mode:** what fast mode cost above standard rates. A fast entry on a model with
-  no fast price contributes nothing.
+  no fast price contributes nothing. On a Claude subscription, fast mode is paid from usage
+  credits, not the plan; the plan card shows how much of your spend it was.
 
 ## Costs are estimates, not a bill
 
 Costs are computed at each provider's API list prices (Anthropic, OpenAI, Google, Z.ai,
-DeepSeek).
-On a Pro / Max or ChatGPT subscription they express your **relative** usage (which
+Moonshot (Kimi), DeepSeek).
+On a Pro / Max / Ultra or ChatGPT subscription they express your **relative** usage (which
 sessions, models and time windows are heavy), not an amount you'll be charged.
 
 - Cline and Roo report their own recorded cost, which Burnglass uses as-is.
@@ -152,8 +210,8 @@ Check current list prices with each provider (for Claude,
 
 ## Reasoning effort
 
-Burnglass shows which sessions ran at which reasoning effort (`low` → `max`, plus
-ultracode) and when fast mode was used, with **zero setup**:
+Burnglass shows which sessions ran at which reasoning effort (`low` → `max`, Codex's
+`ultra`, plus ultracode) and when fast mode was used, with **zero setup**:
 
 - Claude Code ≥ 2.1.212 records the effort level on every assistant message, and
   Burnglass reads it directly.
@@ -162,17 +220,21 @@ ultracode) and when fast mode was used, with **zero setup**:
 - `/effort ultracode`, or typing `ultracode` in a prompt, flags the session ULTRA
   (ultracode is never recorded as data). Since Claude Code 2.1.284 Ultracode is its own
   toggle: `/effort ultracode off` turns it off, and changing the level leaves it on.
-  Older transcripts keep their old meaning, where another level ended it.
-- Codex effort comes from each turn's context in the rollout.
+  Older transcripts keep their old meaning, where another level ended it. A session that
+  **starts** with `"ultracode": true` in a Claude Code settings file is flagged too when the
+  optional hook below is installed; `--effort ultracode` leaves no trace Burnglass can read.
+- Codex effort comes from each turn's context in the rollout, including its `ultra` level
+  (above `max`), which keeps its own name and is never shown as ultracode.
 - A session that never set a level shows no chip. Burnglass won't guess, and `auto` /
   `default` never become chips.
 
 The levels feed the **By effort** breakdown and the effort mix in **By model**.
 
-**Optional hook:** for older Claude Code builds with an effort level persisted in
-`settings.json` (applied across sessions), `burnglass --effort-setup` prints a hook
-snippet to paste into `~/.claude/settings.json` (Burnglass never edits `~/.claude`
-itself). New sessions then log their level to `~/.burnglass/modes.jsonl`.
+**Optional hook:** for Claude Code before 2.1.212 (whose transcripts carry no level) and for
+sessions that start with ultracode on from the `ultracode` settings key,
+`burnglass --effort-setup` prints a hook snippet to paste into `~/.claude/settings.json`
+(Burnglass never edits `~/.claude` itself). New sessions then log the level Claude Code
+hands its hooks to `~/.burnglass/modes.jsonl`; `auto` or `unset` log nothing.
 
 ## Live state
 
@@ -180,14 +242,18 @@ The top bar (and the Discord presence) shows what Claude or Codex is doing right
 *working*, *thinking*, *waiting on you* or *idle*, with the model, effort and session
 count. For Claude, Burnglass reads Claude Code's own live-session files
 (`~/.claude/sessions/`, read-only) together with the transcript, and falls back to the
-transcript alone on older builds. For Codex it reads the rollout.
+transcript alone on older builds. For Codex it reads the rollout: an open Plan-mode
+question shows *waiting on you*; approval prompts aren't logged by Codex, so they show as
+working. An archived thread is never shown as live.
 
 ## 5-hour blocks
 
 With [account meters](limits-and-budgets.md#account-meters) on, the 5-hour block uses
 Anthropic's official window (marked *official*). Otherwise Burnglass reconstructs it
 from this machine's logs: the first message after a gap of 5 hours or more (or past the
-previous window's end) opens a block, floored to the hour.
+previous window's end) opens a block, floored to the hour. A verified Ultra account has no
+5-hour window: with account meters on, the tile says *No limit* and the status line drops
+`5h`.
 
 > [!WARNING]
 > **A reconstructed countdown can differ from Claude's.** The *real* window is opened by
@@ -223,6 +289,13 @@ when it's well below the period total.
   ```json
   { "cleanupPeriodDays": 3650 }
   ```
+
+  Since Claude Code v2.1.248, a session you started or last continued in **Claude Desktop
+  or Cowork** keeps its transcript at any age. The exceptions include setting
+  `desktopSessionCleanupPeriodDays`, your organization's managed settings setting
+  `cleanupPeriodDays`, and the HIPAA configuration. Those sessions stay fully live in
+  Burnglass (By effort, By project, heatmap, cache and fast-mode figures), while CLI
+  sessions from the same days are shown from the archive.
 
 - *Last 30 days* is a **rolling window**. Use the calendar months in the period list for
   fixed month totals.

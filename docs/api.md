@@ -17,7 +17,7 @@ added), so companions from Pulse 1.x keep working with a Burnglass server.
 | `/` | GET | The dashboard (`/#mini` for the mini view). |
 | `/api/health` | GET | `{ ok, version, pid }` |
 | `/api/summary` | GET | The full payload: every period and breakdown plus server state. `?sources=a,b` scopes it to those sources. |
-| `/api/statusline` | GET | A slim, memoized feed for `--statusline`, the tray and Burnglass Strip. |
+| `/api/statusline` | GET | A slim, memoized feed for `--statusline`, the tray and Burnglass Strip. Additive: `block.noLimit` and `meters.claudeNoFiveHour` (the account has no 5-hour limit). |
 | `/api/logs` | GET | `{ lines }`: recent server log lines (the log view in **System**). |
 | `/api/export` | GET | A download of the dashboard's data (below). |
 
@@ -45,12 +45,12 @@ Among the top-level fields of `/api/summary`:
 | Field | What it holds |
 | --- | --- |
 | `periods` | One entry per period (rolling windows and calendar months) with its cost, tokens, daily series, by-model, by-source, by-effort and by-project breakdowns, cache and fast-mode figures, and `prev` for the previous equal window. |
-| `today`, `week`, `totals`, `currentBlock`, `burnRate` | Today, the last 7 days, all-time totals, the current 5-hour block and the burn rate. |
+| `today`, `week`, `totals`, `currentBlock`, `burnRate` | Today, the last 7 days, all-time totals, the current 5-hour block and the burn rate. `currentBlock.noLimit` marks a block on an account with no 5-hour limit (a pacing grouping, not a limit). |
 | `recentSessions` | The recent-sessions table. |
 | `heatmap` | The weekday × hour grid. |
-| `meters`, `codexMeters`, `codexUsage` | Claude account meters, the Codex snapshot and Codex account tokens. `meters` also carries `checks` (Burnglass's own usage checks: counts, recent results, Retry-After, rate-limit headers), `observed` (status-line readings in use) and, after a 429, `hints` (`statusLine`: another status-line tool's name; `otherApps`). A bucket fed by the status line has `source: "statusline"`. |
+| `meters`, `codexMeters`, `codexUsage` | Claude account meters, the Codex limits and Codex account tokens. `meters` also carries `checks` (Burnglass's own usage checks: counts, recent results, Retry-After, rate-limit headers), `observed` (status-line readings in use: `{at, keys, fresh, freshKeys}`, `freshKeys` = the windows fresh right now), `noFiveHour` (the account has no 5-hour limit, e.g. a verified Ultra plan) and, after a 429, `hints` (`statusLine`: another status-line tool's name; `otherApps`). A bucket fed by the status line has `source: "statusline"`. `codexMeters` buckets keep their `codex_primary` / `codex_secondary` keys and add `asOf` (that window's own reading time), `windowMinutes` (go by this, not by the key: the primary slot can be the weekly window) and `source` (`rollout` or `account`). Top-level additions: `source`, and when known `planType`, `credits` `{hasCredits, unlimited, balance}` (balance is a string or null, in credits, never money), `reachedType` + `reachedAt`, and `extra[]` (other named Codex limits from the account reading). `codexUsage.stats` adds `statsAsOf`, `partial`, `longestStreakDays`, `longestRunningTurnSec`, `totalThreads`, `fastModePct`, `mostUsedEffort(Pct)`; its day totals are `null` when chatgpt.com sends no daily history. `codexUsage.limits` = `{status, fetchedAt, lastGoodAt, error}` of the plan-limits call. |
 | `alerts`, `alertThresholds` | Active limit (and anomaly) alerts and your thresholds. |
-| `budget`, `planValue` | The budget goal and plan value. Their amounts are USD; `currency` and `amount` give the target or price as you entered it. |
+| `budget`, `planValue` | The budget goal and plan value. Their amounts are USD; `currency` and `amount` give the target or price as you entered it. `planValue.fastCredits30` and `months[].fastCredits` are the Claude fast-mode part of the spend (USD, days still in the logs), which a Claude subscription pays from usage credits. |
 | `currency` | How to **show** money: `code`, `rate` (units per 1 USD), `prefix` (the text before a number, e.g. `€` or `CHF `), `digits`, `source` (`usd`, `ecb` or `manual`), `asOf`, `status` (`ok`, `pending` or `unavailable`) and `requested`. Every other amount in the payload stays **US dollars**; `/api/statusline` carries `{code, rate, prefix, digits}` (null for USD). |
 | `agentState`, `activeNow` | What Claude or Codex is doing right now. |
 | `allSources`, `sourceMeta`, `sourceFilter` | Every source seen, custom-source labels, and the applied filter. |
@@ -80,7 +80,7 @@ header (a DNS-rebinding guard).
 | `/api/update/check` · `/api/update/install` | Check for a release now · install it (packaged executables). |
 | `/api/meters/enable` · `/api/meters/disable` | Turn account meters on or off (Anthropic and ChatGPT together). Turning them off deletes the saved reading. |
 | `/api/meters/recheck` | Look for a Claude Code login again and check now. |
-| `/api/meters/observe` | JSON body `{ "five_hour": {"used_percentage", "resets_at"}, "seven_day": {…} }`: Claude Code's own readings, as `--statusline` receives them on stdin. Used only with account meters on; never triggers a request to Anthropic. |
+| `/api/meters/observe` | JSON body `{ "five_hour": {"used_percentage", "resets_at"}, "seven_day": {…}, "sid", "api" }`: Claude Code's own readings, as `--statusline` receives them on stdin. Optional `sid` (16 hex: a hash of the session id, never the id) and `api` (Claude Code's `cost.total_api_duration_ms`) tell a new reading from a redraw. Used only with account meters on; never triggers a request to Anthropic. |
 | `/api/discord/enable` · `/api/discord/disable` | Turn Discord Rich Presence on or off. |
 | `/api/discord/images` | JSON body with any of `claude`, `claudeWorking`, `claudeThinking`, `claudeWaiting`, `codex`, `idle`. Only the slots present change; an empty value restores the built-in art. One invalid value rejects the whole request. |
 | `/api/meshy/enable` · `/api/meshy/disable` | Turn Meshy credits on or off. Enable takes an optional JSON body `{ "key": "…" }`; an empty key clears it. |

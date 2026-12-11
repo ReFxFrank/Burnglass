@@ -31,7 +31,7 @@ Example:
   "budget": 400,
   "budgetPeriod": "month",
   "planCost": 200,
-  "planLabel": "Max 20x",
+  "planLabel": "Ultra",
   "discordPresence": true
 }
 ```
@@ -54,7 +54,7 @@ See [Limits, alerts and budgets](limits-and-budgets.md) for how each one behaves
 | Key | Default | Effect |
 | --- | --- | --- |
 | `accountMeters` | off | Anthropic's account-wide limit meters (`api.anthropic.com`). |
-| `codexAccountUsage` | off | Your ChatGPT account's Codex token totals (`chatgpt.com`). The dashboard's **Account meters** switch sets both keys; a config from before Pulse 1.6.0 with only `accountMeters` keeps this call off until you toggle the switch again. |
+| `codexAccountUsage` | off | Your ChatGPT account's Codex token totals and plan limits (`chatgpt.com`). The dashboard's **Account meters** switch sets both keys; a config from before Pulse 1.6.0 with only `accountMeters` keeps this call off until you toggle the switch again. |
 | `alerts` | on | `false` turns limit alerts off. |
 | `alertThresholds` | `[80, 95]` | Alert thresholds in %, each above 0 and at most 100. They also set the tick marks on every limit bar, the tray icon's levels and the strip's amber and red. |
 | `anomalyAlerts` | off | `true` turns on the spend-anomaly alert. |
@@ -64,7 +64,7 @@ See [Limits, alerts and budgets](limits-and-budgets.md) for how each one behaves
 | `budgetPeriod` | `month` | `month` (resets on the 1st) or `week` (trailing 7 days). |
 | `planCost` | unset | What your subscription costs per month, in USD. |
 | `planCurrency` · `planAmount` | unset | Same as for the budget: the plan price as entered in another currency. |
-| `planLabel` | unset | A name for the plan, such as `"Max 20x"`. |
+| `planLabel` | unset | A name for the plan, such as `"Ultra"`. |
 
 ### Sources
 
@@ -181,11 +181,12 @@ are set, `BURNGLASS_` wins, and an empty `BURNGLASS_X=` doesn't hide a real `PUL
 | `PORT` · `HOST` | Default port and bind address when `--port` / `--host` aren't given. |
 | `CLAUDE_DIR` · `CLAUDE_CONFIG_DIR` | Where Claude Code keeps its data (default `~/.claude`). |
 | `CODEX_DIR` · `CODEX_HOME` | Where Codex keeps its data (default `~/.codex`). |
-| `GEMINI_DIR` · `GEMINI_CLI_HOME` | Gemini CLI's folder (default `~/.gemini`). |
+| `GEMINI_DIR` | Gemini CLI's data folder itself (default `~/.gemini`). Wins over `GEMINI_CLI_HOME`, and turns off the extra macOS-sandbox folder `~/.cache/.gemini`. |
+| `GEMINI_CLI_HOME` | Gemini CLI's own variable: the home folder it uses. Burnglass reads its data from `<GEMINI_CLI_HOME>/.gemini` (and `<GEMINI_CLI_HOME>/.cache/.gemini` for sandboxed sessions). It does not move Antigravity's folder. |
 | `CONTINUE_DIR` · `CONTINUE_GLOBAL_DIR` | Continue's folder (default `~/.continue`). |
 | `CLINE_DIR` | Cline's extension folder, the `…/globalStorage/saoudrizwan.claude-dev` directory. |
 | `ROO_DIR` | Roo Code's extension folder. |
-| `ANTIGRAVITY_DIR` | Antigravity's data folder (default `~/.gemini/antigravity`, under `GEMINI_DIR` when set). |
+| `ANTIGRAVITY_DIR` | Antigravity's data folder (default `~/.gemini/antigravity`, under `GEMINI_DIR` when set; `GEMINI_CLI_HOME` doesn't move it). |
 | `NO_COLOR` | Plain output for `--statusline` and `--summary`. |
 
 The VPS installer (`install.sh`) reads `BURNGLASS_PORT`, `BURNGLASS_HOST`,

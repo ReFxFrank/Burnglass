@@ -46,8 +46,9 @@ sampled at 25 fps, 5 px per art pixel at 160 px and 16 px at 512 px. Loops: work
 They are the built-in art for an empty **Codex** slot (`discordCodexImage`), linked
 through the commit that added them
 (`https://raw.githubusercontent.com/ReFxFrank/Burnglass/6ded8285b7f84b7098ebdee062d5c4aec42eb6b5/.github/assets/discord/`),
-so never move or delete them. Burnglass never sees a Codex session waiting on you (Codex
-doesn't log approval requests), so `codex-waiting.gif` only completes the set.
+so never move or delete them. Codex shows `codex-waiting` while one of its Plan-mode
+questions (`request_user_input`) is open. Codex doesn't log approval requests, so a pending
+approval still shows working.
 
 ## Antigravity set
 

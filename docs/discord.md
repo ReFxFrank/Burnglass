@@ -78,7 +78,8 @@ art. Click **Save images** and the new art is published straight away.
   each image swap makes viewers reload a GIF. So a switch between those two must hold for
   45 seconds before the image changes; *waiting* and *idle* switch at once.
 - **Codex** and **Antigravity** have one slot each. Left empty, the built-in GIF for the
-  live state is shown (Codex: working, thinking or idle; Antigravity: working or idle);
+  live state is shown (Codex: working, thinking, waiting while one of its Plan-mode
+  questions is open, or idle; Antigravity: working or idle);
   an image you set is used for every state.
 - `{"discordShowState": false}` turns the state-following images and hover text off.
 

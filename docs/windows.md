@@ -99,7 +99,8 @@ two copies starting. Remove it from the same toggle or from Task Manager's Start
 An opt-in notification-area icon: the **Tray icon** toggle in **System**, `--tray`, or
 `{"tray": true}`.
 
-**The icon** is the Burnglass mark with a status for your Claude 5-hour window. Shape
+**The icon** is the Burnglass mark with a status for your Claude 5-hour window (your weekly
+window on an account that has none, such as a verified Ultra plan). Shape
 carries the state, so it reads without colour:
 
 | Icon | Meaning |
@@ -116,7 +117,8 @@ scaling. The percentage is in the tooltip, never painted on the icon.
 
 **Using it:**
 
-- The **tooltip** shows today's spend and your 5-hour and weekly %.
+- The **tooltip** shows today's spend and your 5-hour and weekly % (on an account without a
+  5-hour limit, the weekly % and *(no 5h limit)*).
 - **Left-click** opens the mini view in its own app window.
 - **Right-click** offers *Open dashboard*, *Open mini overview*, *Stop Burnglass* and
   *Exit tray*.
@@ -155,8 +157,9 @@ closes quietly instead of showing an error dialog.
 
 Your usage right on the taskbar: a slim transparent strip with each provider's **% used**,
 alternating with its 30-day spend. The numbers turn amber at your first alert threshold
-and red at the last (80% / 95% by default). Drag it where you like; the position is
-remembered.
+and red at the last (80% / 95% by default). Without a 5-hour window (a verified Ultra
+account, or no current 5-hour reading), a provider shows its weekly % over a small `wk` tag,
+never in the 5-hour spot. Drag it where you like; the position is remembered.
 
 **The popover** (click the strip) is the dashboard in miniature: *% used* limit bars with
 threshold ticks, the projection at reset (*→ N% at reset*) and reset countdowns; a total

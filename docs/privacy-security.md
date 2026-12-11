@@ -14,12 +14,15 @@ opted in and amounts in US dollars, it makes no network calls at all.
 
 - `~/.claude` (or `CLAUDE_CONFIG_DIR`): Claude Code's transcripts, its live-session
   files, `settings.json` (to check that your status line and effort hook point at a file
-  that exists, and for the optional effort hook, the saved effort level) and, with account
+  that exists, and for the optional effort hook, a saved effort level and the `ultracode`
+  setting, which it also reads from Claude Code's managed-settings.json policy file) and, with account
   meters on, the login token.
-- `~/.codex` (or `CODEX_HOME`): Codex's rollouts and, with account meters on, the login token.
+- `~/.codex` (or `CODEX_HOME`): Codex's rollouts (`sessions/` and `archived_sessions/`,
+  compressed `.jsonl.zst` ones included) and, with account meters on, the login token.
 - Claude Desktop's session titles (its `claude-code-sessions` folder in the app's data
   folder), to name Desktop sessions in **Recent sessions**.
-- The other agents' logs (Gemini CLI, Continue, Cline, Roo Code) and your custom-source files.
+- The other agents' logs (Gemini CLI, Antigravity, Continue, Cline, Roo Code) and your
+  custom-source files.
 
 Burnglass never writes, moves or deletes anything in those places. The status-line and
 effort-hook setup commands only **print** a snippet for you to paste.
@@ -57,8 +60,11 @@ completely alone.
    sha256-verified release asset, and the first start after that update downloads the
    same release's strip when a Burnglass Strip is installed (Windows). `--no-update-check`,
    `BURNGLASS_NO_UPDATE_CHECK=1` or `{"updateCheck": false}` turns all of this off.
-2. **Account meters (opt-in):** `api.anthropic.com` and `chatgpt.com`, with each
-   provider's own login token (below).
+2. **Account meters (opt-in):** `api.anthropic.com` and `chatgpt.com`: Codex token
+   totals from `/backend-api/wham/profiles/me` and plan limits from
+   `/backend-api/wham/usage`. Each uses that provider's own login token (below).
+   Burnglass keeps only the numbers it shows, never the account or user id in those
+   replies.
 3. **Meshy credits (opt-in):** `api.meshy.ai`, with the API key you paste.
 4. **Exchange rates (only with a non-USD currency):** the European Central Bank's public
    daily reference rates (`www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml`), about
@@ -68,7 +74,10 @@ completely alone.
    happens.
 
 The **status line** passes Claude Code's own 5-hour and weekly readings to the local
-Burnglass server (loopback only, never the network). Burnglass keeps a short in-memory log
+Burnglass server (loopback only, never the network), tagged with a short hash of the
+session id (never the id itself) and Claude Code's API-time counter so a new reading can
+be told from a redraw. A gateway spend limit in Claude Code's input is only printed in the
+status line, never sent. Burnglass keeps a short in-memory log
 of its own usage checks for the dashboard's *Why?*; it reads Claude Code's `settings.json`
 only to name another status-line tool there (the command itself never leaves the server).
 

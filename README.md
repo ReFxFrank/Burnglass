@@ -72,7 +72,7 @@ small executable, needs no configuration, and your usage data never leaves your 
 - **Claude Code and OpenAI Codex**, read automatically, subagents and advisor calls included.
 - **Gemini CLI, Antigravity, Continue, Cline and Roo Code**, read from their own local logs.
 - **Custom sources**: point Burnglass at a JSONL log your own agent writes.
-- **Current list prices** for Anthropic, OpenAI, Google Gemini, Z.ai GLM and DeepSeek,
+- **Current list prices** for Anthropic, OpenAI, Google Gemini, Z.ai GLM, Kimi and DeepSeek,
   including cache reads and writes, fast mode, long context, US-only inference and
   DeepSeek's off-peak discount.
 - **Your currency**: show every amount in euros, pounds, yen or any of 30 currencies at the
@@ -220,7 +220,8 @@ Details: [Windows guide](docs/windows.md#burnglass-strip).
 
 <img src=".github/assets/tray.png" alt="The four tray icon states: idle or no data, OK below the first threshold, a yellow ring at 80 percent and a red barred disc at 95 percent, with the real icons at taskbar size" width="790" />
 
-An opt-in Windows notification-area icon whose status follows your Claude 5-hour window.
+An opt-in Windows notification-area icon whose status follows your Claude 5-hour window
+(the weekly one on an account without a 5-hour limit).
 **Shape carries the state**, so it reads without colour: an ice dot at rest or without
 data, a solid green dot below your first alert threshold, a yellow ring from the first
 threshold and a red barred disc from the second (your `alertThresholds`, 80 / 95 by
@@ -273,7 +274,8 @@ Anthropic's character; all of these GIFs, the pixel Clawd included, are unoffici
 The model and context come from Claude Code; today's spend across every tool, the
 current 5-hour block and your limit percentages (`cx` = Codex weekly) come from the
 running Burnglass server, so the status line never calls a provider itself. In return it
-hands the server the 5-hour and weekly readings Claude Code gives it, which keeps the
+hands the server the 5-hour and weekly readings Claude Code gives it (on Pro, Max and Ultra
+plans), which keeps the
 dashboard's account meters current without asking Anthropic. Run
 `burnglass --statusline-setup` and paste the printed snippet into
 `~/.claude/settings.json` (Burnglass never edits it for you):
@@ -306,7 +308,7 @@ running server when there is one and computes locally when there isn't, respects
 
 ### Claude Code and Codex
 
-Claude Code's transcripts (`~/.claude/projects`) and Codex's rollouts (`~/.codex/sessions`)
+Claude Code's transcripts (`~/.claude/projects`) and Codex's rollouts (`~/.codex/sessions`, archived threads included)
 are read automatically. Claude Code usage is split by where it ran (CLI, VS Code,
 JetBrains, Claude Desktop, SDK), and Codex subagents, the auto-reviewer and `/review` are
 grouped under their parent session. Each entry is priced at its provider's list price on
@@ -315,7 +317,7 @@ Details: [How it works](docs/how-it-works.md).
 
 ### Account meters (opt-in)
 
-Your Pro / Max limits are shared by every surface: claude.ai, the mobile apps, other
+Your Pro / Max / Ultra limits are shared by every surface: claude.ai, the mobile apps, other
 computers. Local logs can't see those, but Anthropic's account-wide meter can. Turn on
 **Account meters** in **System** and Burnglass shows the same bars as `/usage`, with
 true reset times; with a Codex login it also shows your ChatGPT account's real token
@@ -326,7 +328,7 @@ provider. Details: [Limits, alerts and budgets](docs/limits-and-budgets.md#accou
 
 | Agent | What Burnglass reads | Cost |
 | --- | --- | --- |
-| **Gemini CLI** | `~/.gemini/tmp/*/chats/session-*.jsonl` | Google Gemini API list prices |
+| **Gemini CLI** | `~/.gemini/tmp/*/chats/session-*.jsonl` (+ `~/.cache/.gemini/tmp/…` for macOS-sandboxed sessions) | Google Gemini API list prices |
 | **Continue** | `~/.continue/dev_data/*/tokensGenerated.jsonl` | Continue's own **local token estimates**, badged `est` |
 | **Cline** | the extension's task history (`globalStorage/saoudrizwan.claude-dev/tasks/`) | Cline's own recorded cost |
 | **Roo Code** | the same layout under `rooveterinaryinc.roo-cline` / `.roo-code` | Roo's own recorded cost |

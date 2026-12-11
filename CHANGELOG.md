@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.5.0 — Phone access, and prices, models and limits brought up to date
 
 - **Phone access.** Open the dashboard on your phone over your home Wi-Fi: turn on
   **System → Integrations → Phone access** and scan the QR code once per phone. It's a
@@ -29,6 +29,261 @@
     the pairing code is never stored there.
   - A phone whose browser didn't keep the pairing cookie is told to allow cookies for that
     address.
+
+**Claude**
+
+- **Microsoft Foundry fast mode priced.** Foundry's fast-mode model ids
+  (`claude-opus-5-5-fast`, `claude-fable-5-2-fast`, `claude-mythos-5-2-fast`) now price at
+  that model's fast rate ($8/$40, $16/$80), count as fast-mode spend and show as, for
+  example, "Opus 5.5 Fast". Before, they were billed at the standard rate (half the real
+  cost) and logged as unknown models. A speed the entry records still wins.
+- **Amazon Bedrock regional endpoints cost 10% more.** A `us.`, `eu.`, `apac.`, `jp.` or
+  `au.` model id is billed at 1.1× on Claude 4.5 and later, as Anthropic and AWS price it.
+  This applies to every token type, never web search, and cache savings scale with it.
+  `global.` ids, AWS GovCloud (`us-gov.`), ids with no prefix and Vertex ids stay at the
+  list price. Claude Code usually logs Bedrock's plain model name, so the premium only
+  shows when the log names the regional id.
+- **Refusal fallback: a model that declined partway through is billed too.** When a model
+  stops mid-answer and another model takes over, the declined attempt's tokens now count
+  at its own rates and under its own name, as Anthropic bills them. A decline before any
+  output is still not counted (only some refusal categories are billed, and the log
+  doesn't say which applied), and the Discord line keeps showing the model that answered.
+- **Opus 4.8 fast mode has ended.** Anthropic removed it on 2026-11-30. Earlier fast Opus
+  4.8 entries keep their $10/$50 price. Anthropic prices were re-checked on 2026-12-11;
+  nothing else changed.
+- **Ultra: no 5-hour window.** Anthropic renamed Max 20x to Ultra on 2026-10-30, and a
+  verified Ultra account has no 5-hour limit, only the weekly ones. When Anthropic's usage
+  check reports a weekly window and no 5-hour one, Burnglass says so instead of making one
+  up:
+  - the 5-hour tile reads *No limit* and *Block ends in*: it only groups this machine's
+    Claude usage into 5-hour blocks for pacing;
+  - the status line drops its `5h` segment, and `--summary` prints `5h none`;
+  - the Account limits header says *no 5-hour limit on this account*;
+  - the tray icon follows your weekly % instead of staying at rest, and its tooltip adds
+    *(no 5h limit)*;
+  - Burnglass Strip shows the weekly % over a small `wk` tag instead of putting it where
+    the 5-hour % normally sits.
+
+  An account that isn't verified yet keeps its temporary 5-hour limit and shows it as
+  usual. The verdict comes only from Anthropic's answer and survives a restart.
+  (`meters.noFiveHour`, `currentBlock.noLimit`, `/api/statusline` `block.noLimit` +
+  `meters.claudeNoFiveHour`, all additive.)
+- **Status-line readings on Ultra.** A weekly reading alone now keeps the meters current
+  on an account without a 5-hour window, so Burnglass asks Anthropic's usage endpoint
+  every 15 minutes there too instead of every 2. `meters.observed.freshKeys` lists the
+  windows that are fresh, and the header names only those (*Weekly live from Claude
+  Code*).
+- **Limit refills show at once.** The status line now tags each reading with a hash of the
+  session id and Claude Code's API-time counter, so Burnglass can tell a new reading from
+  a redraw. A reading right after a Claude Code reply replaces the meter even when it is
+  lower: a limit reset refills both windows while the weekly reset time stays the same.
+  An idle Claude Code window redrawing an old reading can no longer hold a meter up or
+  pull it down. The session id itself never leaves the status line.
+- **Usage credits aren't a limit.** Anthropic's usage answer also carries your
+  usage-credit spend (`extra_usage`). It appeared as a *Claude · extra usage* bar and
+  could fire 80% / 95% limit alerts; it is now left out, including from an older
+  `meters-cache.json`.
+- **New limit rows show up.** A row in Anthropic's `limits[]` list with a kind Burnglass
+  has no rule for now gets its own bar (hidden at 0% with no reset). A `session` /
+  `weekly_all` row fills in for a missing 5-hour / weekly reading. Scope names lose control
+  and bidi characters.
+- **Plan value and fast mode.** A Claude subscription pays for fast mode from usage
+  credits, never from the plan. The plan card now says how much of the 30-day spend was
+  Claude fast mode (`planValue.fastCredits30`, `months[].fastCredits`, for days still in
+  your logs). The multiple still includes it. Codex Fast counts against the ChatGPT plan
+  and is not part of that amount.
+- **Gateway spend limit in the status line.** Behind a Claude apps gateway with a spend
+  limit, the status line adds `spend $used/$limit month`, or `spend N%` until Claude Code
+  has the dollar figures. It is the gateway's own estimate, read from Claude Code's input
+  only and never added to your spend.
+- **Effort hook.** `--mode-hook` changes:
+  - it prefers the level Claude Code resolved (`$CLAUDE_EFFORT`) over the raw
+    `CLAUDE_CODE_EFFORT_LEVEL`;
+  - `auto` / `unset` record nothing (they used to put an *auto* chip on every message of
+    such a session; old lines are fixed when read);
+  - it stops trusting a top-level `effortLevel` once Claude Code saves effort per model
+    (`modelSettings`, 2.1.251+).
+- **Ultracode from settings.** With the effort hook installed, a session that starts with
+  `"ultracode": true` in a Claude Code settings file, or in its file-based managed policy,
+  is flagged ULTRA from its start. That doesn't happen when workflows are turned off or the
+  model has no `xhigh`. Later prompts don't end it; `/effort ultracode off` does.
+  `--effort ultracode`, `--settings` and MDM / server-managed policies still leave no trace
+  Burnglass can read.
+- **Copy.**
+  - Plan names follow Anthropic's rename (Max 20x → Ultra); a plan label you typed is
+    kept.
+  - The limits info says Claude Duet's background work (the morning brief, check-ins)
+    counts toward the weekly limit only, and the 5-hour tile no longer says it opens a
+    window.
+  - The status-line tip says Claude Code passes its readings only on claude.ai Pro, Max
+    and Ultra plans, after a session's first reply, and explains when the Burnglass status
+    line sends none.
+  - The 5-hour tile asks you to turn on account meters only when they are off.
+
+**Codex & OpenAI**
+
+- **GPT-6.2 Sol, GPT-6.2 Astra, GPT-6.3 Astra and GPT-6.1 Terra priced.** `gpt-6.2-sol`
+  ($2/$10, cached input $0.10; Codex's default model since 0.171.0), `gpt-6.2-astra` and
+  `gpt-6.3-astra` ($8/$40, cached $0.40) and `gpt-6.1-terra` ($1/$5, cached $0.05) now
+  have their own rows. Each row has the 30-minute cache-write price, the long-context tier
+  for prompts over 272K tokens, and Fast mode at 2×. Until now they were logged as unknown
+  models and priced at the $1.25/$10 default.
+- **Ultrafast on GPT-6.1 Sol and GPT-6.2.** GPT-6.1 Sol Ultrafast (available since
+  2026-10-08) is priced at 6× the standard rates; until now it was priced as standard.
+  GPT-6.2 Astra and Sol Ultrafast use OpenAI's 3× launch promotion through February 28,
+  2027 and 6× from March 1, 2027 (Pacific time), with each turn priced by its own date.
+- **GPT-5.6 Sol back to $5/$30.** OpenAI's $4/$20 promotion has ended. Usage from
+  December 1 on (`gpt-5.6-sol`, the `gpt-5.6` alias and `gpt-daybreak-blue-latest`) is
+  priced at $5/$30, cached input $0.50, and earlier usage keeps the promotional rate.
+  OpenAI never published the promotion's last day; the November 30 end comes from trackers
+  that quoted OpenAI's pricing page.
+- **Specialized OpenAI models priced.** GPT-6 Cyber ($20/$100, long context $40/$150),
+  `gpt-5.5-cyber-preview` ($12.50/$75; the id OpenAI's API actually uses for GPT-5.5
+  Cyber), the Law and Healthcare configurations and GPT-6 Rosalind. The Law, Healthcare
+  and Rosalind prices are promotional ("at least through December 31, 2026") and stay as
+  listed until OpenAI publishes regular ones.
+- **Older OpenAI rows corrected.** GPT-5.5 Pro and GPT-5.4 Pro bill a prompt over 272K
+  tokens at the long-context rates ($60/$270). Fast turns on gpt-4.1 and gpt-4.1-mini
+  (1.75×), gpt-4o (1.7×) and gpt-4o-mini (5/3×) are priced at OpenAI's published Fast
+  rates instead of standard.
+- **Codex "ultra" reasoning effort.** Codex's `ultra` level (above `max`) shows under its
+  own name, with five bars and the top colour of the effort ramp, in By model, By effort
+  and the sessions table. Until now it showed as "Ultracode", which is a different Claude
+  Code feature.
+- **Codex turns are no longer counted twice.** Codex writes a usage line again when only
+  its rate limits change: on every request up to Codex 0.130, and still after local
+  compaction and on limit errors. Burnglass now counts what the session total actually
+  grew by, so those repeats add nothing and an interrupted response counts what it really
+  used. Days already archived keep their earlier total.
+- **Codex forks count only their own turns.** `/fork`, `codex fork` and forked agents copy
+  the parent's history into the new session, and that copy is no longer counted a second
+  time. This needs Codex 0.152 or later; older forks still count it.
+- **Codex auto-review usage.** Codex 0.175 records reviews, review compaction and
+  classifier requests on the session that asked for them. Each is now counted once, under
+  its own model, at standard speed (reviewer requests carry no service tier).
+- **Codex session titles are back.** Sessions started with Codex 0.147 or later show their
+  first prompt again in Recent sessions and the sessions CSV, instead of just the project
+  and id.
+- **Archived and compressed Codex sessions.** Threads you archive in Codex
+  (`~/.codex/archived_sessions`) stay counted. Rollouts that Codex's optional compression
+  stored as `.jsonl.zst` are read too: the packaged executables can read them, and from
+  source it takes Node 22.15 or later (otherwise they're skipped with one log line). An
+  archived thread never shows as live.
+- **Codex limits use the right quota and keep each window.** Only your plan's general
+  Codex windows feed the Codex meters. Another model's quota that Codex happened to log
+  last no longer shows up as your 5-hour or weekly limit, and neither does a custom
+  provider's. A turn that reports only one window keeps the other from an earlier turn
+  until it resets. Windows are named by their length, so a weekly window in the first slot
+  shows as weekly on the dashboard, the status line, the tray and `--summary`.
+- **Codex plan, credits and blocked reason.** When Codex reports them, the Limits header
+  names your Codex plan and credits (credits are their own unit, never money). A note
+  explains in Codex's own words when it stopped serving requests because a workspace ran
+  out of credits or hit a spend cap.
+- **Codex plan limits from your account (opt-in).** With Account meters on, Burnglass also
+  reads your plan's Codex limits from `chatgpt.com` (`/backend-api/wham/usage`, the same
+  reading as Codex's `/status`), using the same login and consent as the Codex token
+  totals. Each window shows whichever is fresher, the account reading or your last local
+  turn, so the meters stay current when you use Codex on another device. Nothing else
+  from the reply is kept.
+- **Codex token card.** It now shows the date the statistics are from, a note when part of
+  them is unavailable, and your best streak and thread count. When chatgpt.com sends no
+  daily history, the day totals show as unknown instead of 0.
+- **Codex "waiting on you".** An open Plan-mode question now shows Codex as waiting, in
+  the top bar and on Discord. Approval prompts still show as working, because Codex
+  doesn't log them.
+- **Codex fast mode is counted honestly.** The tier Codex records is the one the session
+  asked for, and Codex drops it on models that don't offer it. A turn now counts as Fast
+  or Ultrafast only on models with a published Fast or Ultrafast price. Costs don't
+  change.
+- **Codex web searches.** Each web search adds OpenAI's web-search price of $10 per 1,000
+  searches.
+- **Local models cost $0.** Models served locally through `codex --oss` (Ollama, LM
+  Studio) or through Continue with Ollama, LM Studio, llama.cpp or another local provider
+  are no longer priced at a paid default rate or logged as unknown models.
+
+**Gemini**
+
+- **Gemini prices follow the date.** Google prices now apply on each turn's own date, as
+  Claude and OpenAI prices already do. **Gemini 4 Carbon** and **Argon** cost $4/$20 per
+  million tokens (cached input $0.20) from December 1, 2026. Turns through November 30 keep
+  the $2/$10 introductory price; v2.4.0 kept that price for every date. Argon is
+  deprecated, and from December 15 Google answers it with Carbon at the same price.
+- **Gemini 3.6 and 3.8 Flash double on January 1, 2027.** $0.75/$3.75 (cached $0.075)
+  becomes $1.50/$7.50 (cached $0.15), and earlier turns keep the lower price. Google
+  retired Gemini 3.7 Flash, answers it with 3.8 Flash and never published a regular price
+  for it, so it stays at $0.75/$3.75.
+- **Gemini 2.5 Pro after its shutdown.** Since December 1, 2026 Google answers
+  `gemini-2.5-pro` with Gemini 3.8 Flash and bills it at 3.8 Flash rates, and Burnglass
+  now prices it the same way: $0.75/$3.75 this month, $1.50/$7.50 from 2027. Earlier
+  turns keep $1.25/$10.
+- **New Gemini models priced.** Gemini 4 Neon ($3/$15, cached $0.15), Gemini 3.5
+  Flash-Lite ($0.30/$2.50) and Gemini 3.1 Pro's custom-tools endpoint
+  (`gemini-3.1-pro-preview-customtools`, at 3.1 Pro's price) now have their own rows.
+  Before, they fell to the logged $1.25/$10 default. Gemma 4 (`gemma-4-31b-it`,
+  `gemma-4-26b-a4b-it`) is free on the Gemini API and now costs $0.
+- **Gemini 3.1 Pro's long-prompt price.** A request whose prompt is over 200,000 tokens
+  (cached input included) is billed at $4/$18 (cached $0.40) for every token type, the
+  way Google bills it. The cache-savings figure uses the same rates.
+- **Gemini 4 cache writes.** From January 12, 2027 Google charges 1.25× the input rate
+  for Gemini 4 cache writes. Neither the Gemini CLI nor Antigravity records how many
+  tokens were written, so Burnglass counts them at the plain input rate, and Gemini 4
+  spend can read a little low from then on.
+- **`GEMINI_CLI_HOME` read the way Gemini CLI reads it.** The variable names the home
+  folder Gemini CLI uses, and its data lives in `<GEMINI_CLI_HOME>/.gemini`. Burnglass
+  read it as the `.gemini` folder itself, so a relocated Gemini CLI was never found.
+  Antigravity no longer follows it: its folder is `ANTIGRAVITY_DIR`, else under
+  `GEMINI_DIR`, else `~/.gemini/antigravity`.
+- **Gemini CLI sessions in the macOS sandbox.** Gemini CLI 0.61 and later keeps the chats
+  of a Seatbelt-sandboxed session in `~/.cache/.gemini/tmp`. Burnglass now reads them as
+  well, except when `GEMINI_DIR` is set.
+- **Antigravity's effort levels show.** The reasoning level in an Antigravity model name
+  (`-low`, `-high`, and now Gemini 4 Hydrogen and Neon's `-xhigh`) shows as the effort;
+  until now it was dropped before the dashboard saw it. Hydrogen at Extra is priced at its
+  own rate instead of the $1.25/$10 default.
+- **Forked Antigravity conversations count once.** Antigravity 2.39.0 can fork a
+  conversation into a new one. A model call copied into the fork is now recognised and not
+  counted again, also when it has no response id.
+
+**Other providers**
+
+- **DeepSeek off-peak knows 2027's Chinese public holidays.** The State Council published
+  the 2027 list on 2026-11-05. DeepSeek bills those days at its off-peak half price all
+  day. Without the list, New Year's Day (Fri 2027-01-01) and the other holiday weekdays
+  would have priced at peak during peak hours, which is twice the real rate.
+- **DeepSeek's web-search fee window.** From 2026-10-31 16:00 to 2026-11-18 04:00 UTC,
+  DeepSeek charged $0.75 per 1,000 for the web searches Claude Code runs on it. Before and
+  after that window, a search costs nothing per call and only its result tokens bill.
+  Searches in the window now carry the fee, and off-peak does not halve it. Claude Code's
+  count includes failed searches, which DeepSeek didn't bill, so the figure is slightly
+  high. Fetch calls were billed too, but Claude Code's count doesn't include them.
+- **New Z.ai GLM models priced.** GLM-5.4 and GLM-5.3 ($1.40/$4.40), GLM-5.3-Flash
+  ($0.15/$0.50; not free, unlike the GLM-4.x Flash models), GLM-5.3-FlashX and
+  GLM-5.3-FlashX-Legal ($0.37/$1.25), and GLM-4.6V-FlashX ($0.04/$0.40). The GLM-5.3 and
+  5.4 models used to bill as GLM-5 ($1/$3.20) with nothing in the server log, and
+  GLM-4.6V-FlashX billed as free.
+- **GLM cache prices.** GLM cache reads now cost Z.ai's published cached-input price,
+  about 0.14–0.20× of input (for example $0.26 on GLM-5.1 and 5.2), instead of Claude's
+  0.10×. Before this, GLM spend was understated and its cache savings overstated. Z.ai has
+  no cache-write charge, so GLM cache writes now bill as plain input instead of 1.25× or
+  2×. A GLM id written in display case ("GLM-5.3-Flash") now prices as its own model.
+- **Kimi through Claude Code.** Kimi K3 ($3/$15), K3.1 Pro ($2/$10) and K3.1 Pro Highspeed
+  ($4/$20), used through Kimi's Anthropic-compatible endpoint, now price at Kimi's list
+  rates. Cache writes follow Kimi's per-TTL prices: 5-minute writes at the input price,
+  1-hour writes at twice it. Rows for K2.6 and K2.7 Code cover older sessions. These
+  models used to fall to the $3/$15 default. The dashboard names them "Kimi K3.1 Pro" and
+  gives them their own family mark.
+- **Unpriced GLM and Kimi models are logged.** A new `glm-*` or `kimi-*` id without its
+  own row still borrows the closest row, but the server log now says so, as it already
+  did for Claude models.
+
+**Fixes and tests**
+
+- **A malformed request can no longer stop the server.** A raw request from this PC whose
+  target was a broken absolute address (such as `GET http://[::1/api`) made Burnglass
+  exit; it now answers 400.
+- **Pricing tests no longer use today's date for promotional prices.** The GPT-5.6 Sol
+  checks are pinned to months on both sides of the promotion. Six new suites
+  (`test/refresh-*.test.sh`) check every change above at fixed dates.
 
 ## v2.4.0 — Gemini 4, animated Codex and Antigravity on Discord, and a safe test suite on Windows
 

@@ -16,18 +16,27 @@ source filter doesn't change them (the budget does follow it).
 ## Account meters
 
 Local logs can never show claude.ai chats, the mobile apps, browser-only cloud sessions
-or other computers. But your Pro / Max limits are **unified**: everything drains the same
-5-hour and weekly windows. Anthropic exposes that account-wide meter to Claude Code
+or other computers. But your Pro / Max / Ultra limits are **unified**: everything drains the
+same 5-hour session window and weekly windows. A **verified Ultra** account (Ultra is
+Anthropic's new name for Max 20x) has no 5-hour window at all, only the weekly ones; an
+account that isn't verified yet keeps a temporary 5-hour limit. Max and Ultra also have a
+separate weekly Fable limit. Fast mode on a subscription is paid from usage credits and
+doesn't count against these limits. Anthropic exposes that account-wide meter to Claude Code
 (`/usage`), and Burnglass can read the same gauge.
 
 **Turn it on** with **Account meters** in **System** (config `accountMeters`). Off by default.
 
-- You get one bar per limit: the 5-hour session, the weekly limit for all models, per-model
-  weekly limits (such as Opus, Sonnet or Fable), Cowork and apps, each with the
-  **official utilization %** and its true reset time. Anthropic's endpoint also carries
-  undocumented internal buckets; Burnglass hides them until they show real usage.
+- You get one bar per limit: the 5-hour session (none on a verified Ultra account; the
+  card's header then says *no 5-hour limit on this account*), the weekly limit for all
+  models, per-model weekly limits (such as Opus, Sonnet or Fable), Cowork and apps, each
+  with the **official utilization %** and its true reset time. Anthropic's endpoint also
+  carries undocumented internal buckets; Burnglass hides them until they show real usage.
+  A limit of a new kind that Anthropic adds shows up as its own bar. Usage credits (the
+  pay-as-you-go spend the same endpoint reports) are a spending cap, not a limit, and get
+  no bar or alert.
 - The **5-hour block** tile in the overview switches to Anthropic's official window
-  (marked *official*) instead of a reconstruction from this machine's logs.
+  (marked *official*) instead of a reconstruction from this machine's logs. On an account
+  with no 5-hour window it's marked *No limit* and the status line drops its `5h` segment.
 - **Your token:** Burnglass reads your Claude Code login **read-only** from
   `~/.claude/.credentials.json` or, on macOS, the login Keychain (approve the Keychain
   prompt with *Always Allow* once). The token is never logged, shown, written or
@@ -41,10 +50,17 @@ or other computers. But your Pro / Max limits are **unified**: everything drains
 - **Live from Claude Code's status line:** with Burnglass as Claude Code's
   [status line](../README.md#claude-code-status-line), every redraw hands it Claude Code's own 5-hour and weekly
   readings (from Claude Code's API replies, so no extra request), and Burnglass passes
-  them to the dashboard. Those two meters then stay current even while Anthropic
+  them to the dashboard. Those meters then stay current even while Anthropic
   rate-limits the usage check, and Burnglass asks the endpoint only every 15 minutes, for
-  the per-model rows. Readings of the same window keep the highest value, so an idle
-  Claude Code window can't pull a meter back down.
+  the per-model rows. On an account with no 5-hour window, the weekly reading alone is
+  enough. A reading that follows a new Claude Code reply counts as the newest, so a limit
+  reset or a plan change shows on the next reply. An idle Claude Code window redrawing an
+  old reading can't pull a meter down or hold a newer one up. Claude Code includes these
+  readings only on claude.ai Pro, Max and Ultra plans, and only after a session's first
+  reply; without them the meters rely on the usage check alone.
+- **Behind a Claude apps gateway** with a spend limit, the status line adds
+  `spend $used/$limit` (or `spend N%` until Claude Code has the dollar figures). That's the
+  gateway's own estimate, never added to your spend.
 - **Survives restarts:** the last good reading (percentages and reset times, never the
   token) and any active backoff are kept in `~/.burnglass/meters-cache.json`, so after a
   restart or an update the grid shows them at once, with their real age. Readings older
@@ -73,16 +89,20 @@ answers 429, the card's **Why?** shows:
   Burnglass (many of them check the same endpoint on every redraw);
 - **OpenUsage** if it's still running (Windows and macOS): it polls the endpoint itself,
   and Burnglass Strip replaces it;
-- whether Claude Code's status line is keeping the 5-hour and weekly meters current, and
-  how to set that up if it isn't.
+- whether Claude Code's status line is keeping the meters current (the 5-hour and weekly
+  ones, or the weekly one alone without a 5-hour limit), how to set that up if it isn't,
+  and why a Burnglass status line may send nothing (not a Pro, Max or Ultra plan, or no
+  Claude Code session in use).
 
 ### Codex account tokens
 
 With a Codex login present (`~/.codex/auth.json`, read-only), the same switch also shows
 your ChatGPT account's **real token counts** across **all devices**: today, 7 days,
 30 days, lifetime, peak day and streak, plus a 30-day daily chart. They come from the
-endpoint behind Codex's own usage chart on `chatgpt.com`, polled every 10 minutes.
-Anthropic's API exposes percentages only, so there's no Claude equivalent.
+endpoint behind Codex's own usage chart on `chatgpt.com`, polled every 10 minutes. When
+chatgpt.com's statistics are from an earlier day, the card says "as of" that day; if part
+of them is unavailable, a short note says so. Anthropic's API exposes percentages only, so
+there's no Claude equivalent.
 
 Consent is explicit: turning meters on **from the dashboard** sets both
 `accountMeters` and `codexAccountUsage`. A config from before Pulse 1.6.0 that only has
@@ -91,10 +111,21 @@ Consent is explicit: turning meters on **from the dashboard** sets both
 ## Codex limits (automatic)
 
 Every Codex turn records a snapshot of your ChatGPT plan's Codex allowance (the 5-hour
-and weekly windows) in its rollout log. Burnglass shows the newest snapshot in the grid
-automatically: no login, nothing leaves your machine. The bars are labelled *snapshot*
-with how fresh it is; run any Codex turn to refresh it. A window that rolled over since
-the snapshot shows as stale rather than as a made-up number.
+and weekly windows) in its rollout log. Burnglass shows the newest reading of each window
+in the grid automatically: no login, nothing leaves your machine. A turn that reports only
+one window keeps the other from an earlier turn until that window resets. The bars are
+labelled *snapshot* with how fresh it is; run any Codex turn to refresh it. A window that
+rolled over since the snapshot shows as stale rather than as a made-up number. Windows are
+named by their length, so a plan whose first window is the weekly one shows it as weekly.
+Only the plan's general Codex windows are shown, not model-specific Codex quotas.
+
+With **Account meters** on, Burnglass also reads your plan's Codex limits from
+`chatgpt.com`. This is the same reading as Codex's `/status`, taken every 5 minutes while
+the dashboard is open, with the same login and the same consent as the Codex account tokens
+above. Each window shows whichever reading is fresher and is labelled *account* or
+*snapshot*. The header also names your plan and your Codex credits; credits are their own
+unit and are never converted to money. If Codex stopped serving requests because a
+workspace ran out of credits or hit a spend cap, a note says so in Codex's own words.
 
 These are your plan's Codex windows, not chatgpt.com chat limits (which aren't exposed
 anywhere). ChatGPT in the browser or the mobile app writes no local logs.
@@ -162,12 +193,22 @@ A month under 1× is shown neutrally, never in red. Setting the amount to 0 clea
 the cost and the label. Enter the price in your display currency, the way your plan bills
 you; the multiple doesn't depend on the currency.
 
+Claude Code **fast mode** is in those figures too, but a Claude subscription pays for it
+from usage credits, never the plan. The card says how much of the 30 days it was. That
+covers only days still in your logs, because the history archive keeps no fast/standard
+split. Other usage billed to usage credits (work past your limits, or Fable where your plan
+or seat tier bills it to credits) can't be told apart locally. Codex Fast counts against
+your ChatGPT plan.
+
 ## The 5-hour block
 
 The overview's **5-hour block** tile shows the current window's spend, its time left and
 how it compares with your heaviest block. It covers Claude Code only: Codex has its own
 windows, and other agents and custom sources never count toward it.
 
-With account meters on, the window is Anthropic's official one. Without them, Burnglass
+With account meters on, the window is Anthropic's official one. A verified Ultra account
+has no 5-hour window: the tile is then marked *No limit*, shows *Block ends in* instead of
+*Resets in*, and only groups this machine's Claude usage into 5-hour blocks for pacing.
+Without account meters, Burnglass
 reconstructs it from this machine's logs, which can differ from Claude's real window; see
 [How it works](how-it-works.md#5-hour-blocks).
