@@ -112,6 +112,57 @@ Meshy is the only service Burnglass authenticates to with a key **you** supply.
   DNS-rebinding attacks.
 - The dashboard is served from the same process, with no third-party scripts.
 
+## Phone access
+
+Off by default. Turning it on (**System → Integrations → Phone access**) starts a **second,
+view-only listener** on your home network, on the main port + 1 (4748 by default; the
+main port − 1 if the main port is 65535; `phonePort` to change it). The main server stays
+on `127.0.0.1`, so the tray icon, the strip and every setting keep working exactly as before.
+
+- **Pairing.** The dashboard shows a QR code holding a random 256-bit code. The code rides
+  in the part of the link after `#`, which browsers never send to a server. The phone's
+  pairing page posts it once, gets a cookie (`HttpOnly`, `SameSite=Lax`, derived from the
+  code rather than the code itself) and removes the code from the address bar and history.
+  The code is kept in `config.json`; it never appears in `/api/summary`, an export or a log.
+  The dashboard gets only a short fingerprint of it (`codeId`, 8 characters of its hash),
+  which it uses to notice that a QR code on screen is out of date.
+- **Nothing for unpaired devices.** Without the cookie, every page answers 401 with a
+  "not paired" page that carries no data. Wrong codes are rate-limited per device (10 tries
+  per 10 minutes, counted as each try arrives). If a browser doesn't keep the cookie, the
+  page says so and asks you to allow cookies for that address.
+- **Limits.** The listener takes at most 256 connections and drops a client that hasn't
+  sent its request within 10–15 seconds.
+- **View only.** A paired phone can read the dashboard and download exports. Every other
+  route, including every setting, Stop, Update and the server log, answers 403 before
+  it reaches the server, and the phone's dashboard hides those controls.
+- **Home network only.** The listener answers private addresses (`10.x`, `172.16–31.x`,
+  `192.168.x`), link-local addresses and `100.64.0.0/10` (Tailscale); anything else gets 403.
+- **Revoking.** **New code** unpairs every phone at once; turning phone access off does
+  too, and deletes the code. If `config.json` can't be saved (read-only, or locked by
+  antivirus or OneDrive sync), Burnglass says so instead of reporting the phones as
+  unpaired: **New code** then changes nothing, and **off** stops the listener only until
+  the next start.
+- **Pausing by hand.** Setting `"phoneAccess": false` in `config.json` shuts phones out at
+  once (Burnglass checks the file on every phone request and closes the listener), but it
+  keeps the code: setting it back to `true` by hand lets the same phones in again. Turning
+  phone access on from the dashboard after such an edit makes a new code, so phones paired
+  before have to scan again. To unpair phones, use **New code** or the switch.
+- **Not on the old Pulse folder.** While Burnglass still uses the old `~/.pulse` folder as
+  its data folder (the move to `~/.burnglass` failed, `BURNGLASS_HOME` points there, or
+  `~/.burnglass` and `~/.pulse` are one folder through a link), phone access can't be
+  turned on, so the pairing code is never stored in that folder. The dashboard says which
+  of these applies.
+- **Plain HTTP.** Traffic between the phone and the PC isn't encrypted (a certificate the
+  phone trusts would need setup Burnglass doesn't do). Use it on a network you trust, not
+  on public Wi-Fi.
+- **The cookie is a key.** It lasts a year, and browsers don't keep cookies apart by port:
+  a paired phone also sends it to any other web service it opens on your PC's address (a
+  dev server, a media server, a home-automation page). Anything there that logs request
+  headers could capture it, and it keeps working from your network until **New code**: if
+  one of those services might have logged it, press **New code**.
+- **Windows Firewall** asks the first time the listener starts. Allow it on **Private**
+  networks only, and set your home Wi-Fi to Private.
+
 ## Visible to others by design
 
 - **Discord Rich Presence** shows your usage (and, unless you turn it off, your model,

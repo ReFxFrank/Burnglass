@@ -10,8 +10,9 @@
 //               history{enabled,archivedDays}, meters{enabled,status,fetchedAt},
 //               discord{enabled,status,error,images{…6 slots}}, agentState,
 //               meshy{enabled,hasKey,status,fetchedAt}, tray/strip/startup{supported,enabled[,path]},
-//               currency{code,rate,prefix,digits,source,asOf,status,requested,supported[],ecb?,typedRate?}
-//   gfx         { mode, lite, set } → Graphics <Seg>
+//               currency{code,rate,prefix,digits,source,asOf,status,requested,supported[],ecb?,typedRate?},
+//               phone{supported,reason?,enabled,status,port,error,lastSeen,addresses[],codeId?}
+//   gfx        { mode, lite, set } → Graphics <Seg>
 //   theme       { pref, effective, set } → Theme <Seg>
 //   notify      { permission, request } → "Desktop alerts" row
 //   thresholds  the alert thresholds (Desktop alerts copy)
@@ -24,7 +25,8 @@
 // slots), /api/meshy/enable|disable (+ key in the BODY via MeshyKeyForm),
 // /api/tray/…, /api/strip/…, /api/startup/enable|disable,
 // /api/currency/set?code[&rate] (then lib.requestRefresh → a fresh payload),
-// /api/shutdown. Logs: lib.useLogs → GET /api/logs every 10 s.
+// /api/phone/enable|disable|pairing|reset (replies carry phone{…} + pairing
+// {code,codeId,urls[]} — the code is never in the payload), /api/shutdown. Logs: lib.useLogs → GET /api/logs every 10 s.
 // =============================================================================
 import { useEffect, useId, useRef, useState } from 'react';
 import { Section, Panel, Btn, Badge, Switch, Seg, Field, Input, InfoTip, StopButton, cx } from '../ui.jsx';
@@ -36,6 +38,7 @@ import {
 } from '../lib.js';
 import { integrationRows } from '../notices.js';
 import { MeshyKeyForm } from './Meshy.jsx';
+import { PhonePairing } from '../phone.jsx';
 import './System.css';
 
 // ---- small helpers ---------------------------------------------------------------
@@ -458,6 +461,15 @@ function Integrations({ data, notify, thresholds, ovr }) {
   const [busy, setBusy] = useState(null);
   const [note, setNote] = useState(null); // { at, text, tone }
   const [keyForm, setKeyForm] = useState(false);
+  // Phone access: the pairing code lives only in this component's state (it
+  // comes from the enable / pairing / reset replies, never from the payload).
+  const [pairing, setPairing] = useState(null);
+  // The phone block of the last phone reply, { phone, at }. The polled payload
+  // can be up to 10 s old — and a poll sent before the POST can land after its
+  // reply — so until a payload GENERATED after the reply arrives, the reply
+  // decides status, error and whether the QR shows. Capped at 25 s like the
+  // switch overrides, in case this browser's clock and the server's disagree.
+  const [phoneReply, setPhoneReply] = useState(null);
 
   const meters = data.meters || {};
   const discord = data.discord || {};
@@ -465,6 +477,26 @@ function Integrations({ data, notify, thresholds, ovr }) {
   const startup = data.startup || {};
   const tray = data.tray || {};
   const strip = data.strip || {};
+  const replyFresh = !!(phoneReply && Date.now() < phoneReply.at + 25000 && !(data.generatedAt >= phoneReply.at));
+  const phone = replyFresh ? phoneReply.phone : data.phone; // absent from a server without phone access
+  // supported:false = the live home is the legacy ~/.pulse; enabling would fail.
+  const phoneUnsupported = !!(phone && phone.supported === false);
+  // A code replaced elsewhere (another tab's New code, a server restart) or
+  // phone access turned off must not leave a dead QR on screen. codeId is a
+  // non-secret id of the current code, in the payload and in every reply.
+  const pairingOk = !!(pairing && phone && phone.enabled && !phoneUnsupported
+    && !(phone.codeId && pairing.codeId !== phone.codeId));
+  useEffect(() => {
+    if (!pairing || pairingOk) return;
+    setPairing(null);
+    // The row's note ("Scan the code below…") must not outlive the QR. A code
+    // replaced elsewhere says so; off / unavailable just clears it.
+    const replaced = !!(phone && phone.enabled && phone.codeId && pairing.codeId !== phone.codeId);
+    setNote((n) => (n && n.at === 'phone'
+      ? (replaced ? { at: 'phone', text: 'The pairing code changed. Press Pair a phone for the current one.', tone: '' } : null)
+      : n));
+  }, [pairing, pairingOk]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pairingShown = pairingOk && phone.status !== 'error' ? pairing : null;
 
   const actual = {
     meters: !!meters.enabled,
@@ -473,6 +505,7 @@ function Integrations({ data, notify, thresholds, ovr }) {
     startup: !!startup.enabled,
     tray: !!tray.enabled,
     strip: !!strip.enabled,
+    phone: !!(phone && phone.enabled),
   };
   // Drop an override once a poll agrees (or it expires).
   const sig = Object.keys(actual).map((k) => k + actual[k]).join(',') + data.generatedAt;
@@ -494,6 +527,30 @@ function Integrations({ data, notify, thresholds, ovr }) {
     setBusy(null);
   }
   const noteFor = (k) => (note && note.at === k ? note : null);
+
+  // Every phone reply carries `phone` (and, from enable / pairing / reset, the
+  // code). Keep the code's id beside it — from the phone block if a reply's
+  // pairing lacks one — so a later payload can tell when it was replaced.
+  function takePhoneReply(r) {
+    if (r && r.phone) setPhoneReply({ phone: r.phone, at: Date.now() });
+    const p = r && r.pairing;
+    setPairing(p ? { ...p, codeId: p.codeId || (r.phone && r.phone.codeId) || undefined } : null);
+  }
+  async function showPairing() {
+    setBusy('phone-code'); setNote(null);
+    try {
+      takePhoneReply(await postJson('/api/phone/pairing'));
+    } catch (e) { setNote({ at: 'phone', text: 'Couldn’t get the pairing code: ' + e.message, tone: 'crit' }); }
+    setBusy(null);
+  }
+  async function newPhoneCode() {
+    setBusy('phone-reset'); setNote(null);
+    try {
+      takePhoneReply(await postJson('/api/phone/reset'));
+      setNote({ at: 'phone', text: 'New code ready. Phones paired with the old one are unpaired; scan this one.', tone: 'good' });
+    } catch (e) { setNote({ at: 'phone', text: 'Couldn’t make a new code: ' + e.message, tone: 'crit' }); }
+    setBusy(null);
+  }
 
   async function removeMeshyKey() {
     setBusy('meshy-key'); setNote(null);
@@ -525,6 +582,13 @@ function Integrations({ data, notify, thresholds, ovr }) {
           : meshy.status === 'ok' ? <Stat tone="good">Key set</Stat>
             : <Stat tone="idle">Reading…</Stat>;
   const onOff = (k) => (on(k) ? <Stat tone="good">On</Stat> : <Stat>Off</Stat>);
+  const phoneStat = !phone ? null
+    : phoneUnsupported ? <Stat tone="warn" title={phone.reason || undefined}>Unavailable</Stat>
+    : !on('phone') ? <Stat>Off</Stat>
+    : phone.status === 'listening'
+      ? <Stat tone="good">{'On · port ' + phone.port + (phone.lastSeen ? ' · phone seen ' + ago(phone.lastSeen) : '')}</Stat>
+      : phone.status === 'error' ? <Stat tone="crit" title={phone.error || undefined}>Error</Stat>
+        : <Stat tone="idle">Starting…</Stat>;
 
   const perm = notify ? notify.permission : 'unsupported';
   const alertStat = perm === 'granted' ? <Stat tone="good">Allowed</Stat>
@@ -723,6 +787,57 @@ function Integrations({ data, notify, thresholds, ovr }) {
           </ToggleRow>
         ) : null}
 
+        {phone && phoneUnsupported ? (
+          // Shown, not hidden: the row says why it can't be turned on here.
+          <ToggleRow title="Phone access" on={false} status={phoneStat} disabled onToggle={() => {}}>
+            {phone.reason || `Phone access isn’t available while ${BRAND} runs on its old data folder.`}
+          </ToggleRow>
+        ) : phone ? (
+          <ToggleRow
+            title="Phone access"
+            on={on('phone')}
+            status={phoneStat}
+            busy={busy === 'phone'}
+            note={noteFor('phone')}
+            onToggle={(next) => toggle('phone', next, (n, r) => {
+              takePhoneReply(r);
+              if (!n) return 'Phone access off. Every paired phone is unpaired.';
+              if (r.phone && r.phone.status === 'error') return { text: r.phone.error || 'Couldn’t start listening.', tone: 'crit' };
+              return { text: 'On. Scan the code below with your phone.', tone: 'good' };
+            }, 'Phone access toggle failed: ')}
+            extra={on('phone') ? (
+              phone.status === 'error' ? (
+                <>
+                  <span className="hint sys-tray-err"><b>Not listening:</b> {phone.error || 'unknown error'}.</span>
+                  <Btn size="sm" icon="refresh" disabled={busy === 'phone'}
+                    onClick={() => toggle('phone', true, (n, r) => {
+                      takePhoneReply(r);
+                      return r.phone && r.phone.status === 'error'
+                        ? { text: r.phone.error || 'Still not listening.', tone: 'crit' }
+                        : { text: 'Listening again.', tone: 'good' };
+                    }, 'Retry failed: ')}>
+                    {busy === 'phone' ? 'Retrying…' : 'Retry'}
+                  </Btn>
+                </>
+              ) : pairingShown ? (
+                <span className="hint">The pairing code is shown below the switches.</span>
+              ) : (
+                <>
+                  {(phone.addresses || []).length ? (
+                    <span className="hint">Paired phones open <span className="mono nowrap">{phone.addresses[0].url}</span></span>
+                  ) : null}
+                  <Btn size="sm" icon="mini" disabled={busy === 'phone-code'} onClick={showPairing}>
+                    {busy === 'phone-code' ? 'Loading…' : 'Pair a phone'}
+                  </Btn>
+                </>
+              )
+            ) : null}
+          >
+            Open this dashboard on your phone over your home Wi-Fi. View only: settings stay on this PC. Each phone pairs
+            once with a QR code; other devices on the network get nothing.
+          </ToggleRow>
+        ) : null}
+
         <ToggleRow
           title="Desktop alerts"
           on={perm === 'granted'}
@@ -737,6 +852,21 @@ function Integrations({ data, notify, thresholds, ovr }) {
           Browser notifications when any limit passes {th}%, or on unusual spend. Needs a one-time permission from this browser.
         </ToggleRow>
       </div>
+      {/* Its own block, not a wide cell of the hairline grid: a full-row cell
+          left an empty grey cell beside the row before it. */}
+      {pairingShown ? (
+        <div className="phone-box" role="region" aria-labelledby="sys-pair-h">
+          <h3 id="sys-pair-h">Pair a phone</h3>
+          <PhonePairing
+            data={data}
+            phone={phone}
+            pairing={pairingShown}
+            busy={busy === 'phone-reset'}
+            onNewCode={newPhoneCode}
+            onHide={() => { setPairing(null); setNote((n) => (n && n.at === 'phone' ? null : n)); }}
+          />
+        </div>
+      ) : null}
     </section>
   );
 }

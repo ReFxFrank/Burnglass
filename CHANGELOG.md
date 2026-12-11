@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased
+
+- **Phone access.** Open the dashboard on your phone over your home Wi-Fi: turn on
+  **System → Integrations → Phone access** and scan the QR code once per phone. It's a
+  second, view-only listener (port 4748 by default) next to the usual one, which stays on
+  `127.0.0.1`, so the tray icon, the strip and every setting work as before. Only paired
+  phones get in: the code travels in the part of the link a browser never sends, the
+  phone keeps a cookie made from it, and other devices on the network get a "not paired"
+  page with no data. A paired phone can look and download exports, but every setting,
+  Stop and Update is refused, and its dashboard hides them. **New code** unpairs every
+  phone; turning it off does too. Only home-network addresses are answered (and
+  Tailscale's). Windows Firewall asks once: allow it on Private networks.
+  - The dashboard can tell when the QR code it shows is out of date (after **New code** or
+    turning phone access off in another window): the server shares a short fingerprint of
+    the code, never the code.
+  - If `config.json` can't be saved (read-only, or locked by antivirus or OneDrive), **New
+    code** and **off** say so instead of reporting the phones as unpaired.
+  - `"phoneAccess": false` set by hand in `config.json` shuts phones out at once. It keeps the
+    code, so `true` again by hand lets the same phones back in (the listener comes back by
+    itself); turning it on from the dashboard after such an edit makes a new code.
+  - A copy started while the one it replaces is still exiting waits a few seconds for the
+    phone port instead of reporting it as taken.
+  - A `phonePort` changed by hand is used from the next **Pair a phone**, toggle or restart;
+    until then the dashboard keeps showing the port actually in use. With the main port at
+    65535, the phone port is 65534.
+  - Not available while Burnglass still runs from the old Pulse folder (`~/.pulse`), so
+    the pairing code is never stored there.
+  - A phone whose browser didn't keep the pairing cookie is told to allow cookies for that
+    address.
+
 ## v2.4.0 — Gemini 4, animated Codex and Antigravity on Discord, and a safe test suite on Windows
 
 - **Gemini 3.6–3.8 and Gemini 4 priced.** `gemini-4-carbon` and `gemini-4-argon` ($2/$10,

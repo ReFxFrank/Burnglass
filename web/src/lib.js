@@ -372,11 +372,17 @@ export function useSummary(intervalMs = 10000, sources = null) {
       inFlight.current = true;
       try {
         const r = await fetch(url, { cache: 'no-store' });
+        // 401 only ever comes from the phone listener: this device's pairing
+        // was revoked (New code / phone access turned off). Reload into the
+        // pairing page, which says what to do, instead of showing stale data
+        // under an "unreachable" bar. (The PC's own server never sends 401.)
+        if (r.status === 401) { window.location.reload(); return; }
         if (!r.ok) throw new Error('HTTP ' + r.status + ' — ' + (await r.text()).slice(0, 200));
         const data = await r.json();
         // Before the render that uses it: every money() in this payload's
         // render is in the payload's own display currency.
         setDisplayCurrency(data && data.currency);
+        setViewOnly(!!(data && data.access && data.access.readOnly));
         if (alive) setState({ data, error: null, loading: false });
       } catch (e) {
         if (alive) setState((s) => ({ data: s.data, error: String(e.message || e), loading: false }));
@@ -407,7 +413,17 @@ export function useSummary(intervalMs = 10000, sources = null) {
 // `body` (optional) is sent as JSON. Anything secret — the Meshy API key — MUST
 // travel this way and never as a query parameter: a URL ends up in the server
 // log, the browser history and any referrer header, a request body does not.
+// View-only device (a paired phone, payload.access.readOnly): the UI hides
+// every control that POSTs; this is the backstop — the phone listener would
+// answer 403 anyway, and this says why instead.
+let viewOnly = false;
+export function setViewOnly(v) { viewOnly = !!v; }
 export async function postJson(path, body) {
+  if (viewOnly) {
+    const err = new Error('view only on this device: change settings on your PC');
+    err.status = 403;
+    throw err;
+  }
   const init = { method: 'POST', headers: { 'X-Pulse': '1' } };
   if (body !== undefined) {
     init.headers['Content-Type'] = 'application/json';

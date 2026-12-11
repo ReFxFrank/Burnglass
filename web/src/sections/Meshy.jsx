@@ -155,12 +155,14 @@ function Title() {
   );
 }
 
-export default function Meshy({ id, data }) {
+export default function Meshy({ id, data, viewOnly }) {
   const m = data.meshy;
   const [editing, setEditing] = useState(false);
   if (!m || !m.enabled || m.status === 'disabled') return null;
 
   // ---- no key yet: an invitation, not an error --------------------------------
+  // View-only device: there is nothing to show until the PC has a key.
+  if ((!m.hasKey || m.status === 'no-key') && viewOnly) return null;
   if (!m.hasKey || m.status === 'no-key') {
     return (
       <Section id={id} title="Meshy credits" meta="own unit · never mixed with $">
@@ -212,7 +214,8 @@ export default function Meshy({ id, data }) {
         <span>
           {m.fetchedAt ? <>Showing the last good numbers from {ago(m.fetchedAt)}. </> : null}
           {m.error || (bad ? 'The last Meshy refresh failed.' : `Meshy is not responding; ${BRAND} backs off and retries.`)}
-          {bad ? ' If the key was revoked, replace it with Manage key.' : ''}
+          {/* A paired phone has no Manage key button: the key is set on the PC. */}
+          {bad ? (viewOnly ? ' If the key was revoked, set a new one in System on your PC.' : ' If the key was revoked, replace it with Manage key.') : ''}
         </span>
       </span>
     );
@@ -226,14 +229,14 @@ export default function Meshy({ id, data }) {
         info={INFO}
         ctx={ctx}
         className={cx('meshy-panel', degraded && !firstRead && (bad ? 'is-crit' : 'is-warn'))}
-        actions={(
+        actions={viewOnly ? null : (
           <Btn size="sm" icon="key" aria-expanded={editing} onClick={() => setEditing((v) => !v)}>
             {editing ? 'Close' : 'Manage key'}
           </Btn>
         )}
         footer={footer}
       >
-        {editing ? (
+        {editing && !viewOnly ? (
           <div className="meshy-edit">
             <MeshyKeyForm hasKey autoFocus onDone={() => setEditing(false)} onCancel={() => setEditing(false)} />
             <p className="hint">An API key is set on this machine. A new key takes effect on the next refresh; removing it pauses Meshy until you add one.</p>

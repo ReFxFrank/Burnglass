@@ -18,6 +18,10 @@
    ============================================================================= */
 
 :root {
+  /* ---- QR codes: dark modules on light in EVERY theme — phone scanners expect
+     that contrast, and many can't read an inverted (light-on-dark) code. ---- */
+  --qr-bg: #ffffff;
+  --qr-fg: #000000;
   /* ---- type ---------------------------------------------------------------- */
   --font-sans: "Inter Variable", "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;

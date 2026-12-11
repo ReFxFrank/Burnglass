@@ -114,6 +114,16 @@ See the [Windows guide](windows.md).
 Start with Windows is not a config key: it's a registry value, set with the **System**
 toggle, the installer or `--startup on`.
 
+### Phone access
+
+See [Privacy & security](privacy-security.md#phone-access).
+
+| Key | Default | Effect |
+| --- | --- | --- |
+| `phoneAccess` | off | The view-only listener for paired phones on your home network. Set it with the **System** toggle, which also creates the pairing code. Set by hand, `false` shuts phones out at once but keeps the code; `true` again re-opens the listener the next time the dashboard (or the tray, strip or status line) refreshes, or at the next start, and lets the same phones back in. Turning it on with the dashboard's switch after such an edit makes a new code instead. Not available while the data folder is the old `~/.pulse`. |
+| `phonePort` | main port + 1 | Port of that listener (4748 with the default port; the main port − 1 when the main port is 65535). A change made while the listener runs takes effect when you next turn phone access on, press **Pair a phone**, or restart Burnglass; until then the dashboard keeps showing the port in use. |
+| `phoneToken` | unset | The pairing code. Written by Burnglass; **New code** replaces it and turning phone access off deletes it. If `phoneAccess` is on without a valid code, Burnglass makes a new one. Treat it like a password. |
+
 ## Display currency
 
 Every cost Burnglass computes is at the providers' list prices in **US dollars**. Picking

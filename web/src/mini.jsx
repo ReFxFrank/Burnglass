@@ -152,6 +152,8 @@ export function MiniOverview({ data }) {
       : `${stripProvider(top.label)} ${Math.round(top.pct)}%`;
 
   const filtered = data.sourceFilter && data.sourceFilter.length;
+  // A paired phone's full dashboard is view-only too: the fix happens on the PC.
+  const fixWhere = data.access && data.access.readOnly ? 'on your PC' : 'on the full dashboard';
   return (
     <div className="mini">
       <div className="minitop">
@@ -173,13 +175,13 @@ export function MiniOverview({ data }) {
             <div className="minihint">
               {m && m.enabled
                 ? (m.status === 'no-login'
-                  ? 'No Claude Code login found. Connect on the full dashboard.'
+                  ? `No Claude Code login found. Connect ${fixWhere}.`
                   : m.status === 'expired'
-                    ? 'Claude login expired. Reconnect on the full dashboard.'
+                    ? `Claude login expired. Reconnect ${fixWhere}.`
                     : m.status === 'error'
                       ? 'Meters unavailable. See the full dashboard.'
                       : 'Waiting for account meters…')
-                : 'Turn on account meters on the full dashboard to see official limits here.'}
+                : `Turn on account meters ${fixWhere} to see official limits here.`}
             </div>
           )}
       </div>

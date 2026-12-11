@@ -181,6 +181,8 @@
 @media (max-width: 1360px) {
   .sec-limits .lim-side { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: stretch; }
   .sec-limits .lim-side > .panel { min-width: 0; }
+  /* View-only shows only what is configured: a lone budget or plan spans the row. */
+  .sec-limits .lim-side > .panel:only-child { grid-column: 1 / -1; }
 }
 @media (max-width: 760px) {
   .sec-limits .mgrid { grid-template-columns: repeat(var(--mc-cols-sm, 2), minmax(0, 1fr)); }

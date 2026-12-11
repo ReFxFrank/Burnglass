@@ -190,6 +190,10 @@ side panel.
 
 <img src=".github/assets/mobile.png" alt="The dashboard at phone width in dark and light: a compact header with live status, period and source pickers, the alert card and the spend tiles" width="804" />
 
+**Phone access** (System → Integrations, off by default) opens the dashboard on your phone
+over your home Wi-Fi. Scan a QR code once per phone; it's view only, and other devices on
+the network get nothing. See [Privacy & security](docs/privacy-security.md#phone-access).
+
 Under 1024 px the rail becomes a compact header, and the period, source and menu buttons
 open bottom sheets. The layout works down to 360 px with no sideways scrolling.
 
@@ -354,7 +358,8 @@ and history. Records without a `cost` count tokens at $0. Full schema:
 ## 🔒 Privacy
 
 - Burnglass binds to `127.0.0.1` and only ever **reads** `~/.claude`, `~/.codex`, the
-  other agents' logs and your custom-source files.
+  other agents' logs and your custom-source files. Opt-in **phone access** adds a
+  view-only listener on your home network for paired phones.
 - It writes only to `~/.burnglass`, plus the Windows entries you ask for (installer,
   shortcuts, start with Windows) and its own executables when you update. After an
   upgrade from Pulse, `~/.pulse` is kept as a backup with a few compatibility writes.

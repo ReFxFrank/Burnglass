@@ -159,3 +159,20 @@
 @media (max-width: 420px) {
   .sec-system .imgs { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Phone access: the pairing panel is its own block below the toggle grid
+   (a full-row grid cell left an empty hairline cell beside its neighbour). */
+.sec-system .phone-box {
+  margin-top: var(--sp-3); padding: 12px 14px; min-width: 0;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-sm);
+}
+.sec-system .phone-box h3 { margin-bottom: var(--sp-2); }
+/* The address select: full width of its column, no Appearance spacing. */
+.sec-system .phone-pair-t .phone-addr { margin-bottom: 0; }
+.sec-system .phone-addr .cur-sel { text-overflow: ellipsis; }
+.sec-system .phone-pair { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; width: 100%; min-width: 0; }
+.sec-system .phone-pair .qr { flex: none; display: block; border-radius: var(--r-sm); }
+.sec-system .phone-pair-t { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.sec-system .phone-pair-t .hint { margin: 0; }
+.sec-system .phone-pair-t .hint b { color: var(--text-2); }
+.sec-system .phone-pair-acts { display: flex; gap: 6px; flex-wrap: wrap; }

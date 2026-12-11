@@ -3,10 +3,12 @@
 // group (sections/Limits.jsx). Command Center system: every colour is a token,
 // nothing loops, styles live in sections/Limits.css scoped under .sec-limits.
 //
-//   <AccountLimits meters codexMeters codexUsage thresholds onRecheck />
+//   <AccountLimits meters codexMeters codexUsage thresholds onRecheck viewOnly />
 //     the c-8 "Account limits" panel: a hairline grid of MeterCells for every
 //     Claude + Codex bucket, the Claude login / loading / stale states, and the
-//     Codex account-tokens row.
+//     Codex account-tokens row. View-only (a paired phone: `viewOnly`, or no
+//     onRecheck) drops every control and every "do this here" instruction —
+//     settings live on the PC.
 //   <MeterCell b provider thresholds />   one bucket (% used, bar, reset)
 //   <Countdown ts />                      "resets in 2h 12m" + "Fri 09:07"
 //
@@ -127,12 +129,14 @@ export function ConnectClaude({ expired, checking, onRecheck, err }) {
             : <>No Claude Code login found. Sign in to Claude Code — desktop, IDE or <code>claude</code> in a terminal. </>}
           {BRAND} only reads the saved login; it never writes credentials.
         </p>
-        <div className="ls-act">
-          <Btn size="sm" icon="refresh" onClick={onRecheck} disabled={checking} aria-busy={checking || undefined}>
-            {checking ? 'Checking…' : 'Recheck now'}
-          </Btn>
-          {err ? <span className="hint ls-err" role="alert">Recheck failed: {err}</span> : null}
-        </div>
+        {onRecheck ? (
+          <div className="ls-act">
+            <Btn size="sm" icon="refresh" onClick={onRecheck} disabled={checking} aria-busy={checking || undefined}>
+              {checking ? 'Checking…' : 'Recheck now'}
+            </Btn>
+            {err ? <span className="hint ls-err" role="alert">Recheck failed: {err}</span> : null}
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -238,7 +242,7 @@ const LIMITS_INFO = 'Official 5-hour and weekly utilisation, not estimates. Clau
 const CHECK_WORD = { ok: 'OK', limited: 'rate-limited', login: 'login rejected', error: 'failed' };
 const TRIGGER_WORD = { dashboard: 'dashboard open', background: 'background', recheck: 'Recheck', enable: 'turned on' };
 const mins = (ms) => Math.round(ms / 60000);
-export function MeterChecks({ meters, statuslineCmd, hasStatusline }) {
+export function MeterChecks({ meters, statuslineCmd, hasStatusline, viewOnly }) {
   const [open, setOpen] = useState(false);
   const c = meters && meters.checks;
   if (!c) return null;
@@ -268,7 +272,7 @@ export function MeterChecks({ meters, statuslineCmd, hasStatusline }) {
           ) : null}
           {obs && obs.fresh ? (
             <p>The 5-hour and weekly meters stay current anyway: Claude Code hands its status line those numbers with every reply, and {BRAND}’s status line passes them on.</p>
-          ) : !hasStatusline ? (
+          ) : !hasStatusline && !viewOnly ? ( // a setup command to run: not on a view-only phone
             <p>Tip: make {BRAND} Claude Code’s status line and the 5-hour and weekly meters update from Claude Code itself, without asking Anthropic.{statuslineCmd ? <> Run <code>{statuslineCmd}</code> for the snippet.</> : null}</p>
           ) : null}
           {c.recent && c.recent.length ? (
@@ -289,7 +293,8 @@ export function MeterChecks({ meters, statuslineCmd, hasStatusline }) {
   );
 }
 
-export function AccountLimits({ meters, codexMeters, codexUsage, thresholds, onRecheck, className, statuslineCmd, hasStatusline }) {
+export function AccountLimits({ meters, codexMeters, codexUsage, thresholds, onRecheck, className, statuslineCmd, hasStatusline, viewOnly }) {
+  const ro = !!viewOnly || !onRecheck;
   const [checking, setChecking] = useState(false);
   const [err, setErr] = useState(null);
   async function recheck() {
@@ -313,9 +318,9 @@ export function AccountLimits({ meters, codexMeters, codexUsage, thresholds, onR
     if (st === 'loading' || (checking && !hasBars)) {
       claudeState = <StateLine icon="claude">Fetching official usage from your Claude account…</StateLine>;
     } else if (st === 'no-login') {
-      claudeState = <ConnectClaude checking={checking} onRecheck={recheck} err={err} />;
+      claudeState = <ConnectClaude checking={checking} onRecheck={ro ? null : recheck} err={err} />;
     } else if (st === 'expired' && !hasBars) {
-      claudeState = <ConnectClaude expired checking={checking} onRecheck={recheck} err={err} />;
+      claudeState = <ConnectClaude expired checking={checking} onRecheck={ro ? null : recheck} err={err} />;
     } else if (st === 'expired' || st === 'error' || st === 'rate-limited') {
       // A throttled or failed refresh is not data loss: keep the last good
       // numbers on screen with an honest note about their age.
@@ -330,8 +335,9 @@ export function AccountLimits({ meters, codexMeters, codexUsage, thresholds, onR
           <div className={cx('lim-note', st !== 'rate-limited' && 'warn')}>
             <Icon name="alert" size={14} />
             <span className="ln-t">{text}{age}</span>
-            {st === 'rate-limited' ? <MeterChecks meters={anth} statuslineCmd={statuslineCmd} hasStatusline={hasStatusline} /> : null}
-            {st === 'expired' ? (
+            {st === 'rate-limited' ? <MeterChecks meters={anth} statuslineCmd={statuslineCmd} hasStatusline={hasStatusline} viewOnly={ro} /> : null}
+            {/* Same guard as ConnectClaude: no recheck from a view-only device. */}
+            {st === 'expired' && !ro ? (
               <Btn size="sm" variant="ghost" icon="refresh" onClick={recheck} disabled={checking}>{checking ? 'Checking…' : 'Recheck'}</Btn>
             ) : null}
           </div>
@@ -340,7 +346,7 @@ export function AccountLimits({ meters, codexMeters, codexUsage, thresholds, onR
         claudeState = (
           <>
             <StateLine icon="alert" tone={st === 'rate-limited' ? '' : 'warn'}>{text}</StateLine>
-            {st === 'rate-limited' ? <div className="lim-note"><MeterChecks meters={anth} statuslineCmd={statuslineCmd} hasStatusline={hasStatusline} /></div> : null}
+            {st === 'rate-limited' ? <div className="lim-note"><MeterChecks meters={anth} statuslineCmd={statuslineCmd} hasStatusline={hasStatusline} viewOnly={ro} /></div> : null}
           </>
         );
       }
@@ -391,11 +397,21 @@ export function AccountLimits({ meters, codexMeters, codexUsage, thresholds, onR
           <Icon name="gauge" size={16} />
           <div className="ls-body">
             <b className="ls-t">Official limits are off</b>
-            <p className="hint">
-              Turn on <b>Account meters</b> in System to see your Claude 5-hour and weekly limits, read with your existing Claude Code
-              login. Codex limits appear here on their own after your next Codex turn.
-            </p>
-            <div className="ls-act"><Btn size="sm" href="#system" iconRight="right">Open System</Btn></div>
+            {ro ? (
+              // A paired phone has no System section to open.
+              <p className="hint">
+                Turn them on in System on your PC (<b>Account meters</b>) to see your Claude 5-hour and weekly limits here.
+                Codex limits appear on their own after your next Codex turn.
+              </p>
+            ) : (
+              <>
+                <p className="hint">
+                  Turn on <b>Account meters</b> in System to see your Claude 5-hour and weekly limits, read with your existing Claude Code
+                  login. Codex limits appear here on their own after your next Codex turn.
+                </p>
+                <div className="ls-act"><Btn size="sm" href="#system" iconRight="right">Open System</Btn></div>
+              </>
+            )}
           </div>
         </div>
       ) : null}

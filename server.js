@@ -232,6 +232,24 @@ function configFilePath() { return path.join(appHome(), 'config.json'); }
 function readConfig() {
   try { return JSON.parse(fs.readFileSync(configFilePath(), 'utf8')) || {}; } catch (_) { return {}; }
 }
+// For checks that must not fail OPEN (did a phone-access revocation stick?):
+// readConfig() turns an unreadable file into {}, which reads as "off, no
+// code" — exactly what a lock that blocks reads AND writes (antivirus,
+// OneDrive sync) would then falsely confirm. null = the file exists but
+// couldn't be read or parsed (the reason in configReadError); {} only when
+// there is no file at all.
+let configReadError = null;
+function readConfigStrict() {
+  try {
+    const c = JSON.parse(fs.readFileSync(configFilePath(), 'utf8')) || {};
+    configReadError = null;
+    return c;
+  } catch (e) {
+    if (e && e.code === 'ENOENT') { configReadError = null; return {}; }
+    configReadError = (e && e.code) || (e instanceof SyntaxError ? 'invalid JSON' : 'unreadable');
+    return null;
+  }
+}
 
 // Runtime discovery file (<home>/server.json): lets the short-lived
 // `--statusline` / `--summary` processes find the running server's port.
@@ -279,15 +297,27 @@ function readRuntimeFile() {
   }
   return best;
 }
+// The last failed write's reason (e.g. "EPERM"), for callers that must tell
+// the user a setting did NOT stick (phone access revocation): a read-only
+// file, or one locked by antivirus / OneDrive sync, keeps the OLD value.
+let configWriteError = null;
+// Returns true when config.json was written. Most callers ignore it (a lost
+// preference is logged and retried by the next toggle); callers whose reply
+// would otherwise claim something that isn't stored check it — or, better,
+// re-read the file.
 function writeConfig(patch) {
   const next = { ...readConfig(), ...patch };
+  let wrote = false;
   try {
     fs.mkdirSync(appHome(), { recursive: true });
     // An existing file keeps its mode (written in place, never replaced). A
     // NEW one that carries the user's Meshy key is created user-only; the
     // mode only applies on creation, so a user's own chmod is never undone.
     fs.writeFileSync(configFilePath(), JSON.stringify(next, null, 2) + '\n', next.meshyApiKey ? { mode: 0o600 } : undefined);
+    wrote = true;
+    configWriteError = null;
   } catch (e) {
+    configWriteError = (e && e.code) || (e && e.message) || 'error';
     console.warn('[burnglass] could not write config: ' + e.message);
   }
   // Clearing or changing the Meshy key must not leave the OLD plaintext key
@@ -299,7 +329,7 @@ function writeConfig(patch) {
   summaryMemo = { at: 0, payload: null };
   statuslineMemo = { at: 0, data: null };
   stripMemo = { at: 0, key: null, path: null };
-  return next;
+  return wrote;
 }
 
 // backfill: write the ring buffer's lines first — a daemon whose log opening
@@ -4439,6 +4469,9 @@ function buildSummary(sourceFilter, opts) {
   // Run at startup: registry-backed (not config), memoized so this costs
   // nothing per build.
   payload.startup = startupForPayload();
+  // Phone access (opt-in LAN viewer): state + the addresses to open. Never
+  // the pairing code — that only comes from POST /api/phone/pairing.
+  payload.phone = phoneForPayload();
   // Server-panel visibility into the process footprint (RSS + JS heap).
   try {
     const mu = process.memoryUsage();
@@ -9380,17 +9413,507 @@ function setStartup(on, exe) {
   } catch (e) { return { ok: false, command: '', error: (e && e.message) || String(e) }; }
 }
 
+// ---------------------------------------------------------------------------
+// PHONE ACCESS (opt-in) — a paired, VIEW-ONLY listener on the home network
+// ---------------------------------------------------------------------------
+// The main server stays on 127.0.0.1 (hard rule 4) — the tray, the strip, the
+// status line and every mutation keep their loopback guarantees. Phone access
+// adds a SECOND listener (default: the main port + 1, all interfaces) that:
+//   - answers only private / link-local / CGNAT (Tailscale) source addresses;
+//   - refuses everything until the device is paired: the dashboard's QR code
+//     carries a 256-bit code in the URL FRAGMENT (`#pair=…`, never sent to a
+//     server or logged); an inline page POSTs it to /pair, which sets an
+//     HttpOnly SameSite=Lax cookie = HMAC(code), then drops the code from the
+//     address bar and history;
+//   - once paired: GET/HEAD only, and of the API only PHONE_API_ROUTES —
+//     every other /api route (all mutations, logs, the tray/status-line feed)
+//     is 403, before the main handler is ever reached.
+// Config: `phoneAccess === true` + `phoneToken` (the code; secret — never in
+// a payload, an export or a log line) + optional `phonePort`. Turning it off
+// deletes the code (revokes every paired device); "New code" replaces it.
+// config.json is re-read on every phone request, so a hand edit to
+// `phoneAccess: false` shuts phones out at once (and closes the listener).
+// That edit only PAUSES: the code stays, so setting it back to true by hand
+// lets the same phones in (the next payload build re-opens the listener),
+// while the dashboard's On makes a new code. The revoking routes re-read the
+// file after writing, so a write that failed (read-only file, antivirus /
+// OneDrive lock) is reported, never claimed.
+// Never on the legacy ~/.pulse home (phoneLegacyHomeReason).
+// Plain HTTP on a trusted LAN: the cookie is not Secure (no TLS without a
+// certificate the phone would warn about) — documented in privacy-security.
+const PHONE_COOKIE = 'burnglass_phone';
+const PHONE_API_ROUTES = new Set(['/api/health', '/api/summary', '/api/export']);
+const PHONE_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;          // 32 random bytes, base64url
+const PHONE_PAIR_MAX_FAILS = 10;                       // per source address…
+const PHONE_PAIR_FAIL_WINDOW_MS = 10 * MINUTE_MS;      // …per 10 minutes
+const PHONE_PAIR_FAIL_ADDRS = 1000;                    // addresses tracked (oldest evicted)
+// Every device on the network can reach this listener, so a slow or idle
+// client must not hold sockets (and their memory) open for long.
+const PHONE_MAX_CONNECTIONS = 256;
+const PHONE_HEADERS_TIMEOUT_MS = 10 * 1000;
+const PHONE_REQUEST_TIMEOUT_MS = 15 * 1000;
+const PHONE_KEEPALIVE_TIMEOUT_MS = 5 * 1000;
+// At startup the phone port may still be held for a moment by the copy being
+// replaced (a --stop + start, daemonize's replace, an update relaunch): retry
+// the bind like the main server does before calling it a port conflict.
+const PHONE_BIND_RETRY_MS = 5 * 1000;
+const PHONE_BIND_RETRY_EVERY_MS = 400;
+let phoneServer = null;
+let phoneMainHandler = null;   // the main server's request handler (startServer)
+// The port owner, set in the listen callback (cleared by /api/shutdown): only
+// it may bring a listener back from a payload build (phoneForPayload) — never
+// `--summary`, never a process on its way out.
+let phoneOwner = false;
+let phoneMainPort = 4747;
+let phoneState = { status: 'off', port: null, host: null, error: null, since: null, lastSeen: null };
+let phoneWaiters = [];
+const phoneSockets = new Set();
+const phonePairFails = new Map(); // remoteAddress -> { count, first }
+let phoneMintWarned = null;       // the last "couldn't store a new code" reason logged
+
+function phoneEnabled() { return readConfig().phoneAccess === true; }
+function phoneTokenOf(cfg) {
+  const t = cfg && cfg.phoneToken;
+  return typeof t === 'string' && PHONE_TOKEN_RE.test(t) ? t : null;
+}
+function phoneToken() { return phoneTokenOf(readConfig()); }
+function newPhoneToken() { return crypto.randomBytes(32).toString('base64url'); }
+// A short, NON-secret fingerprint of the code (32 bits of its SHA-256): the
+// dashboard compares it with the code it is showing, so a QR made stale by
+// New code or off in another window is noticed. Never the code itself.
+function phoneCodeId(token) {
+  return token ? crypto.createHash('sha256').update(token, 'utf8').digest('hex').slice(0, 8) : null;
+}
+// Pure: the phone listener's port. A configured port wins unless it is not a
+// port or is the main port; else main + 1 — or main − 1 when main is 65535,
+// because 65536 makes listen() THROW (ERR_SOCKET_BAD_PORT) instead of
+// emitting 'error', which would crash the listen callback.
+function phonePortFor(mainPort, configured) {
+  const s = configured == null ? '' : String(configured).trim();
+  const v = /^\d{1,5}$/.test(s) ? Number(s) : NaN;
+  if (v > 0 && v < 65536 && v !== mainPort) return v;
+  return mainPort < 65535 ? mainPort + 1 : mainPort - 1;
+}
+function phonePort(cfg) { return phonePortFor(phoneMainPort, envv('PHONE_PORT') || (cfg || readConfig()).phonePort); }
+// The port to ADVERTISE: the one actually bound while a listener exists. A
+// phonePort edited by hand only takes effect at the next (re)start, and a URL
+// with the new port would point at nothing until then.
+function phoneLivePort(cfg) { return phoneServer ? phoneState.port : phonePort(cfg); }
+// Test hook: PULSE_PHONE_HOST binds somewhere narrower (127.0.0.1 keeps a
+// suite from raising the Windows Firewall prompt). The product binds all
+// IPv4 interfaces and filters by source address.
+function phoneBindHost() { return envv('PHONE_HOST') || '0.0.0.0'; }
+// Phone access is refused while the live home IS the legacy ~/.pulse (a
+// failed migration, or a home pinned or linked to it): the pairing code would
+// be stored there, the next migration would copy it, and nothing may ever
+// scrub it from ~/.pulse afterwards — hard rule 3b allows exactly three
+// compat writes there. Returns the reason, or null.
+function phoneLegacyHomeReason() {
+  if (!sameEntry(appHome(), legacyHomePath())) return null;
+  const head = 'Burnglass is using its old Pulse data folder (' + homeLabel() + '), where phone access never stores a pairing code. ';
+  if (explicitHome()) return head + 'Point BURNGLASS_HOME at another folder to use phone access.';
+  // Only a failed (or not yet run) move is retried at the next start.
+  if ((homeMigration && homeMigration.status === 'failed') || homeMigrationPending()) {
+    return head + 'It becomes available once the move to ~/.burnglass succeeds (Burnglass retries it at its next start).';
+  }
+  // ~/.burnglass exists and IS ~/.pulse (a link or junction, either way):
+  // migrateHome skips it, so no move is pending and none will ever retry.
+  return 'Burnglass’s data folder ~/.burnglass and the old Pulse folder ~/.pulse are the same folder here (one is a link ' +
+    'to the other), and phone access never stores a pairing code in the old folder. Make ~/.burnglass a separate folder ' +
+    'to use phone access.';
+}
+function phoneCookieValue(token) {
+  return crypto.createHmac('sha256', token).update('burnglass-phone-cookie-v1').digest('base64url');
+}
+// Constant-time string compare (digest both first, so lengths always match).
+function phoneSafeEqual(a, b) {
+  const h = (s) => crypto.createHash('sha256').update(String(s)).digest();
+  return crypto.timingSafeEqual(h(a), h(b));
+}
+// Private, loopback, link-local and CGNAT (100.64/10 — Tailscale) sources.
+function phonePrivateAddress(ra) {
+  let a = String(ra || '').toLowerCase();
+  if (a.startsWith('::ffff:') && a.includes('.')) a = a.slice(7);
+  if (net.isIPv4(a)) {
+    const [p, q] = a.split('.').map(Number);
+    return p === 10 || p === 127 || (p === 172 && q >= 16 && q <= 31) || (p === 192 && q === 168) ||
+      (p === 169 && q === 254) || (p === 100 && q >= 64 && q <= 127);
+  }
+  if (net.isIPv6(a)) {
+    if (a === '::1') return true;
+    const first = parseInt(a.split(':')[0] || '0', 16);
+    return (first & 0xffc0) === 0xfe80 || (first & 0xfe00) === 0xfc00;
+  }
+  return false;
+}
+// The addresses a phone can open, best first: home-router ranges, then
+// Tailscale, virtual adapters (WSL / Hyper-V / Docker / VMs) last.
+function phoneAddresses() {
+  const bind = phoneBindHost();
+  if (bind !== '0.0.0.0') return [{ address: bind, iface: 'configured' }];
+  const out = [];
+  let ifs = {};
+  try { ifs = os.networkInterfaces() || {}; } catch (_) {}
+  for (const name of Object.keys(ifs)) {
+    for (const a of ifs[name] || []) {
+      if (!a || a.internal || !(a.family === 'IPv4' || a.family === 4)) continue;
+      if (!phonePrivateAddress(a.address) || /^(127|169\.254)\./.test(a.address)) continue;
+      const virt = /vEthernet|WSL|Hyper-?V|VirtualBox|VMware|docker|vbox|virbr|^br-|veth|Loopback/i.test(name) ? 10 : 0;
+      const r = a.address.startsWith('192.168.') ? 0 : a.address.startsWith('10.') ? 1
+        : /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a.address) ? 3 : 2;
+      out.push({ address: a.address, iface: name, rank: virt + r });
+    }
+  }
+  out.sort((x, y) => x.rank - y.rank);
+  return out.slice(0, 8).map(({ address, iface }) => ({ address, iface }));
+}
+function phoneUrl(address, port) { return 'http://' + address + ':' + port + '/'; }
+// Turned off in config.json by hand while the listener runs: whatever notices
+// first (a payload build, a phone request) closes it. The dashboard's own
+// toggle closes it directly, so this only ever logs for a hand edit.
+function phoneStopBecauseOff() {
+  if (!phoneServer || phoneEnabled()) return;
+  console.log('[burnglass] phone access: turned off in config.json — closing the listener');
+  stopPhoneServer();
+}
+function phoneForPayload() {
+  const cfg = readConfig();
+  const legacy = phoneLegacyHomeReason();
+  if (legacy) {
+    return { supported: false, reason: legacy, enabled: false, status: 'off', port: phonePort(cfg), error: null,
+      lastSeen: null, codeId: null, addresses: [] };
+  }
+  const enabled = cfg.phoneAccess === true;
+  if (!enabled && phoneServer) phoneStopBecauseOff();
+  // On in the file, no listener and no error to show: it was closed because
+  // config.json read as off — a hand edit since undone (or a hand edit to
+  // true), or a moment the file couldn't be read (a save in progress, an
+  // antivirus lock). Without this the row said "Starting…" forever over a
+  // URL nothing listened on. A failed start is status error and waits for
+  // Retry / Pair instead of re-binding on every poll.
+  if (enabled && !phoneServer && phoneState.status === 'off' && phoneOwner) startPhoneServer();
+  const port = phoneLivePort(cfg);
+  return {
+    supported: true,
+    enabled,
+    status: enabled ? phoneState.status : 'off',
+    port,
+    error: enabled ? phoneState.error : null,
+    lastSeen: phoneState.lastSeen,
+    codeId: enabled ? phoneCodeId(phoneTokenOf(cfg)) : null,
+    addresses: enabled ? phoneAddresses().map((a) => ({ address: a.address, iface: a.iface, url: phoneUrl(a.address, port) })) : [],
+  };
+}
+// Main server only (POST, allowMutation): the code + one pairing URL per address.
+function phonePairingInfo() {
+  const t = phoneToken();
+  if (!t) return null;
+  const port = phoneLivePort();
+  return { code: t, codeId: phoneCodeId(t),
+    urls: phoneAddresses().map((a) => ({ address: a.address, url: phoneUrl(a.address, port) + '#pair=' + t })) };
+}
+function phoneCookies(req) {
+  const out = Object.create(null);
+  for (const part of String(req.headers.cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) out[part.slice(0, i).trim()] = part.slice(i + 1).trim();
+  }
+  return out;
+}
+function phonePaired(req, token) {
+  const c = phoneCookies(req)[PHONE_COOKIE];
+  return !!(token && c && phoneSafeEqual(c, phoneCookieValue(token)));
+}
+// The only page an unpaired device ever gets: inline, no assets, no data.
+const PHONE_PAIR_STYLE = 'body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0d12;color:#e6e8ee;' +
+  'font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}main{max-width:22rem;padding:1.5rem}' +
+  'h1{font-size:1.25rem;margin:0 0 .5rem;color:#4cd4f7}p{margin:0;color:#b4b9c6}';
+// Runs at load AND on hashchange: following the pairing link while this page
+// is already open changes only the fragment, which does not reload the page.
+// Success lands on /?paired=1: a browser that refused the cookie (blocked
+// cookies, some private modes) comes straight back here, and the marker lets
+// this page say why instead of asking for a scan that would fail the same way.
+const PHONE_PAIR_SCRIPT = '(function(){var msg=document.getElementById("msg");function run(){' +
+  'var m=/(?:^|[#&])pair=([A-Za-z0-9_-]{43})(?:&|$)/.exec(location.hash||"");if(!m)return;' +
+  'msg.textContent="Pairing this device\\u2026";' +
+  'try{history.replaceState(null,"",location.pathname)}catch(e){}' +
+  'fetch("/pair",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Burnglass":"1"},' +
+  'body:JSON.stringify({code:m[1]})}).then(function(r){if(r.ok){location.replace("/?paired=1");return}' +
+  'msg.textContent=r.status===429?"Too many tries. Wait a few minutes, then scan the code again.":' +
+  '"That code no longer works. On your PC, open Burnglass, go to System, Phone access, and scan the new code."})' +
+  '.catch(function(){msg.textContent="Could not reach Burnglass on your PC. Check that this device is on the same Wi-Fi."})}' +
+  'run();window.addEventListener("hashchange",run)})();';
+const cspHash = (s) => "'sha256-" + crypto.createHash('sha256').update(s, 'utf8').digest('base64') + "'";
+const PHONE_PAIR_CSP = "default-src 'none'; script-src " + cspHash(PHONE_PAIR_SCRIPT) + '; style-src ' + cspHash(PHONE_PAIR_STYLE) +
+  "; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+function phonePairPage(res, query) {
+  let cookieLost = false;
+  try { cookieLost = new URLSearchParams(query || '').get('paired') === '1'; } catch (_) {}
+  const text = cookieLost
+    ? 'This browser didn’t keep the pairing. Allow cookies for this address, then scan the code again.'
+    : 'This device isn’t paired yet. On your PC, open Burnglass, go to System, Phone access, and scan the code with this device.';
+  res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': PHONE_PAIR_CSP });
+  res.end('<!doctype html><html lang="en"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">' +
+    '<title>Burnglass — pair this device</title><style>' + PHONE_PAIR_STYLE + '</style></head><body><main>' +
+    '<h1>Burnglass</h1><p id="msg">' + text + '</p></main><script>' + PHONE_PAIR_SCRIPT + '</script></body></html>');
+}
+function phoneJson(res, code, obj) {
+  res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(obj));
+}
+function phonePair(req, res, ra) {
+  const now = Date.now();
+  let f = phonePairFails.get(ra);
+  if (f && now - f.first > PHONE_PAIR_FAIL_WINDOW_MS) { phonePairFails.delete(ra); f = null; }
+  if (f && f.count >= PHONE_PAIR_MAX_FAILS) { phoneJson(res, 429, { ok: false, error: 'too many tries' }); return; }
+  // The custom header forces a CORS preflight on any cross-origin attempt.
+  if (req.headers['x-burnglass'] !== '1' && req.headers['x-pulse'] !== '1') { phoneJson(res, 403, { ok: false, error: 'forbidden' }); return; }
+  // Count the attempt BEFORE reading the body: counting after it let any
+  // number of attempts whose bodies arrive slowly all be checked past the
+  // limit. A right code clears the count.
+  if (!f) {
+    // Bounded by evicting the OLDEST addresses (a Map iterates in insertion
+    // order) — clearing the whole map also reset an address being throttled.
+    while (phonePairFails.size >= PHONE_PAIR_FAIL_ADDRS) phonePairFails.delete(phonePairFails.keys().next().value);
+    f = { count: 0, first: now };
+    phonePairFails.set(ra, f);
+  }
+  const nth = ++f.count;
+  readJsonBody(req, 1024, (err, body) => {
+    const cfg = readConfig();
+    const t = cfg.phoneAccess === true ? phoneTokenOf(cfg) : null;
+    const code = body && typeof body.code === 'string' ? body.code : '';
+    if (!err && t && PHONE_TOKEN_RE.test(code) && phoneSafeEqual(code, t)) {
+      phonePairFails.delete(ra);
+      phoneState.lastSeen = Date.now();
+      console.log('[burnglass] phone access: a device paired (' + ra.replace(/^::ffff:/, '') + ')');
+      res.writeHead(204, {
+        'Cache-Control': 'no-store',
+        'Set-Cookie': PHONE_COOKIE + '=' + phoneCookieValue(t) + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000',
+      });
+      res.end();
+      return;
+    }
+    if (nth === 1) console.warn('[burnglass] phone access: a pairing attempt with a wrong or old code (' + ra.replace(/^::ffff:/, '') + ')');
+    phoneJson(res, 401, { ok: false, error: 'not paired' });
+  });
+}
+function phoneHandle(req, res) {
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  try {
+    const ra = req.socket.remoteAddress || '';
+    if (!phonePrivateAddress(ra)) {
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Burnglass phone access only answers devices on your home network.\n');
+      return;
+    }
+    let route = '/', query = '';
+    try { const u = url.parse(req.url); route = u.pathname || '/'; query = u.query || ''; } catch (_) {}
+    const cfg = readConfig();
+    // Off in config.json (a hand edit; the toggle closes the listener itself):
+    // nothing is served, not even to a paired phone, and the listener closes
+    // once this answer is out. 401 on the API, as for a revoked pairing — the
+    // phone's dashboard reloads on it.
+    if (cfg.phoneAccess !== true) {
+      res.setHeader('Connection', 'close');
+      res.once('close', phoneStopBecauseOff);
+      if (route.startsWith('/api/') || route === '/pair') phoneJson(res, route === '/pair' ? 403 : 401, { ok: false, error: 'phone access is off' });
+      else {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end('Burnglass phone access is turned off on this PC.\n');
+      }
+      return;
+    }
+    if (route === '/pair') {
+      if (req.method !== 'POST') { phoneJson(res, 405, { ok: false, error: 'method not allowed' }); return; }
+      phonePair(req, res, ra);
+      return;
+    }
+    if (!phonePaired(req, phoneTokenOf(cfg))) {
+      if (!route.startsWith('/api/') && (req.method === 'GET' || req.method === 'HEAD')) phonePairPage(res, query);
+      else phoneJson(res, 401, { ok: false, error: 'not paired' });
+      return;
+    }
+    phoneState.lastSeen = Date.now();
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      phoneJson(res, 403, { ok: false, error: 'view only: change settings on the PC' });
+      return;
+    }
+    if (route.startsWith('/api/') && !PHONE_API_ROUTES.has(route)) {
+      phoneJson(res, 403, { ok: false, error: 'view only: change settings on the PC' });
+      return;
+    }
+    if (!phoneMainHandler) { phoneJson(res, 503, { ok: false, error: 'starting' }); return; }
+    phoneMainHandler(req, res, { phone: true });
+  } catch (err) {
+    console.error('[burnglass] phone access request error:', err && err.message ? err.message : err);
+    try { phoneJson(res, 500, { ok: false, error: 'internal error' }); } catch (_) {}
+  }
+}
+function phoneSettle() {
+  const w = phoneWaiters;
+  phoneWaiters = [];
+  for (const cb of w) { try { cb(); } catch (_) {} }
+}
+// phoneAccess on but no usable code (a hand-edited config.json): nothing could
+// ever pair and the dashboard would have no QR to show, so the port owner
+// makes one, exactly as the toggle would. Returns null, or why the new code
+// couldn't be stored.
+function phoneMintToken() {
+  const t = newPhoneToken();
+  writeConfig({ phoneToken: t });
+  if (phoneToken() === t) {
+    phoneMintWarned = null;
+    console.log('[burnglass] phone access: config.json had phone access on but no valid pairing code — made a new one');
+    return null;
+  }
+  const why = 'couldn’t save config.json (' + (configWriteError || 'unknown error') + '): phone access is on but has no ' +
+    'pairing code, so no phone can pair. Check that the file isn’t read-only or locked, then turn phone access on again';
+  if (phoneMintWarned !== why) { phoneMintWarned = why; console.warn('[burnglass] phone access: ' + why); }
+  return why;
+}
+// opts.retryUntil (the listen callback only): an EADDRINUSE before then is
+// retried every PHONE_BIND_RETRY_EVERY_MS with status 'starting' — the copy
+// this one replaces may still hold the phone port for up to a second.
+function startPhoneServer(cb, opts) {
+  if (phoneLegacyHomeReason() || !phoneEnabled()) {
+    if (phoneServer) return stopPhoneServer(cb); // off by now: a listener from before closes
+    phoneState = Object.assign({}, phoneState, { status: 'off', error: null });
+    if (cb) phoneWaiters.push(cb);
+    return phoneSettle();
+  }
+  if (!phoneToken()) {
+    const why = phoneMintToken();
+    if (why) {
+      // No code and none storable: a running listener could only refuse
+      // everyone, so it closes, and the dashboard shows why.
+      const fail = () => {
+        phoneState = Object.assign({}, phoneState, { status: 'error', error: why });
+        if (cb) phoneWaiters.push(cb);
+        phoneSettle();
+      };
+      return phoneServer ? stopPhoneServer(fail) : fail();
+    }
+  }
+  // phonePort edited (by hand) since this listener started: move to it, so
+  // the advertised port and the bound one never disagree for long. Paired
+  // phones stay paired (the cookie is per host, not per port).
+  if (phoneServer && phoneState.port !== phonePort()) {
+    console.log('[burnglass] phone access: moving the listener from port ' + phoneState.port + ' to ' + phonePort());
+    return stopPhoneServer(() => startPhoneServer(cb), { keepLastSeen: true });
+  }
+  if (cb) phoneWaiters.push(cb);
+  if (phoneServer) {
+    if (phoneState.status !== 'starting') phoneSettle(); // listening: nothing to do
+    return;                                             // starting: settled by listen/error
+  }
+  const port = phonePort();
+  const host = phoneBindHost();
+  // Node enforces headersTimeout / requestTimeout only on its connection
+  // check, every 30 s by default and fixed at construction — so the check
+  // interval is the one setting that must go in here.
+  const srv = http.createServer({ connectionsCheckingInterval: 2000 }, phoneHandle);
+  srv.maxConnections = PHONE_MAX_CONNECTIONS;
+  srv.headersTimeout = PHONE_HEADERS_TIMEOUT_MS;
+  srv.requestTimeout = PHONE_REQUEST_TIMEOUT_MS;
+  srv.keepAliveTimeout = PHONE_KEEPALIVE_TIMEOUT_MS;
+  phoneServer = srv;
+  phoneState = Object.assign({}, phoneState, { status: 'starting', port, host, error: null, since: Date.now() });
+  srv.on('connection', (s) => {
+    if (phoneServer !== srv) { s.destroy(); return; }
+    phoneSockets.add(s);
+    s.on('close', () => phoneSockets.delete(s));
+  });
+  const retryUntil = (opts && opts.retryUntil) || 0;
+  // One path for an async 'error' and a synchronous throw from listen().
+  const fail = (err) => {
+    const code = (err && err.code) || (err && err.message) || 'error';
+    if (code === 'EADDRINUSE' && phoneServer === srv && Date.now() < retryUntil) {
+      // Same server object, as the main server's retry: listen()'s callback
+      // is a once('listening') that is still registered.
+      setTimeout(() => {
+        if (phoneServer !== srv) return; // turned off or replaced meanwhile
+        try { srv.listen(port, host); } catch (e) { fail(e); }
+      }, PHONE_BIND_RETRY_EVERY_MS);
+      return;
+    }
+    try { srv.close(); } catch (_) {}
+    if (phoneServer !== srv) return; // stopped or replaced meanwhile: not this listener's state to set
+    phoneServer = null;
+    phoneState = Object.assign({}, phoneState, {
+      status: 'error',
+      error: code === 'EADDRINUSE'
+        ? 'port ' + port + ' is already in use (set "phonePort" in config.json to another port)'
+        : 'could not listen on port ' + port + ' (' + code + ')',
+    });
+    console.warn('[burnglass] phone access: ' + phoneState.error);
+    phoneSettle();
+  };
+  srv.on('error', fail);
+  try {
+    srv.listen(port, host, () => {
+      // Turned off (or moved) while the bind was in flight: Node 18/20 still
+      // completes a listen() that close() raced, which would bring back a
+      // listener nobody wants.
+      if (phoneServer !== srv) { try { srv.close(); } catch (_) {} return; }
+      phoneState = Object.assign({}, phoneState, { status: 'listening', port, host, error: null, since: Date.now() });
+      console.log('[burnglass] phone access: listening on ' + host + ':' + port +
+        ' — paired devices on your network can view the dashboard');
+      phoneSettle();
+    });
+  } catch (e) { fail(e); }
+}
+// opts.keepLastSeen: a move to another port keeps "phone seen …" (the phones
+// are still paired). Off and New code clear it — those phones are unpaired.
+// opts.error: stopped although config.json still says on (an off that
+// couldn't be saved): status error at once, never a moment of 'off', which
+// phoneForPayload would take as "bring the listener back".
+function stopPhoneServer(cb, opts) {
+  const srv = phoneServer;
+  phoneServer = null;
+  const error = (opts && opts.error) || null;
+  phoneState = Object.assign({}, phoneState, { status: error ? 'error' : 'off', error,
+    lastSeen: opts && opts.keepLastSeen ? phoneState.lastSeen : null });
+  phoneSettle(); // anything waiting on a start that is now moot
+  if (!srv) { if (cb) cb(); return; }
+  let done = false;
+  const fin = () => { if (!done) { done = true; if (cb) cb(); } };
+  try { srv.close(fin); } catch (_) { fin(); }
+  for (const s of phoneSockets) { try { s.destroy(); } catch (_) {} }
+  phoneSockets.clear();
+  setTimeout(fin, 2000).unref();
+}
+
 function startServer(port, host, opts) {
+  phoneMainPort = port;
   const boundLoopback = LOOPBACK_HOSTS.has(host);
-  const server = http.createServer((req, res) => {
-    const parsed = url.parse(req.url);
-    const route = parsed.pathname;
+  // ctx.phone: the request came through the paired phone listener (PHONE
+  // ACCESS), which has already checked the source address, the pairing
+  // cookie, the method (GET/HEAD only) and the route allowlist. It skips only
+  // the loopback Host check below — its Host is the PC's LAN address by
+  // design, and the pairing cookie is what stands in for that guard.
+  const handleRequest = (req, res, ctx) => {
+    // url.parse THROWS on some request targets the HTTP parser lets through
+    // (an absolute-form "GET http://[::1/api" → ERR_INVALID_URL). Outside a
+    // try that is an exception in the request listener, which ends the whole
+    // process — any local program could stop Burnglass with one line.
+    let parsed;
+    try { parsed = url.parse(req.url); } catch (_) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'bad request' }));
+      return;
+    }
+    const route = parsed.pathname || '/';
+    const viaPhone = !!(ctx && ctx.phone);
 
     try {
       // Every API route — including plain reads — refuses foreign Host
       // headers on a loopback bind (DNS-rebinding guard). Mutations add
       // stricter checks on top (allowMutation).
-      if (route.startsWith('/api/') && !allowRead(req, res, boundLoopback)) return;
+      if (route.startsWith('/api/') && !viaPhone && !allowRead(req, res, boundLoopback)) return;
       if (route === '/api/health') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, version: PULSE_VERSION, pid: process.pid }));
@@ -9410,7 +9933,11 @@ function startServer(port, host, opts) {
         // charset matters: PowerShell 5.1 consumers (the tray) decode JSON as
         // Latin-1 without it, mojibaking "·" in meter labels.
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-        res.end(JSON.stringify(payload));
+        // access (additive): who is looking. A paired phone gets a view-only
+        // dashboard; the web app hides every control that would POST. Added on
+        // a shallow copy — the payload object itself may be the memoized one.
+        res.end(JSON.stringify(Object.assign({}, payload,
+          { access: viaPhone ? { mode: 'phone', readOnly: true } : { mode: 'local', readOnly: false } })));
         return;
       }
       if (route === '/api/statusline') {
@@ -9485,6 +10012,13 @@ function startServer(port, host, opts) {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, stopping: true }));
         setTimeout(() => {
+          // The phone listener first: server.close() waits for open
+          // connections (up to the 1 s fallback below), and a replacement
+          // started as soon as the MAIN port frees — daemonize's replace,
+          // `--stop` then start — must find the phone port free too. Not the
+          // owner any more, so no payload built meanwhile brings it back.
+          phoneOwner = false;
+          stopPhoneServer();
           try { server.close(() => process.exit(0)); } catch (_) {}
           setTimeout(() => process.exit(0), 1000);
         }, 200);
@@ -9643,6 +10177,86 @@ function startServer(port, host, opts) {
         res.end(JSON.stringify({ ok: true, tray: trayForPayload() }));
         return;
       }
+      // Phone access (opt-in): a second, view-only listener on the home
+      // network (PHONE ACCESS). All four routes live only on THIS loopback
+      // server behind allowMutation; the phone listener's allowlist never
+      // reaches them. enable/reset/pairing answer with the pairing code — the
+      // ONLY place it ever leaves the server (never in /api/summary, never
+      // logged) — because the dashboard must draw it as a QR code.
+      if (route === '/api/phone/enable' || route === '/api/phone/disable' ||
+          route === '/api/phone/reset' || route === '/api/phone/pairing') {
+        if (!allowMutation(req, res)) return;
+        const reply = (code, obj) => {
+          res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify(obj));
+        };
+        // Each write below is checked by RE-READING config.json: a failed
+        // write (read-only file, antivirus / OneDrive lock) keeps the old
+        // values, so "revoked" would be a lie — the old code would keep
+        // working and the listener would come back at the next start.
+        const notSaved = (what, code) => 'couldn’t save config.json (' + (code || configWriteError || 'unknown error') + '): ' + what +
+          '. Check that the file isn’t read-only or locked, then try again';
+        if (route === '/api/phone/disable') {
+          // Off also REVOKES: the code is deleted, so a later enable pairs anew.
+          // Verified strictly: the write must have succeeded AND a re-read
+          // that can't fail open (readConfigStrict) must show it — a lock
+          // that blocks reads too made the lenient re-read return {}, which
+          // confirmed a revocation that never happened.
+          const wrote = writeConfig({ phoneAccess: false, phoneToken: undefined });
+          const now = readConfigStrict();
+          const stored = wrote && !!now && now.phoneAccess !== true && !phoneTokenOf(now);
+          const why = stored ? null : notSaved('phone access is stopped until Burnglass restarts, but it is still on in the file, ' +
+            'so the pairing code still works and the listener comes back at the next start', !wrote ? configWriteError : configReadError);
+          // The listener stops for this session either way: the user asked
+          // for off, and that much can be honoured without the file.
+          stopPhoneServer(() => {
+            if (stored) {
+              console.log('[burnglass] phone access turned off from the dashboard (paired devices revoked)');
+              reply(200, { ok: true, phone: phoneForPayload() });
+              return;
+            }
+            console.warn('[burnglass] phone access: ' + why);
+            reply(500, { ok: false, error: why, phone: phoneForPayload() });
+          }, { error: why });
+          return;
+        }
+        const legacyWhy = phoneLegacyHomeReason();
+        if (legacyWhy) { reply(409, { ok: false, error: legacyWhy, phone: phoneForPayload() }); return; }
+        if (route === '/api/phone/pairing') {
+          if (!phoneEnabled()) { reply(409, { ok: false, error: 'phone access is off', phone: phoneForPayload() }); return; }
+          // Through startPhoneServer, which settles at once when already
+          // listening: it also makes a missing code (a hand-edited
+          // config.json), follows a phonePort edit and retries a failed bind,
+          // so the QR never points at a port nothing listens on.
+          startPhoneServer(() => {
+            const pairing = phonePairingInfo();
+            if (!pairing) { reply(500, { ok: false, error: phoneState.error || 'no pairing code', phone: phoneForPayload() }); return; }
+            reply(200, { ok: true, phone: phoneForPayload(), pairing });
+          });
+          return;
+        }
+        const reset = route === '/api/phone/reset';
+        if (reset && !phoneEnabled()) { reply(409, { ok: false, error: 'phone access is off', phone: phoneForPayload() }); return; }
+        // enable keeps the code only while the file already says ON — a
+        // Retry after a port error or a failed off, which must not unpair the
+        // phone. A code left behind by "phoneAccess": false set by hand is
+        // NOT reused: the switch's On ("scan the code below") must not quietly
+        // let every phone paired before back in. reset always mints a new one.
+        const want = (!reset && phoneEnabled() && phoneToken()) || newPhoneToken();
+        writeConfig({ phoneAccess: true, phoneToken: want });
+        if (!phoneEnabled() || phoneToken() !== want) {
+          // Nothing changes: reset leaves the listener and the old code
+          // working (it was NOT replaced), enable starts nothing.
+          const why = notSaved(reset ? 'the pairing code was not replaced, so phones paired with it still work' : 'phone access was not turned on');
+          console.warn('[burnglass] phone access: ' + why);
+          reply(500, { ok: false, error: why, phone: phoneForPayload() });
+          return;
+        }
+        if (reset) phoneState.lastSeen = null; // the phones seen so far are unpaired now
+        console.log('[burnglass] phone access ' + (reset ? 'pairing code replaced (paired devices revoked)' : 'turned on') + ' from the dashboard');
+        startPhoneServer(() => reply(200, { ok: true, phone: phoneForPayload(), pairing: phonePairingInfo() }));
+        return;
+      }
       if (route === '/api/strip/enable' || route === '/api/strip/disable') {
         if (!allowMutation(req, res)) return;
         const on = route.endsWith('enable');
@@ -9755,7 +10369,8 @@ function startServer(port, host, opts) {
         if (code !== 'USD' && rate == null && !ECB_CURRENCIES.includes(code)) {
           return bad(code + ' is not in the ECB reference rates — type its rate (1 USD = … ' + code + ')');
         }
-        const next = writeConfig({ currency: code === 'USD' ? null : code, currencyRate: rate });
+        writeConfig({ currency: code === 'USD' ? null : code, currencyRate: rate });
+        const next = readConfig(); // what is really stored (writeConfig returns only whether it wrote)
         console.log('[burnglass] display currency ' + code +
           (code === 'USD' ? '' : rate != null ? ' (typed rate ' + rate + ' per USD)' : ' (ECB reference rates)') + ' from the dashboard');
         const reply = () => {
@@ -9874,7 +10489,11 @@ function startServer(port, host, opts) {
       res.writeHead(500, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: String(err && err.message || err) }));
     }
-  });
+  };
+  const server = http.createServer((req, res) => handleRequest(req, res, null));
+  // The phone listener serves through this same handler (behind its own gate),
+  // so the phone sees exactly the dashboard this server builds.
+  phoneMainHandler = handleRequest;
 
   // After an update (or when replacing an older instance) the old process may
   // hold the port for a moment — retry briefly instead of giving up.
@@ -9948,6 +10567,19 @@ function startServer(port, host, opts) {
     if ((opts && opts.tray) || readConfig().tray === true) {
       if (LOOPBACK_HOSTS.has(host)) startTray(port);
       else if (trayCanSpawn()) noteTrayNotStarted('not-loopback', 'this server listens on ' + host + ', and the tray icon only runs beside a server bound to 127.0.0.1');
+    }
+    // Phone access (opt-in): the paired, view-only LAN listener comes back
+    // with the server — only here, in the port owner, after the migration
+    // settled the home its config is read from. The port actually bound
+    // (PORT=0 binds a random one) is what "main port + 1" counts from. A home
+    // that is still the legacy ~/.pulse (failed migration, pinned or linked)
+    // never gets phone access — see phoneLegacyHomeReason.
+    try { const a = server.address(); if (a && a.port) phoneMainPort = a.port; } catch (_) {}
+    phoneOwner = true;
+    if (phoneEnabled()) {
+      const legacyWhy = phoneLegacyHomeReason();
+      if (legacyWhy) console.warn('[burnglass] phone access is on in config.json but was not started: ' + legacyWhy);
+      else startPhoneServer(null, { retryUntil: Date.now() + PHONE_BIND_RETRY_MS });
     }
     // Burnglass Strip (opt-in) — the own taskbar strip companion. On the
     // start right after a one-click update the strip exe is first brought up
@@ -11337,6 +11969,7 @@ if (require.main === module) main();
 
 // Exported for tests / self-check harnesses.
 module.exports = {
+  phonePrivateAddress, phoneCookieValue, phonePortFor, phoneLegacyHomeReason,
   PRICING, priceFor, costForEntry, normalize, dedupKey,
   computeBlocks, floorToHour, aggregate, parseAll, tokensOf, localDateStr,
   psQuote, trayScript, summarizeTrayOutput, integrationTargetExists, sameEntry, discordClaudeArt, DISCORD_DEFAULT_CLAUDE_ART,

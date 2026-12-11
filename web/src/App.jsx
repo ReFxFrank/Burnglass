@@ -213,8 +213,11 @@ export default function App() {
 
   const gfx = { mode: gfxMode, lite: liteActive, set: setGfxMode };
   const onStopped = () => setStopped(true);
+  // A paired phone (payload.access.readOnly): the whole page is view-only —
+  // no System section, no Stop, no set/recheck controls (sections read it).
+  const viewOnly = !!(data.access && data.access.readOnly);
   const sectionProps = {
-    data, period, colorMap, srcFilter, thresholds, notify, gfx, theme, onStopped, onPeriod: setPeriodKey,
+    data, period, colorMap, srcFilter, thresholds, notify, gfx, theme, onStopped, onPeriod: setPeriodKey, viewOnly,
   };
   const activeLabel = (NAV.find((n) => n.id === active) || NAV[0]).label;
   const allSrc = data.allSources || [];
@@ -246,18 +249,28 @@ export default function App() {
             onOpen={setSheet}
           />
           <div className="content">
-            {error && (
+            {error && (viewOnly ? (
+              // A phone can't start the PC's server; say what is likely wrong instead.
+              <WarnBar>
+                Can’t reach your PC right now. Phone access may have been turned off, or the PC is asleep or off the
+                network. Showing data from {clockTime(data.generatedAt)}; retrying every 10 s.
+              </WarnBar>
+            ) : (
               <WarnBar>
                 Server unreachable ({error}), showing data from {clockTime(data.generatedAt)}. Retrying every 10 s — if you
                 stopped it, {launchInfo(data).shortcuts
                   ? <>double-click <code>{exeName(data)}</code></>
                   : <>run <code>{launchInfo(data).cmd}</code></>} to start it again.
               </WarnBar>
-            )}
+            ))}
             {data.selfCheck && !data.selfCheck.ok && (
               <WarnBar tone="crit">Internal self-check: {(data.selfCheck.issues || []).join('; ')}</WarnBar>
             )}
-            <HomeNotices data={data} />
+            {viewOnly ? (
+              <WarnBar tone="info">
+                View only. You’re looking at your PC’s {BRAND} from this device; settings and controls stay on the PC.
+              </WarnBar>
+            ) : <HomeNotices data={data} />}
             {data.hasData ? (
               <>
                 <Alerts id="alerts" {...sectionProps} />
@@ -267,7 +280,7 @@ export default function App() {
                 <Breakdown id="breakdown" {...sectionProps} />
                 <Activity id="activity" {...sectionProps} />
                 <Meshy id="meshy" {...sectionProps} />
-                <System id="system" {...sectionProps} />
+                {viewOnly ? null : <System id="system" {...sectionProps} />}
               </>
             ) : (
               <>
@@ -286,7 +299,7 @@ export default function App() {
                 <Alerts id="alerts" {...sectionProps} />
                 <Limits id="limits" {...sectionProps} />
                 <Meshy id="meshy" {...sectionProps} />
-                <System id="system" {...sectionProps} />
+                {viewOnly ? null : <System id="system" {...sectionProps} />}
               </>
             )}
             <Footer data={data} />
@@ -343,7 +356,7 @@ export default function App() {
         <div className="sheet-sec">
           <div className="sheet-row">
             <Btn icon="mini" onClick={() => { setSheet(null); openMini(); }}>Mini view</Btn>
-            <StopButton onStopped={onStopped} size="" />
+            {viewOnly ? null : <StopButton onStopped={onStopped} size="" />}
           </div>
         </div>
       </Sheet>
@@ -492,7 +505,7 @@ function Rail({ data, periods, period, onPeriod, srcFilter, onFilter, colorMap, 
           <AllTime data={data} />
           <div className="rail-actions">
             <Btn size="sm" icon="mini" onClick={openMini} title="Open the compact side view (limits, resets, spend at a glance)">Mini view</Btn>
-            <StopButton variant="icon" onStopped={onStopped} />
+            {data.access && data.access.readOnly ? null : <StopButton variant="icon" onStopped={onStopped} />}
           </div>
         </div>
       </div>
@@ -675,7 +688,8 @@ function TopBar({ data, error, title, period, srcSummary, theme }) {
       <span className="vsep" aria-hidden="true" />
       <div className="tb-actions">
         {data.reach && (data.reach.downloads != null || data.reach.stars != null) && <ReachPill reach={data.reach} className="reach" />}
-        {upd.status === 'available' && (
+        {/* Points at System, which a view-only phone doesn't have. */}
+        {upd.status === 'available' && !(data.access && data.access.readOnly) && (
           <Pill tone="accent" icon="arrowup" href="#system" title="Update available — see System">v{upd.latest} available</Pill>
         )}
         <IconBtn icon="mini" label="Open the mini view" onClick={openMini} />
@@ -726,7 +740,7 @@ function MobileHeader({ data, error, period, srcSummary, multiSource, onOpen }) 
             </BrandSub>
           </div>
           <span className="sp" />
-          {upd.status === 'available' && (
+          {upd.status === 'available' && !(data.access && data.access.readOnly) && (
             <Pill tone="accent" icon="arrowup" href="#system" title={`v${upd.latest} available — see System`}>v{upd.latest}</Pill>
           )}
           <IconBtn icon="mini" label="Open the mini view" onClick={openMini} />
@@ -758,13 +772,30 @@ function MobileHeader({ data, error, period, srcSummary, multiSource, onOpen }) 
 // ---- footer ------------------------------------------------------------------------------------
 function Footer({ data }) {
   const sessionFiles = (data.fileCount || 0) - (data.codexFileCount || 0);
+  // "Never leaves this machine" stops being true once phone access is on (and
+  // is wrong on the phone itself): say where the data lives and who can view it.
+  const viewOnly = !!(data.access && data.access.readOnly);
+  const phoneOn = !!(data.phone && data.phone.enabled);
+  const logs = <>logs (<code>~/.claude</code>, <code>~/.codex</code>, …) read-only</>;
   return (
     <footer className="foot">
       <div>
         <p>
           <b>Costs are estimates</b> at each provider’s API list prices (or the cost an agent recorded itself). On a Pro,
-          Max or ChatGPT plan they show relative usage, not a bill. {BRAND} runs on this machine and reads your agents’
-          logs (<code>~/.claude</code>, <code>~/.codex</code>, …) read-only. Usage data never leaves it.
+          Max or ChatGPT plan they show relative usage, not a bill.{' '}
+          {viewOnly ? (
+            <>
+              {BRAND} runs on your PC and reads your agents’ {logs}. Usage data stays on your PC; paired phones on your
+              home network, like this one, can view it.
+            </>
+          ) : phoneOn ? (
+            <>
+              {BRAND} runs on this machine and reads your agents’ {logs}. Usage data stays on it; phones you paired on
+              your home network can view it.
+            </>
+          ) : (
+            <>{BRAND} runs on this machine and reads your agents’ {logs}. Usage data never leaves it.</>
+          )}
         </p>
         <p>
           <b>Network:</b> a GitHub version check and public download/star counts (turn both off with{' '}

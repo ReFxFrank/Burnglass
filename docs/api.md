@@ -55,6 +55,8 @@ Among the top-level fields of `/api/summary`:
 | `agentState`, `activeNow` | What Claude or Codex is doing right now. |
 | `allSources`, `sourceMeta`, `sourceFilter` | Every source seen, custom-source labels, and the applied filter. |
 | `meshy`, `discord`, `tray`, `strip`, `startup` | Integration state (`meshy.hasKey`, never the key). |
+| `phone` | Phone access: `supported` (false, with a `reason`, while the data folder is the old `~/.pulse`), `enabled`, `status` (`off`, `starting`, `listening` or `error`), `port` (the port in use while listening), `error`, `lastSeen`, `codeId` (the first 8 hex characters of the code's SHA-256, null while off) and `addresses` (`{address, iface, url}`). Never the pairing code. |
+| `access` | Who is looking: `{mode: "local", readOnly: false}` on the PC, `{mode: "phone", readOnly: true}` through phone access. |
 | `version`, `update`, `reach`, `history`, `memory` | Server facts. |
 | `brand`, `home`, `exeName`, `homeMigration`, `integrations` | The product name, the data folder in use, the running exe's file name, the Pulse migration result and the Claude Code status line / effort hook check. |
 
@@ -88,11 +90,32 @@ header (a DNS-rebinding guard).
 | `/api/tray/enable` · `/api/tray/disable` | Turn the tray icon on or off (Windows). Enable also starts it again (the dashboard's **Retry**). |
 | `/api/strip/enable` · `/api/strip/disable` | Turn Burnglass Strip on or off (Windows). |
 | `/api/startup/enable` · `/api/startup/disable` | Turn start with Windows on or off. |
+| `/api/phone/enable` · `/api/phone/disable` | Turn phone access on or off. On keeps the pairing code only while `config.json` already has phone access on (a retry after a port error); otherwise it makes a new one, so a code left by a hand-edited `"phoneAccess": false` doesn't let earlier phones back in. Off deletes the code, unpairing every phone. Enable answers with `pairing`. |
+| `/api/phone/pairing` | `pairing` = `{code, codeId, urls: [{address, url}]}` for the dashboard's QR code (409 while off). The only route that returns the code. It also starts the listener if needed: it makes a missing code, moves to an edited `phonePort` and retries a failed start. |
+| `/api/phone/reset` | Replace the pairing code (unpairs every phone) and answer with the new `pairing`. |
+
+The phone routes answer 409 with the reason while the data folder is the old `~/.pulse`
+(disable still works). If `config.json` can't be saved, enable, disable and reset answer
+500 with `error` starting "couldn’t save config.json": nothing was turned on, no code was
+replaced, and after a failed disable the listener stays stopped only until the next start.
 
 None of these take a file path: anything Burnglass launches or writes into the sign-in
 entry comes from its own location or your `config.json`, never from a request.
 
-An `/api/…` path that doesn't exist answers a JSON 404.
+An `/api/…` path that doesn't exist answers a JSON 404. A request whose address can't be
+parsed (for example `GET http://[::1/api`) answers a JSON 400.
+
+## Phone access listener
+
+The opt-in phone listener (main port + 1) serves the same dashboard to paired devices. It
+answers only private / link-local / Tailscale source addresses (anything else gets 403
+first). Unpaired, everything is 401 except `/pair`: `POST /pair` (JSON `{ "code": "…" }`
+plus the `X-Burnglass: 1` header) sets the pairing cookie, and any other method on `/pair`
+answers 405. Paired, it allows `GET`/`HEAD` of the web app,
+`/api/health`, `/api/summary` and `/api/export`; everything else is 403. After pairing the
+page opens `/?paired=1`; if that request arrives without the cookie, the page explains that
+the browser didn't keep it. With `phoneAccess` off in `config.json`, the API answers 401,
+everything else 403, and the listener closes.
 
 ## Example
 

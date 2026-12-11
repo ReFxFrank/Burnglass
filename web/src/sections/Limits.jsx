@@ -33,6 +33,8 @@
 //
 // Layout: c-8 "Account limits" panel (meters.jsx) + c-4 stack (Budget gauge,
 // Plan value). ≤1360 the stack goes full width as two columns; ≤760 one.
+// viewOnly (a paired phone): no Edit / set / recheck controls; an unset budget
+// or plan is not shown, and with neither set the meters panel is c-12.
 // =============================================================================
 import { useEffect, useRef, useState } from 'react';
 import { Section, Panel, Btn, Seg, InputGroup, Input, Tip, cx } from '../ui.jsx';
@@ -157,7 +159,7 @@ function BudgetGauge({ budget }) {
 const BUDGET_INFO_MONTH = 'Your spend target for the calendar month; it resets on the 1st. “On pace for” is a straight-line month-end projection from the spend so far. Amber from 80% of the target, red once it is reached. Counts the sources selected in the filter.';
 const BUDGET_INFO_WEEK = 'Your spend target for the trailing 7 days — a rolling window with no hard reset, so there is no pace projection. Amber from 80% of the target, red once it is reached. Counts the sources selected in the filter.';
 
-function BudgetPanel({ budget, filtered, onSaved }) {
+function BudgetPanel({ budget, filtered, onSaved, viewOnly }) {
   const [editing, setEditing] = useState(false);
   const [amount, setAmount] = useState('');
   const [period, setPeriod] = useState('month');
@@ -192,10 +194,12 @@ function BudgetPanel({ budget, filtered, onSaved }) {
   const showForm = editing || !budget;
   const ctx = filtered ? 'selected sources' : null;
   const title = budget && !editing ? `Budget · ${budget.label}` : 'Budget';
-  const actions = budget && !editing
+  const actions = budget && !editing && !viewOnly
     ? <Btn ref={btn} size="sm" variant="ghost" icon="edit" aria-label="Edit budget" onClick={open}>Edit</Btn>
     : null;
 
+  // View-only device: a set budget shows its gauge; an unset one is just a form.
+  if (showForm && viewOnly) return null;
   if (showForm) {
     const valid = parseAmount(amount) > 0;
     return (
@@ -328,7 +332,7 @@ function PlanMonths({ months, cost, selectable, current, onPeriod }) {
   );
 }
 
-function PlanPanel({ plan, onSaved, periodKeys, current, onPeriod }) {
+function PlanPanel({ plan, onSaved, periodKeys, current, onPeriod, viewOnly }) {
   const [editing, setEditing] = useState(false);
   const [amount, setAmount] = useState('');
   const [label, setLabel] = useState('');
@@ -362,6 +366,7 @@ function PlanPanel({ plan, onSaved, periodKeys, current, onPeriod }) {
     setBusy(false);
   }
 
+  if ((editing || !plan.configured) && viewOnly) return null;
   if (editing || !plan.configured) {
     const valid = parseAmount(amount) > 0;
     return (
@@ -424,7 +429,7 @@ function PlanPanel({ plan, onSaved, periodKeys, current, onPeriod }) {
     <Panel
       title={'Plan value' + (plan.label ? ' · ' + plan.label : '')}
       info={PLAN_INFO}
-      actions={<Btn ref={btn} size="sm" variant="ghost" icon="edit" aria-label="Edit plan cost" onClick={open}>Edit</Btn>}
+      actions={viewOnly ? null : <Btn ref={btn} size="sm" variant="ghost" icon="edit" aria-label="Edit plan cost" onClick={open}>Edit</Btn>}
       className="lim-plan"
       bodyClassName="lim-plan-b"
     >
@@ -453,7 +458,7 @@ function PlanPanel({ plan, onSaved, periodKeys, current, onPeriod }) {
 }
 
 // ---- section ------------------------------------------------------------------------
-export default function Limits({ id, data, period, thresholds, srcFilter, onPeriod }) {
+export default function Limits({ id, data, period, thresholds, srcFilter, onPeriod, viewOnly }) {
   const [fresh, refresh] = useFreshAfterSave(data, srcFilter);
   const src = fresh || data;
   const th = thresholds && thresholds.length ? thresholds : [80, 95];
@@ -462,6 +467,10 @@ export default function Limits({ id, data, period, thresholds, srcFilter, onPeri
     await postJson('/api/meters/recheck');
     try { await refresh(); } catch (_) { /* the next poll brings it */ }
   }
+  // View-only (a paired phone) hides an unset budget / plan (both are only a
+  // form), so with neither configured the side column would be an empty box:
+  // drop it and let Account limits take the row.
+  const side = !viewOnly || !!src.budget || !!(src.planValue && src.planValue.configured);
   return (
     <Section
       id={id}
@@ -469,25 +478,27 @@ export default function Limits({ id, data, period, thresholds, srcFilter, onPeri
       meta={filtered ? 'meters and plan value are account-level · the budget follows the source filter' : 'account-level · not affected by the source filter'}
     >
       <AccountLimits
-        className="c-8"
+        className={side ? 'c-8' : 'c-12'}
         meters={src.meters}
         codexMeters={src.codexMeters}
         codexUsage={src.codexUsage}
         thresholds={th}
-        onRecheck={recheck}
+        onRecheck={viewOnly ? null : recheck}
+        viewOnly={viewOnly}
         statuslineCmd={launchInfo(data).cmd + ' --statusline-setup'}
         hasStatusline={(data.integrations || []).some((i) => i.kind === 'statusline')}
       />
-      <div className="c-4 lg-12 stack lim-side">
-        <BudgetPanel budget={src.budget || null} filtered={filtered} onSaved={refresh} />
+      {side ? <div className="c-4 lg-12 stack lim-side">
+        <BudgetPanel budget={src.budget || null} filtered={filtered} onSaved={refresh} viewOnly={viewOnly} />
         <PlanPanel
           plan={src.planValue}
           onSaved={refresh}
           periodKeys={new Set((data.periods || []).map((p) => p.key))}
           current={period ? period.key : null}
           onPeriod={onPeriod}
+          viewOnly={viewOnly}
         />
-      </div>
+      </div> : null}
     </Section>
   );
 }

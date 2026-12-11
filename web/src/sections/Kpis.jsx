@@ -25,8 +25,11 @@ import './Kpis.css';
 
 const HERO_INFO = 'API list-price estimate across every selected source. On a Pro/Max plan this expresses relative usage, not a bill.';
 const BURN_INFO = 'Spend and tokens in the trailing 60 minutes, spread over the time since the first message in that hour (at least a minute) — so a burst that just started reads at its current pace. Window = what that hour actually cost; Span = the minutes it covers.';
-const BLOCK_INFO_OFFICIAL = 'Window timing comes from Anthropic’s official account meter (the same reset as /usage) — the exact true reset, covering usage on every device. Cost shown is this machine’s Claude contribution within that window; Codex has separate limits. “vs heaviest” compares it with your most expensive past 5-hour block.';
-const BLOCK_INFO_LOCAL = 'Claude usage only (Codex has separate limits). Reconstructed from this machine’s logs: the first message after a ≥5h gap opens a 5-hour window. Claude’s real window is opened by your first message on any surface — claude.ai, Claude Duet (including its background checks), mobile, another computer — so the actual reset can be earlier than shown. Turn on account meters in the System section and this tile switches to the official timer automatically.';
+// On a paired phone (viewOnly) "this machine" would be the phone, and there is
+// no System section to open: the logs and the switch are the PC's.
+const machine = (viewOnly) => (viewOnly ? 'your PC’s' : 'this machine’s');
+const blockInfoOfficial = (viewOnly) => `Window timing comes from Anthropic’s official account meter (the same reset as /usage) — the exact true reset, covering usage on every device. Cost shown is ${machine(viewOnly)} Claude contribution within that window; Codex has separate limits. “vs heaviest” compares it with your most expensive past 5-hour block.`;
+const blockInfoLocal = (viewOnly) => `Claude usage only (Codex has separate limits). Reconstructed from ${machine(viewOnly)} logs: the first message after a ≥5h gap opens a 5-hour window. Claude’s real window is opened by your first message on any surface — claude.ai, Claude Duet (including its background checks), mobile, another computer — so the actual reset can be earlier than shown. ${viewOnly ? 'Turn on account meters in System on your PC' : 'Turn on account meters in the System section'} and this tile switches to the official timer automatically.`;
 
 // "the previous 30 days" / "Aug 2026" — what period.prev covers.
 function prevLabel(period) {
@@ -48,7 +51,7 @@ function pastDays(period) {
   return past.length ? past : days;
 }
 
-export default function Kpis({ id, data, period }) {
+export default function Kpis({ id, data, period, viewOnly }) {
   // the Today tile compares against the 30-day average, whatever period is selected
   const last30 = (data.periods || []).find((p) => p.key === 'last30');
   const base = last30 ? pastDays(last30) : [];
@@ -60,7 +63,7 @@ export default function Kpis({ id, data, period }) {
         <DayTile today={data.today} avg={avg30} />
         <WeekTile week={(data.periods || []).find((p) => p.key === 'last7') || data.week} />
         <BurnTile burn={data.burnRate} />
-        <BlockTile cb={data.currentBlock} />
+        <BlockTile cb={data.currentBlock} viewOnly={viewOnly} />
       </div>
     </Section>
   );
@@ -161,14 +164,14 @@ function BurnTile({ burn }) {
   );
 }
 
-function BlockTile({ cb }) {
+function BlockTile({ cb, viewOnly }) {
   useTick(1000); // the countdown is the only thing on the strip that ticks
   if (!cb) {
     return (
       <Kpi
         className="kpis-block"
         label="5-hour block"
-        info={BLOCK_INFO_LOCAL}
+        info={blockInfoLocal(viewOnly)}
         value={<span className="kpis-none">Idle</span>}
       >
         <div className="kbar" role="img" aria-label="No active 5-hour window"><i style={{ width: 0 }} /></div>
@@ -182,12 +185,12 @@ function BlockTile({ cb }) {
   const left = cb.end - now;
   const badge = cb.official
     ? <Badge tone="good" icon="check" title="Synced to Anthropic’s 5-hour reset"><span className="kpis-bl">Official</span></Badge>
-    : <Badge icon="clock" title="Reconstructed from this machine’s logs"><span className="kpis-bl">Estimated</span></Badge>;
+    : <Badge icon="clock" title={`Reconstructed from ${machine(viewOnly)} logs`}><span className="kpis-bl">Estimated</span></Badge>;
   return (
     <Kpi
       className="kpis-block"
       label="5-hour block"
-      info={cb.official ? BLOCK_INFO_OFFICIAL : BLOCK_INFO_LOCAL}
+      info={cb.official ? blockInfoOfficial(viewOnly) : blockInfoLocal(viewOnly)}
       badge={badge}
       value={money(cb.cost)}
     >
