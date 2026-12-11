@@ -25,6 +25,7 @@ sealed class StripForm : Form
     // Each provider carries BOTH its usage (% USED — the number the popover and the dashboard show — up
     // to two lines) and its price (30-day API-cost). The strip rotates between the two with a vertical
     // roll animation. TopTone/BottomTone = MeterScale.Tone of each number (0 plain, 1 warn, 2 crit).
+    // A provider without a 5-hour window shows its weekly % over a "wk" tag (MeterScale.TaskbarUsage).
     // PctUsed marks a cell built with % used: a cache written by an older strip (which printed % LEFT)
     // lacks it, and its usage numbers are dropped on load rather than shown inverted (see LoadCache).
     private sealed record Cell(string ProviderId, string UsageTop, string UsageBottom, string Price,
@@ -145,34 +146,24 @@ sealed class StripForm : Form
                 foreach (var p in providers.EnumerateArray())
                 {
                     string id = p.TryGetProperty("providerId", out var pid) ? pid.GetString() ?? "" : "";
-                    var pcts = new List<int>();
-                    var tones = new List<int>();
                     double? spend30 = null;
-                    if (p.TryGetProperty("lines", out var lines))
+                    // % USED, as the popover prints it, toned from the UNROUNDED % (the line's "pct")
+                    // like the dashboard and the popover. MeterScale.TaskbarUsage picks the lines: the
+                    // 5-hour + weekly pair, or — with no 5-hour window (a verified Ultra account) — the
+                    // weekly % alone with a "wk" tag, never a weekly % in the 5-hour slot.
+                    var (uTop, uBot, tTop, tBot) = MeterScale.TaskbarUsage(
+                        p.TryGetProperty("lines", out var plines) ? plines : default, thresholds);
+                    if (p.TryGetProperty("lines", out var lines) && lines.ValueKind == JsonValueKind.Array)
                         foreach (var l in lines.EnumerateArray())
                         {
                             string type = l.TryGetProperty("type", out var t) ? t.GetString() ?? "" : "";
-                            if (type == "progress" && pcts.Count < 2
-                                && l.TryGetProperty("format", out var fmt) && fmt.TryGetProperty("kind", out var kind) && kind.GetString() == "percent")
-                            {
-                                double used = l.TryGetProperty("used", out var u) && u.TryGetDouble(out var uv) ? uv : 0;
-                                double limit = l.TryGetProperty("limit", out var li) && li.TryGetDouble(out var lv) && lv > 0 ? lv : 100;
-                                pcts.Add(MeterScale.UsedPct(used, limit)); // % USED, as the popover prints it
-                                // Tone from the UNROUNDED % (the line's "pct"), like the dashboard and the
-                                // popover — the printed number is rounded, the colour must not be.
-                                tones.Add(MeterScale.Tone(MeterScale.LinePct(l), thresholds));
-                            }
-                            else if (type == "text" && l.TryGetProperty("label", out var lab) && lab.GetString() == "Last 30 Days"
+                            if (type == "text" && l.TryGetProperty("label", out var lab) && lab.GetString() == "Last 30 Days"
                                 && l.TryGetProperty("value", out var val))
                             {
                                 spend30 = currency.ParseAmount(val.GetString());
                             }
                         }
                     if (id.Length == 0) continue;
-                    string uTop = pcts.Count > 0 ? pcts[0] + "%" : "";
-                    string uBot = pcts.Count > 1 ? pcts[1] + "%" : "";
-                    int tTop = tones.Count > 0 ? tones[0] : 0;
-                    int tBot = tones.Count > 1 ? tones[1] : 0;
                     string price = spend30 is > 0 ? currency.Compact(spend30.Value) : "";
                     // Keep the provider if it has EITHER usage or price; the strip rotates between whatever
                     // it has (a provider with only one just shows that one, no flip).

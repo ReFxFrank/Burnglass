@@ -763,7 +763,7 @@ function Integrations({ data, notify, thresholds, ovr }) {
               ? `Tray icon starting. Windows hides new icons behind the ^ chevron; drag ${BRAND} onto the taskbar once to pin it.`
               : 'Tray off. It exits within ~30 seconds.'), 'Could not toggle the tray: ')}
           >
-            Live 5-hour badge in the notification area. Click it to open the mini view.
+            Live 5-hour badge (weekly on an account with no 5-hour limit) in the notification area. Click it to open the mini view.
           </ToggleRow>
         ) : null}
 

@@ -11,7 +11,8 @@
 //                 codexMeters{asOf,buckets[]} · codexUsage{enabled,status,stats{todayTokens,
 //                        last7Tokens,last30Tokens,lifetimeTokens,peakDailyTokens,currentStreakDays,buckets[]},lastGoodAt,error}
 //                 budget{target,period,label,spent,pct,remaining,resetsAt,state,projected,currency,amount}|null
-//                 planValue{configured,cost,label,spend30,multiplier,months[]{key,spend,multiplier,partial,elapsedFraction},currency,amount}
+//                 planValue{configured,cost,label,spend30,multiplier,months[]{key,spend,multiplier,partial,elapsedFraction,fastCredits},
+//                        fastCredits30,currency,amount}  (fastCredits = the Claude fast-mode part, paid from usage credits)
 //                 (every amount is USD; currency + amount = the target / price as
 //                 entered, so an edit in the same currency shows exactly that)
 //                 generatedAt (to tell a post-save refetch from an older poll)
@@ -276,7 +277,7 @@ function BudgetPanel({ budget, filtered, onSaved, viewOnly }) {
 }
 
 // ---- plan value ------------------------------------------------------------------
-const PLAN_INFO = `Every tool ${BRAND} tracks — Claude Code, Codex, Gemini CLI, Continue, Cline, Roo — repriced at each provider’s API list prices over the last 30 days and divided by what you pay for the plan each month. Always all sources: the source filter narrows the dashboard, not what your subscription costs. Not a bill and not a counterfactual — your plan never covered the non-Claude tools, and sources that record only local estimates (Continue) or their own cost (Cline, Roo) are folded in as-is.`;
+const PLAN_INFO = `Every tool ${BRAND} tracks — Claude Code, Codex, Gemini CLI, Continue, Cline, Roo — repriced at each provider’s API list prices over the last 30 days and divided by what you pay for the plan each month. Always all sources: the source filter narrows the dashboard, not what your subscription costs. Not a bill and not a counterfactual — your plan never covered the non-Claude tools, and sources that record only local estimates (Continue) or their own cost (Cline, Roo) are folded in as-is. Claude Code fast mode is included too, though a Claude subscription pays for it from usage credits, not the plan (the amount is on the card, for days still in your logs). So is other usage billed to usage credits — work past your limits, or Fable where your plan or seat tier bills it to credits — which ${BRAND} can’t tell apart locally. Codex Fast counts against your ChatGPT plan.`;
 
 function monthTip(m, mult) {
   if (!m.partial) {
@@ -404,7 +405,7 @@ function PlanPanel({ plan, onSaved, periodKeys, current, onPeriod, viewOnly }) {
               type="text"
               maxLength={40}
               autoComplete="off"
-              placeholder="Plan name, e.g. Max 20x"
+              placeholder="Plan name, e.g. Ultra"
               aria-label="Plan name (optional)"
               value={label}
               readOnly={busy}
@@ -442,6 +443,12 @@ function PlanPanel({ plan, onSaved, periodKeys, current, onPeriod, viewOnly }) {
           <p className="hint plan-h">
             <b>{money(plan.spend30)}</b> of list-priced usage in 30 days against <b>{moneyTarget(plan.cost)}/mo</b>.
           </p>
+          {plan.fastCredits30 > 0 ? (
+            // Claude fast mode: in the spend above, but paid from usage credits, not the plan.
+            <p className="hint plan-h">
+              Includes <b>{money(plan.fastCredits30)}</b> of Claude fast mode, which a Claude subscription pays from usage credits, not the plan.
+            </p>
+          ) : null}
         </div>
         {months.length ? (
           <PlanMonths

@@ -510,6 +510,54 @@ static class MeterScale
             && l.ValueKind == JsonValueKind.Number && l.TryGetDouble(out var lv) && lv > 0 ? lv : 100;
         return Math.Clamp(used * 100 / limit, 0, 100);
     }
+
+    /// The second-line tag a taskbar cell prints under a WEEKLY number shown on its own.
+    public const string WeeklyTag = "wk";
+
+    /// The taskbar cell's usage for one provider's lines (StripForm.SetData): two unlabelled numbers,
+    /// % USED of the first two percent-progress lines in the server's order — the 5-hour "Session"
+    /// window on top, the weekly one below. A provider with NO Session line — a verified Ultra
+    /// account has no 5-hour limit (support.claude.com/en/articles/17728952), a 5-hour reading can
+    /// be missing or rolled over, a Codex snapshot can hold only its weekly window — would print the
+    /// weekly % where the 5-hour one always sits, and the next weekly row (e.g. Fable) under it, read
+    /// as "session / weekly". Then the cell shows ONE window, the "Weekly" line (else the first),
+    /// with WeeklyTag as its second line instead, in the plain tone. Tones come from the UNROUNDED %
+    /// (LinePct), as everywhere else. No usable line → empty strings.
+    public static (string Top, string Bottom, int TopTone, int BottomTone) TaskbarUsage(JsonElement lines, IReadOnlyList<double> thresholds)
+    {
+        var pl = new List<JsonElement>();
+        if (lines.ValueKind == JsonValueKind.Array)
+            foreach (var l in lines.EnumerateArray())
+                if (l.ValueKind == JsonValueKind.Object
+                    && l.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String && t.GetString() == "progress"
+                    && l.TryGetProperty("format", out var fmt) && fmt.ValueKind == JsonValueKind.Object
+                    && fmt.TryGetProperty("kind", out var kind) && kind.ValueKind == JsonValueKind.String && kind.GetString() == "percent")
+                    pl.Add(l);
+        if (pl.Count == 0) return ("", "", 0, 0);
+
+        static string LabelOf(JsonElement l) =>
+            l.TryGetProperty("label", out var lb) && lb.ValueKind == JsonValueKind.String ? lb.GetString() ?? "" : "";
+        static bool IsSession(JsonElement l) =>
+            LabelOf(l) == "Session"
+            || (l.TryGetProperty("periodDurationMs", out var pd) && pd.ValueKind == JsonValueKind.Number
+                && pd.TryGetDouble(out var pv) && pv == 18_000_000);
+        static string PctText(JsonElement l)
+        {
+            double used = l.TryGetProperty("used", out var u) && u.ValueKind == JsonValueKind.Number && u.TryGetDouble(out var uv) ? uv : 0;
+            double limit = l.TryGetProperty("limit", out var li) && li.ValueKind == JsonValueKind.Number && li.TryGetDouble(out var lv) && lv > 0 ? lv : 100;
+            return UsedPct(used, limit) + "%";
+        }
+
+        bool hasSession = false;
+        foreach (var l in pl) if (IsSession(l)) { hasSession = true; break; }
+        if (hasSession)
+            return (PctText(pl[0]), pl.Count > 1 ? PctText(pl[1]) : "",
+                Tone(LinePct(pl[0]), thresholds), pl.Count > 1 ? Tone(LinePct(pl[1]), thresholds) : 0);
+
+        var w = pl[0];
+        foreach (var l in pl) if (LabelOf(l) == "Weekly") { w = l; break; }
+        return (PctText(w), WeeklyTag, Tone(LinePct(w), thresholds), 0);
+    }
 }
 
 /// The display currency. Every amount in /api/summary is US dollars (a frozen API); a server with a

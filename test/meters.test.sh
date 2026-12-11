@@ -101,8 +101,12 @@ if (m && m.buckets) {
      "an undisclosed bucket WITH usage still shows (label=" + (tang && tang.label) + " pct=" + (tang && tang.pct) + ")");
   const cw = m.buckets.find((b) => b.key === "seven_day_cowork");
   ok(cw && cw.label === "Claude · weekly · Cowork", "seven_day_cowork labelled (got " + (cw && cw.label) + ")");
-  ok(!m.buckets.some((b) => /Nope|Broken/i.test(b.label)),
-     "wrong-kind / malformed limits entries ignored");
+  ok(!m.buckets.some((b) => /Broken/i.test(b.label)), "malformed limits entries ignored");
+  // Claude Code renders limits[] verbatim and classifies on kind: a kind
+  // Burnglass has no rule for becomes its own row (2.5) instead of vanishing.
+  const nope = m.buckets.find((b) => b.key === "limit:five_hour:nope");
+  ok(nope && nope.pct === 34 && nope.label === "Claude · five hour · Nope" && !m.buckets.some((b) => b.key === "five_hour" && b.pct === 34),
+     "a limits[] row of another kind renders as its own row, never as the 5-hour window (got " + (nope && nope.label) + ")");
   // surface-scoped weekly windows (scope.surface — e.g. a Claude Duet allowance)
   const duet = m.buckets.find((b) => b.key === "surface_scoped:duet");
   ok(duet && duet.pct === 41 && duet.label === "Claude · weekly · Duet" && duet.resetsAt > Date.now(),

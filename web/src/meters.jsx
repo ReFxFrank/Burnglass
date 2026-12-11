@@ -233,7 +233,7 @@ export function CodexTokens({ cxu, hasCodexRows }) {
 }
 
 // ---- the panel -------------------------------------------------------------------------
-const LIMITS_INFO = 'Official 5-hour and weekly utilisation, not estimates. Claude (opt-in): Anthropic’s own account meter — unified across claude.ai, Claude Duet, cloud sessions and every device — read from api.anthropic.com with your existing Claude Code login, read-only. Claude Duet runs entirely in Anthropic’s cloud and shares these 5-hour and weekly limits (its background checks included), so its usage shows up here — and as its own row if Anthropic reports a Duet allowance — but never in the dollar estimates, which come from local logs. Codex: the rate-limit snapshot your newest local Codex rollout recorded; nothing leaves your machine, but it is only as fresh as your last Codex turn.';
+const LIMITS_INFO = 'Official 5-hour and weekly utilisation, not estimates. Claude (opt-in): Anthropic’s own account meter — unified across claude.ai, Claude Duet, cloud sessions and every device — read from api.anthropic.com with your existing Claude Code login, read-only. A verified Ultra account has no 5-hour limit, only the weekly ones. Claude Duet runs in Anthropic’s cloud: what you ask it uses these 5-hour and weekly limits, and its background work (the morning brief and check-ins) uses the weekly limit only, so its usage shows up here — and as its own row if Anthropic reports a Duet allowance — but never in the dollar estimates, which come from local logs. Usage credits (pay-as-you-go spend, which also pays for Claude fast mode) are not a limit and get no row. Codex: the rate-limit snapshot your newest local Codex rollout recorded; nothing leaves your machine, but it is only as fresh as your last Codex turn.';
 
 // ---- why rate-limited: the usage-check journal + other pollers --------------------
 // payload.meters.checks (every check Burnglass made: result, the wait Anthropic
@@ -242,6 +242,18 @@ const LIMITS_INFO = 'Official 5-hour and weekly utilisation, not estimates. Clau
 const CHECK_WORD = { ok: 'OK', limited: 'rate-limited', login: 'login rejected', error: 'failed' };
 const TRIGGER_WORD = { dashboard: 'dashboard open', background: 'background', recheck: 'Recheck', enable: 'turned on' };
 const mins = (ms) => Math.round(ms / 60000);
+// The status-line windows to name: the FRESH ones (observed.freshKeys, additive;
+// observed.keys from an older server) — an account with no 5-hour limit (a
+// verified Ultra plan) only ever gets the weekly one. Without readings: what
+// the account has (meters.noFiveHour).
+export function liveWindows(obs, noFiveHour) {
+  const k = obs ? (Array.isArray(obs.freshKeys) ? obs.freshKeys : Array.isArray(obs.keys) ? obs.keys : null) : null;
+  const five = k ? k.includes('five_hour') : !noFiveHour;
+  const week = k ? k.includes('seven_day') : true;
+  if (five && week) return { label: '5-hour + weekly', phrase: 'the 5-hour and weekly meters', plural: true };
+  if (five) return { label: '5-hour', phrase: 'the 5-hour meter', plural: false };
+  return { label: 'Weekly', phrase: 'the weekly meter', plural: false };
+}
 export function MeterChecks({ meters, statuslineCmd, hasStatusline, viewOnly }) {
   const [open, setOpen] = useState(false);
   const c = meters && meters.checks;
@@ -249,6 +261,8 @@ export function MeterChecks({ meters, statuslineCmd, hasStatusline, viewOnly }) 
   const obs = meters.observed;
   const hints = meters.hints;
   const cad = c.cadenceMs || {};
+  const live = liveWindows(obs && obs.fresh ? obs : null, meters.noFiveHour);
+  const Live = live.phrase.charAt(0).toUpperCase() + live.phrase.slice(1);
   return (
     <div className="lim-why">
       <Btn size="sm" variant="ghost" iconRight={open ? 'up' : 'down'} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
@@ -261,7 +275,7 @@ export function MeterChecks({ meters, statuslineCmd, hasStatusline, viewOnly }) 
             {c.lastHour.limited ? <> ({c.lastHour.limited} rate-limited)</> : null} and <b>{c.day.total}</b> in the last 24 hours
             {c.trackedSince && Date.now() - c.trackedSince < 24 * 3600 * 1000 ? <> (counted since it started {ago(c.trackedSince)})</> : null}.
             It checks at most every {mins(cad.dashboard || 120000)} min while this page is open and every {mins(cad.background || 900000)} min
-            otherwise{obs && obs.fresh ? <>, and every {mins(cad.withStatusLine || 900000)} min while Claude Code’s status line keeps the 5-hour and weekly meters current</> : null}.
+            otherwise{obs && obs.fresh ? <>, and every {mins(cad.withStatusLine || 900000)} min while Claude Code’s status line keeps {live.phrase} current</> : null}.
             Anthropic counts every app signed in to your Claude account against the same limit, Claude Code itself included.
           </p>
           {hints && hints.otherApps && hints.otherApps.includes('OpenUsage') ? (
@@ -270,10 +284,15 @@ export function MeterChecks({ meters, statuslineCmd, hasStatusline, viewOnly }) 
           {hints && hints.statusLine ? (
             <p className="lw-hint"><Icon name="alert" size={14} /><span>Your Claude Code status line runs <b>{hints.statusLine}</b>. Status-line tools often check the same endpoint every time Claude Code redraws.</span></p>
           ) : null}
+          {/* Claude Code passes rate_limits to its status line only on claude.ai Pro,
+              Max and Ultra plans, only after a session's first API reply, and each
+              window may be absent on its own (code.claude.com/docs/en/statusline). */}
           {obs && obs.fresh ? (
-            <p>The 5-hour and weekly meters stay current anyway: Claude Code hands its status line those numbers with every reply, and {BRAND}’s status line passes them on.</p>
+            <p>{Live} {live.plural ? 'stay' : 'stays'} current anyway: Claude Code hands its status line {live.plural ? 'those numbers' : 'that number'} with every reply, and {BRAND}’s status line passes {live.plural ? 'them' : 'it'} on.</p>
           ) : !hasStatusline && !viewOnly ? ( // a setup command to run: not on a view-only phone
-            <p>Tip: make {BRAND} Claude Code’s status line and the 5-hour and weekly meters update from Claude Code itself, without asking Anthropic.{statuslineCmd ? <> Run <code>{statuslineCmd}</code> for the snippet.</> : null}</p>
+            <p>Tip: on a Pro, Max or Ultra plan, make {BRAND} Claude Code’s status line and {live.phrase} {live.plural ? 'update' : 'updates'} from Claude Code itself, without asking Anthropic.{statuslineCmd ? <> Run <code>{statuslineCmd}</code> for the snippet.</> : null} Claude Code passes these readings to its status line only on claude.ai Pro, Max and Ultra plans, and only after a session’s first reply.</p>
+          ) : hasStatusline ? (
+            <p>{BRAND} is Claude Code’s status line, but no reading has come from it in the last 10 minutes. Claude Code sends them only while a session is in use on a claude.ai Pro, Max or Ultra plan, after the session’s first reply; until then the meters rely on the usage check.</p>
           ) : null}
           {c.recent && c.recent.length ? (
             <ul className="lw-list" aria-label="Recent usage checks">
@@ -368,7 +387,9 @@ export function AccountLimits({ meters, codexMeters, codexUsage, thresholds, onR
   if (showClaude) {
     const t = anth.status === 'ok' ? anth.fetchedAt : anth.lastGoodAt;
     if (t) ctx.push(`Claude ${anth.status === 'ok' ? 'refreshed' : 'as of'} ${ago(t)}`);
-    if (anth.observed && anth.observed.fresh) ctx.push('5-hour + weekly live from Claude Code');
+    if (anth.observed && anth.observed.fresh) ctx.push(liveWindows(anth.observed, anth.noFiveHour).label + ' live from Claude Code');
+    // A verified Ultra account: say why there is no 5-hour row.
+    if (anth.noFiveHour) ctx.push('no 5-hour limit on this account');
   }
   if (codexRows.length && codexMeters.asOf) ctx.push(`Codex snapshot ${ago(codexMeters.asOf)}`);
 
