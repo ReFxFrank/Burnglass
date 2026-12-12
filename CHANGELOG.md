@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.6.0 — Your Anthropic API usage, from the Admin API
 
 - **Anthropic API usage (opt-in).** Calls you make with your own Anthropic API keys now
   show up as their own source, *Anthropic API*: turn on **System → Integrations →
