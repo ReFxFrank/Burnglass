@@ -4571,8 +4571,10 @@ function aggregate(entries, sessionMeta, desktopTitles, now, modesBySession, ult
     const cell = day[k] || (day[k] = { source: e.source, model: e.model, cost: 0, tokens: 0, messages: 0 });
     cell.cost += e.cost; cell.tokens += tokensOf(e); cell.messages += msgsOf(e);
     if (e.provider === 'custom') cell.c = 1;
+    foldEntryAccount(cell, e);
   }
-  const totals = { cost: 0, tokens: 0, messages: 0, sessions: Object.keys(sessMap).length, bySource: Object.create(null) };
+  const totals = { cost: 0, tokens: 0, messages: 0, sessions: Object.keys(sessMap).length, bySource: Object.create(null),
+    byAccount: claudeAccountsKnown() ? Object.create(null) : null };
   const allDays = new Set(Object.keys(liveCellsByDay));
   for (const ds of Object.keys(hist.byDay)) allDays.add(ds);
   const totCustomNames = customSourceNames();
@@ -4594,6 +4596,7 @@ function aggregate(entries, sessionMeta, desktopTitles, now, modesBySession, ult
       // logs long pruned) still shows an all-time row, and nothing is counted twice.
       const bs = totals.bySource[cell.source] || (totals.bySource[cell.source] = { cost: 0, tokens: 0, messages: 0 });
       bs.cost += cell.cost; bs.tokens += cell.tokens; bs.messages += cell.messages;
+      addAccountSplit(totals.byAccount, cell);
     }
   }
 
@@ -4760,6 +4763,7 @@ function buildPeriod(key, label, entries, dayList, allSources, hist, liveDays) {
     const cell = day[k] || (day[k] = { source: e.source, model: e.model, cost: 0, tokens: 0, messages: 0 });
     cell.cost += e.cost; cell.tokens += tokensOf(e); cell.messages += msgsOf(e);
     if (e.provider === 'custom') cell.c = 1; // custom identity — see the archive-merge rule
+    foldEntryAccount(cell, e); // which Claude account (2.7) — see CLAUDE ACCOUNTS
     if (e.sessionId) sess.add(e.sessionId);
     // Anthropic API rows: spend + the by-model / by-source rollups only. They
     // carry no session, project or effort, their cost is billed (or a list
@@ -4823,6 +4827,10 @@ function buildPeriod(key, label, entries, dayList, allSources, hist, liveDays) {
   // once, so nothing is double-counted.
   const customNames = customSourceNames();
   const apiCov = anthropicApiCoverage(Date.now());
+  // Additive (2.7): Claude Code spend by Claude account — from the same merged
+  // cells, so it follows the archive and the source filter and adds up to the
+  // Claude Code part of `cost` exactly (see addAccountSplit).
+  const byAccount = claudeAccountsKnown() ? Object.create(null) : null;
   for (const ds of dayList) {
     const lc = liveCells[ds] || {};
     const ac = hist ? indexCells(hist.byDay[ds] && hist.byDay[ds].rows) : {};
@@ -4851,6 +4859,7 @@ function buildPeriod(key, label, entries, dayList, allSources, hist, liveDays) {
       }
       const s = bySource[cell.source] || (bySource[cell.source] = { cost: 0, tokens: 0, messages: 0, speeds: {}, tiers: {} });
       s.cost += cell.cost; s.tokens += cell.tokens; s.messages += cell.messages;
+      addAccountSplit(byAccount, cell);
     }
   }
   const sources = Array.from(srcSet).sort();
@@ -4880,7 +4889,7 @@ function buildPeriod(key, label, entries, dayList, allSources, hist, liveDays) {
   return {
     key, label, cost, tokens, messages, sessions: sess.size,
     daily, byModel, bySource, sources, singleSource: sources.length <= 1,
-    effortSpend, byProject: byProjectOut, liveCost, cacheSavings, speedSpend,
+    effortSpend, byProject: byProjectOut, liveCost, cacheSavings, speedSpend, byAccount,
   };
 }
 
@@ -4994,6 +5003,10 @@ function readHistoryMonth(file) {
       // the live logs prune, c lets the merges retire renamed custom cells.
       if (r.est) row.est = 1;
       if (r.c) row.c = 1;
+      // Additive (2.7): the cell's split by Claude account (sealed from the
+      // live logs); pickCell takes whole cells, so it stays consistent.
+      const acct = cleanCellAccounts(r.acct);
+      if (acct) row.acct = acct;
       rows.push(row);
     }
     out[ds] = { rows, sessions: +rec.sessions || 0 };
@@ -5184,6 +5197,7 @@ function sealHistory(entries) {
     // c so the merge paths can retire renamed-away custom identities.
     if (e.estimate) cell.est = 1;
     if (e.provider === 'custom') cell.c = 1;
+    foldEntryAccount(cell, e); // the account split survives the logs' pruning
     if (e.sessionId) (sessByDay[ds] || (sessByDay[ds] = new Set())).add(e.sessionId);
   }
   // Every past day the API store covers is re-sealed, even with no entry left
@@ -5420,6 +5434,9 @@ function buildSummary(sourceFilter, opts) {
     return summaryMemo.payload;
   }
   const buildT0 = Date.now();
+  // Which Claude account is signed in — before the aggregation, which splits
+  // Claude Code spend by the account timeline.
+  pollClaudeAccount(false);
   const { entries, sessionMeta, ultracodeSessions, effortEvents, fileCount, codexFileCount, codexRateSnapshot, conv } = parseAll();
   const desktopTitles = readDesktopTitles();
   const now = Date.now();
@@ -5498,6 +5515,9 @@ function buildSummary(sourceFilter, opts) {
   maybeRefreshFx();
   payload.currency = currencyForPayload();
   payload.meters = metersForPayload(background);
+  // Additive (2.7): the Claude accounts seen on this machine, each with its
+  // last good limits reading; payload.meters stays the signed-in account's.
+  payload.accounts = claudeAccountsForPayload();
   // An account with no 5-hour limit (verified Ultra) has no official window:
   // the block is then only this machine's activity grouped into 5 hours, never
   // a limit — additive currentBlock.noLimit says so (tile, status line).
@@ -6609,7 +6629,10 @@ function parseCredentials(raw) {
     if (typeof token !== 'string' || !token) return null;
     let expiresAt = typeof o.expiresAt === 'number' && isFinite(o.expiresAt) ? o.expiresAt : null;
     if (expiresAt && expiresAt < 1e12) expiresAt *= 1000; // tolerate seconds-unit stamps
-    return { token, expiresAt };
+    // The plan word ("max", "pro"…) only labels the account in the accounts
+    // list (2.7) — it is not secret and nothing is derived from the token.
+    const plan = typeof o.subscriptionType === 'string' && /^[a-z0-9_ -]{1,24}$/i.test(o.subscriptionType) ? o.subscriptionType : null;
+    return { token, expiresAt, plan };
   } catch (_) {
     return null;
   }
@@ -6623,13 +6646,18 @@ function parseCredentials(raw) {
 const IS_MAC = process.platform === 'darwin' || envv('FAKE_DARWIN') === '1'; // env: test hook
 const SECURITY_BIN = envv('SECURITY_BIN') || '/usr/bin/security';
 const KEYCHAIN_SERVICES = ['Claude Code-credentials', 'Claude Code'];
-let credCache = { at: 0, cred: null };
+let credCache = { at: 0, cred: null, sig: null };
 const CRED_CACHE_MS = 5 * 60 * 1000;
 
 function readOauthTokenAsync(cb) {
   cb = once(cb);
-  if (Date.now() - credCache.at < CRED_CACHE_MS) return cb(credCache.cred);
-  const remember = (cred) => { credCache = { at: Date.now(), cred }; cb(cred); };
+  // Keyed on the credentials file's change time + size too (2.7): after a
+  // /login the next check must use the NEW login's token, not one cached for
+  // up to five minutes — the reading would be filed under the wrong account.
+  let sig = null;
+  try { const st = fs.statSync(path.join(claudeDir(), '.credentials.json')); sig = st.mtimeMs + ':' + st.size; } catch (_) {}
+  if (Date.now() - credCache.at < CRED_CACHE_MS && credCache.sig === sig) return cb(credCache.cred);
+  const remember = (cred) => { credCache = { at: Date.now(), cred, sig }; cb(cred); };
 
   try {
     const raw = fs.readFileSync(path.join(claudeDir(), '.credentials.json'), 'utf8');
@@ -6729,6 +6757,9 @@ function refreshAccountMeters(done, trigger) {
   if (metersInFlight) return done && done(metersState);
   metersInFlight = true; // guards the credential lookup too (Keychain dialogs)
   const schedule = (ms) => { metersState.nextAttemptAt = Date.now() + ms; };
+  // Which Claude account this check is for (2.7): a switch while it runs
+  // makes the answer nobody's — dropped, and the new login is asked at once.
+  const acctTrack = claudeAccountFetchStart();
   readOauthTokenAsync((cred) => {
   if (!cred) {
     metersInFlight = false;
@@ -6759,6 +6790,13 @@ function refreshAccountMeters(done, trigger) {
     noteMeterLimitHeaders(err ? err.limitHeaders : rateLimitHeaders(hdrs));
     // Disabled while the request was in flight: don't resurrect cleared state.
     if (!metersEnabled()) { metersState.status = 'off'; return done && done(metersState); }
+    // The Claude login changed while the request ran: the answer (a reading,
+    // a 429, a rejection) belongs to the previous account — not shown as the
+    // new one's. onClaudeAccountSwitched already reset the state.
+    if (claudeAccountFetchMoved(acctTrack)) {
+      if (!(metersState.status === 'rate-limited' && metersState.nextAttemptAt > Date.now())) metersState.nextAttemptAt = 0;
+      return done && done(metersState);
+    }
     metersState.fetchedAt = Date.now();
     if (err) {
       if (err.status === 429) {
@@ -6898,6 +6936,8 @@ function refreshAccountMeters(done, trigger) {
     metersState.error = buckets.length ? null : 'no usage buckets in response';
     console.log(`[burnglass] account meters refreshed (${buckets.length} bucket(s))`);
     persistMetersCache();
+    // This account's last good reading, kept for when another one is signed in.
+    fileClaudeAccountReading(acctTrack, buckets, metersState.noFiveHour, cred.plan);
     done && done(metersState);
   });
   }); // readOauthTokenAsync
@@ -7202,8 +7242,9 @@ function codexUsageRateLimitMessage(waitMs) {
 //     lastGoodAt/fetchedAt carry their real age, windows whose resetsAt has
 //     passed are dropped, and they are NOT fed to recordMeterSamples (a
 //     replayed reading would bend the projection slope).
-// A different Claude login between runs shows the old account's numbers only
-// until the next good fetch replaces them.
+// 2.7: the file names the Claude account (accounts.json key) it belongs to; a
+// different login at the next start does not restore it (a cache written
+// before 2.7 carries no account and is restored as before).
 const METERS_CACHE_FILE = 'meters-cache.json';
 const METERS_CACHE_MAX_AGE_MS = 12 * 3600e3; // older than this is not "last good", it's history
 const METERS_CACHE_MAX_BYTES = 256 * 1024;
@@ -7249,6 +7290,10 @@ function persistMetersCache() {
   // The good fetch's "no 5-hour window" verdict (a verified Ultra account):
   // a restart can't re-derive it, the restore drops rolled rows.
   if (good && metersState.noFiveHour) snap.noFiveHour = true;
+  // Additive (2.7): which Claude account (the opaque accounts.json key, never
+  // anything from the token) the reading belongs to, so a restart after a
+  // /login never shows it as the new account's. Older readers ignore it.
+  if (accountsState.current && !accountsState.pending) snap.account = accountsState.current;
   // Per-process temp name: an old process finishing a fetch while its
   // successor starts must not interleave into one temp file.
   const tmp = f + '.' + process.pid + '.tmp';
@@ -7313,6 +7358,14 @@ function restoreMetersCache() {
     return;
   }
   const now = Date.now();
+  // Another Claude account is signed in now than the one this reading (and
+  // its backoff) belongs to: it stays that account's (accounts.json keeps its
+  // snapshot) and is not shown as this one's.
+  const cacheAcct = typeof j.account === 'string' && ACCOUNT_KEY_RE.test(j.account) ? j.account : null;
+  if (cacheAcct && accountsState.current && cacheAcct !== accountsState.current) {
+    console.log('[burnglass] account meters: the saved reading belongs to another Claude account — waiting for this login\'s first check');
+    return;
+  }
 
   // The snapshot: recent enough to still be "last good", windows still open.
   let buckets = null, fetchedAt = null, rolled = 0;
@@ -7378,6 +7431,637 @@ function officialFiveHourBucket() {
   if (!metersEnabled()) return null;
   const b = (metersState.buckets || []).find((x) => x.key === 'five_hour');
   return b && b.resetsAt ? b : null;
+}
+
+// ---------------------------------------------------------------------------
+// CLAUDE ACCOUNTS (2.7.0) — which Claude login was signed in, and when
+// One Claude Code config folder holds ONE login at a time; switching with
+// /logout + /login replaces it. Burnglass learns the switches by watching,
+// READ-ONLY, the `oauthAccount` block of Claude Code's global config file
+// (`~/.claude.json`, or `$CLAUDE_CONFIG_DIR/.claude.json`) next to the
+// change time of `.credentials.json`, and keeps a timeline in
+// <home>/accounts.json. That timeline splits Claude Code spend BY ACCOUNT
+// (by timestamp) and keeps each account's last good limits reading.
+//   - Only an opaque key (first 16 hex of sha256 of the account UUID, else of
+//     org UUID + email), display fields for a default label (display name,
+//     MASKED email, org name with any email masked, plan word), a user label,
+//     first/last seen, the switch timeline and percentage snapshots are ever
+//     stored. Never a token, nothing derived from one, never the raw email.
+//   - `oauthAccount` is a last-writer-wins cache: the Claude desktop app's
+//     Code tab and SSH workers can rewrite it with ANOTHER account while the
+//     CLI's .credentials.json stays put (anthropics/claude-code #102201,
+//     #85294). So an identity change counts as a switch only when the
+//     credentials file changed within ACCOUNT_SWITCH_WINDOW_MS of it (or
+//     there is no credentials file — macOS Keychain); otherwise it is
+//     `pending` and the current account stays.
+//   - Time Burnglass was not running is attributed to the account seen on
+//     both sides when it is the same; when it changed, the gap is
+//     Unattributed (never guessed). Usage before the first observation is
+//     Unattributed too.
+//   - Written only by the port owner; a home that IS ~/.pulse keeps all of
+//     it in memory (hard rule 3b). `accountTracking: false` turns it off.
+// ---------------------------------------------------------------------------
+const ACCOUNTS_FILE = 'accounts.json';
+const ACCOUNTS_MAX_BYTES = 512 * 1024;
+const ACCOUNTS_MAX = 16;
+const ACCOUNTS_TIMELINE_MAX = 1000;
+const ACCOUNT_SWITCH_WINDOW_MS = parseInt(envv('ACCOUNT_SWITCH_WINDOW_MS'), 10) || 2 * 60 * 1000;
+const ACCOUNT_POLL_MIN_MS = (() => { const v = parseInt(envv('ACCOUNT_POLL_MS'), 10); return isFinite(v) && v >= 0 ? v : 2000; })();
+const ACCOUNT_TIMER_MS = 30 * 1000;
+const ACCOUNT_SNAPSHOT_MAX_AGE_MS = 8 * 24 * 3600e3; // about a weekly window plus slack
+const ACCOUNT_IDENTITY_MAX_BYTES = 64 * 1024 * 1024; // .claude.json carries project history too
+const ACCOUNT_KEY_RE = /^[0-9a-f]{16}$/;
+const ACCOUNT_LABEL_MAX = 32;
+const ACCOUNT_WRITE_EVERY_MS = 60 * 1000;
+
+const accountsState = {
+  home: null,                      // appHome() the state was loaded for
+  accounts: Object.create(null),   // key → record (see claudeAccountRecord)
+  timeline: [],                    // [{at, key|null}] ascending; null = no known account
+  checkedAt: null,                 // last time an identity was observed (persisted)
+  credsMtime: null,                // .credentials.json mtime at checkedAt (persisted)
+  current: null,                   // accepted signed-in key
+  pending: null,                   // {key, since}: oauthAccount names another account, credentials unchanged
+  started: false,                  // first readable observation of this process done
+  lastPollAt: 0,
+  credsSig: undefined,
+  credsChangedAt: 0,
+  credsExplainedAt: 0,             // an accepted switch explains every credentials change before it
+  gen: 0,                          // bumps on every accepted switch
+  identSig: null,
+  ident: null,
+  dirty: false,
+  lastWriteAt: 0,
+};
+let accountsOwner = false;
+let accountsWarned = false;
+let accountsTimer = null;
+// Status-line sessions known when the account switched → their api counter
+// then. Until Anthropic answers such a session again its readings belong to
+// the OLD login and are ignored (see /api/meters/observe).
+let meterObsSwitchSids = new Map();
+let meterObsSwitchAt = 0;
+
+function accountTrackingEnabled() { return readConfig().accountTracking !== false; }
+
+// Where Claude Code keeps its global config (read-only). CLAUDE_DIR is
+// Burnglass's own override: the file is looked for inside it (a
+// CLAUDE_CONFIG_DIR-style folder) and beside it (the default ~/.claude layout),
+// never in the OS home — so a suite that points CLAUDE_DIR at a temp folder
+// never reads the real one. BURNGLASS_CLAUDE_JSON pins the file (test hook).
+function claudeGlobalConfigPaths() {
+  const pin = envv('CLAUDE_JSON');
+  if (pin) return [pin];
+  if (process.env.CLAUDE_DIR) {
+    const d = path.resolve(process.env.CLAUDE_DIR);
+    return [path.join(d, '.claude.json'), path.join(path.dirname(d), '.claude.json')];
+  }
+  if (process.env.CLAUDE_CONFIG_DIR) {
+    const d = path.resolve(process.env.CLAUDE_CONFIG_DIR);
+    return [path.join(d, '.claude.json'), path.join(d, '.config.json')];
+  }
+  return [path.join(os.homedir(), '.claude.json'), path.join(claudeDir(), '.config.json')];
+}
+
+const EMAIL_RE = /([^\s@<>()"',;:]+)@([^\s@<>()"',;:]+\.[^\s@<>()"',;:]+)/g;
+function maskEmail(s) {
+  if (typeof s !== 'string') return null;
+  const m = /^([^\s@]+)@([^\s@]+\.[^\s@]+)$/.exec(s.trim());
+  if (!m) return null;
+  const masked = m[1].charAt(0) + '***@' + m[2];
+  return masked.replace(METER_NAME_JUNK, '').slice(0, 80);
+}
+function cleanAccountText(s, max) {
+  if (typeof s !== 'string') return null;
+  const t = s.replace(METER_NAME_JUNK, '').replace(EMAIL_RE, (all, user, dom) => user.charAt(0) + '***@' + dom).trim();
+  return t ? t.slice(0, max || 40) : null;
+}
+function planWord(s) {
+  if (typeof s !== 'string') return null;
+  const t = s.toLowerCase().replace(/^claude_/, '').replace(/^default_claude_/, '').trim();
+  if (!/^[a-z0-9_ -]{1,24}$/.test(t)) return null;
+  return t.split(/[_ ]+/).filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') || null;
+}
+function claudeAccountKey(o) {
+  const uuid = typeof o.accountUuid === 'string' ? o.accountUuid.trim().toLowerCase() : '';
+  if (uuid && uuid.length <= 200 && !HAS_CONTROL.test(uuid)) {
+    return crypto.createHash('sha256').update('claude-account:' + uuid).digest('hex').slice(0, 16);
+  }
+  const org = typeof o.organizationUuid === 'string' ? o.organizationUuid.trim().toLowerCase() : '';
+  const email = typeof o.emailAddress === 'string' ? o.emailAddress.trim().toLowerCase() : '';
+  if (org && email && org.length <= 200 && email.length <= 320) {
+    return crypto.createHash('sha256').update('claude-org:' + org + '|' + email).digest('hex').slice(0, 16);
+  }
+  return null;
+}
+// oauthAccount → {state: signed-in|signed-out|unreadable, key, display…}.
+// Exported for the unit part of the suite.
+function identityFromOauthAccount(o) {
+  if (o == null) return { state: 'signed-out' };
+  if (typeof o !== 'object' || Array.isArray(o)) return { state: 'unreadable' };
+  const key = claudeAccountKey(o);
+  if (!key) return { state: 'unreadable' };
+  return {
+    state: 'signed-in',
+    key,
+    name: cleanAccountText(o.displayName, 40),
+    email: maskEmail(o.emailAddress),
+    org: cleanAccountText(o.organizationName, 40),
+    plan: planWord(o.organizationType),
+  };
+}
+// Read-only, memoized by path + mtime + size. Only the extracted fields above
+// outlive this call — the rest of the file (project history, MCP config…) is
+// dropped with the parsed object.
+function readClaudeIdentity() {
+  for (const f of claudeGlobalConfigPaths()) {
+    let st;
+    try { st = fs.statSync(f); } catch (_) { continue; }
+    if (!st.isFile()) continue;
+    const sig = f + ':' + st.mtimeMs + ':' + st.size;
+    if (accountsState.identSig === sig && accountsState.ident) return accountsState.ident;
+    let res;
+    if (st.size > ACCOUNT_IDENTITY_MAX_BYTES) res = { state: 'unreadable' };
+    else {
+      let j = null;
+      try { j = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (_) {}
+      res = !j || typeof j !== 'object' || Array.isArray(j)
+        ? { state: 'unreadable' } // mid-write or foreign: not a sign-out
+        : identityFromOauthAccount(j.oauthAccount);
+    }
+    if (res.state !== 'unreadable') { accountsState.identSig = sig; accountsState.ident = res; }
+    return res;
+  }
+  return { state: 'none' };
+}
+function claudeCredsMtime() {
+  try {
+    const st = fs.statSync(path.join(claudeDir(), '.credentials.json'));
+    return st.isFile() ? st.mtimeMs : null;
+  } catch (_) { return null; }
+}
+
+function accountsFilePath() {
+  const home = appHome();
+  if (sameEntry(home, legacyHomePath())) return null; // hard rule 3b: memory only
+  return path.join(home, ACCOUNTS_FILE);
+}
+function validTime(v, now) {
+  return typeof v === 'number' && isFinite(v) && v > 0 && v <= now + 60e3;
+}
+function cleanAccountSnapshot(m, now) {
+  if (!m || typeof m !== 'object' || Array.isArray(m) || !validTime(m.fetchedAt, now)) return null;
+  if (now - m.fetchedAt > ACCOUNT_SNAPSHOT_MAX_AGE_MS || !Array.isArray(m.buckets)) return null;
+  const seen = new Set(), buckets = [];
+  for (const rb of m.buckets.slice(0, METERS_CACHE_MAX_BUCKETS)) {
+    const b = cachedMeterBucket(rb);
+    if (!b || seen.has(b.key)) continue;
+    seen.add(b.key);
+    buckets.push(b);
+  }
+  const out = { fetchedAt: Math.min(m.fetchedAt, now), buckets, noFiveHour: m.noFiveHour === true };
+  if (typeof m.backoffUntil === 'number' && isFinite(m.backoffUntil) && m.backoffUntil > now) {
+    out.backoffUntil = Math.min(m.backoffUntil, now + METERS_429_MAX_MS);
+    out.streak = Number.isInteger(m.streak) && m.streak > 0 ? Math.min(m.streak, 16) : 1;
+  }
+  return out;
+}
+function cleanAccountRecord(r, now) {
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return null;
+  const out = {
+    firstSeen: validTime(r.firstSeen, now) ? r.firstSeen : now,
+    lastSeen: validTime(r.lastSeen, now) ? r.lastSeen : null,
+  };
+  if (typeof r.label === 'string') { const l = cleanAccountLabel(r.label); if (l) out.label = l; }
+  const n = cleanAccountText(r.name, 40); if (n) out.name = n;
+  const e = typeof r.email === 'string' && /^[^\s@]\*\*\*@[^\s@]+$/.test(r.email) && r.email.length <= 80 && !HAS_CONTROL.test(r.email) ? r.email : null;
+  if (e) out.email = e;
+  const o = cleanAccountText(r.org, 40); if (o) out.org = o;
+  const p = typeof r.plan === 'string' ? planWord(r.plan) : null; if (p) out.plan = p;
+  const m = cleanAccountSnapshot(r.meters, now); if (m) out.meters = m;
+  return out;
+}
+function cleanAccountLabel(s) {
+  if (typeof s !== 'string') return '';
+  return s.replace(CONTROL_CHARS, '').replace(METER_NAME_JUNK, '').trim().slice(0, ACCOUNT_LABEL_MAX).trim();
+}
+
+// (Re)load accounts.json when the home changes (the migration settles it in
+// the listen callback). Re-validated field by field — it is data on disk.
+function loadAccountsIfNeeded() {
+  const home = appHome();
+  if (accountsState.home === home) return;
+  accountsState.home = home;
+  accountsState.accounts = Object.create(null);
+  accountsState.timeline = [];
+  accountsState.checkedAt = null;
+  accountsState.credsMtime = null;
+  accountsState.current = null;
+  accountsState.pending = null;
+  accountsState.started = false;
+  accountsState.lastPollAt = 0;
+  accountsState.credsSig = undefined;
+  accountsState.credsChangedAt = 0;
+  accountsState.dirty = false;
+  const f = accountsFilePath();
+  if (!f) return;
+  let j = null;
+  try {
+    const st = fs.statSync(f);
+    if (!st.isFile() || st.size > ACCOUNTS_MAX_BYTES) throw new Error('too large');
+    j = JSON.parse(fs.readFileSync(f, 'utf8'));
+  } catch (e) {
+    if (e && e.code !== 'ENOENT') console.warn('[burnglass] Claude accounts: ignoring ' + homeLabel(ACCOUNTS_FILE) + ' (' + e.message + ')');
+    return;
+  }
+  if (!j || typeof j !== 'object' || Array.isArray(j) || j.v !== 1) {
+    console.warn('[burnglass] Claude accounts: ignoring an unrecognised ' + homeLabel(ACCOUNTS_FILE));
+    return;
+  }
+  const now = Date.now();
+  if (j.accounts && typeof j.accounts === 'object' && !Array.isArray(j.accounts)) {
+    for (const k of Object.keys(j.accounts).slice(0, ACCOUNTS_MAX * 2)) {
+      if (!ACCOUNT_KEY_RE.test(k) || Object.keys(accountsState.accounts).length >= ACCOUNTS_MAX) continue;
+      const r = cleanAccountRecord(j.accounts[k], now);
+      if (r) accountsState.accounts[k] = r;
+    }
+  }
+  if (Array.isArray(j.timeline)) {
+    let last = 0;
+    for (const t of j.timeline.slice(-ACCOUNTS_TIMELINE_MAX)) {
+      if (!t || typeof t !== 'object' || !validTime(t.at, now) || t.at <= last) continue;
+      if (t.key !== null && !(typeof t.key === 'string' && accountsState.accounts[t.key])) continue;
+      const prev = accountsState.timeline[accountsState.timeline.length - 1];
+      if (prev && prev.key === t.key) continue;
+      accountsState.timeline.push({ at: t.at, key: t.key });
+      last = t.at;
+    }
+  }
+  if (validTime(j.checkedAt, now)) accountsState.checkedAt = j.checkedAt;
+  if (typeof j.credsMtime === 'number' && isFinite(j.credsMtime)) accountsState.credsMtime = j.credsMtime;
+}
+
+function persistAccounts(force) {
+  if (!accountsOwner) return;
+  const now = Date.now();
+  if (!force && !accountsState.dirty && now - accountsState.lastWriteAt < ACCOUNT_WRITE_EVERY_MS) return;
+  if (!accountsState.timeline.length && !Object.keys(accountsState.accounts).length) return;
+  const f = accountsFilePath();
+  if (!f) { accountsState.dirty = false; return; }
+  const accounts = {};
+  for (const k of Object.keys(accountsState.accounts)) {
+    const r = accountsState.accounts[k];
+    const o = { firstSeen: r.firstSeen, lastSeen: r.lastSeen };
+    for (const fld of ['label', 'name', 'email', 'org', 'plan']) if (r[fld]) o[fld] = r[fld];
+    if (r.meters) {
+      o.meters = {
+        fetchedAt: r.meters.fetchedAt,
+        buckets: r.meters.buckets.map((b) => ({ key: b.key, label: b.label, pct: b.pct, resetsAt: b.resetsAt })),
+      };
+      if (r.meters.noFiveHour) o.meters.noFiveHour = true;
+      if (r.meters.backoffUntil) { o.meters.backoffUntil = r.meters.backoffUntil; o.meters.streak = r.meters.streak || 1; }
+    }
+    accounts[k] = o;
+  }
+  const snap = { v: 1, checkedAt: accountsState.checkedAt, credsMtime: accountsState.credsMtime, accounts, timeline: accountsState.timeline };
+  const tmp = f + '.' + process.pid + '.tmp';
+  try {
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(tmp, JSON.stringify(snap), { mode: 0o600 });
+    if (process.platform !== 'win32') fs.chmodSync(tmp, 0o600);
+    fs.renameSync(tmp, f);
+    accountsState.dirty = false;
+    accountsState.lastWriteAt = now;
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch (_) {}
+    accountsState.lastWriteAt = now; // don't retry on every poll
+    if (!accountsWarned) {
+      accountsWarned = true;
+      console.warn('[burnglass] Claude accounts: could not save ' + homeLabel(ACCOUNTS_FILE) + ' (' + e.message + ')');
+    }
+  }
+}
+
+function touchClaudeAccount(id, now) {
+  let r = accountsState.accounts[id.key];
+  if (!r) {
+    if (Object.keys(accountsState.accounts).length >= ACCOUNTS_MAX) {
+      // Make room: the least recently seen account that is not in use.
+      const keys = Object.keys(accountsState.accounts).filter((k) => k !== accountsState.current);
+      keys.sort((a, b) => (accountsState.accounts[a].lastSeen || 0) - (accountsState.accounts[b].lastSeen || 0));
+      if (keys.length) {
+        const drop = keys[0];
+        delete accountsState.accounts[drop];
+        for (const t of accountsState.timeline) if (t.key === drop) t.key = null;
+      }
+    }
+    r = accountsState.accounts[id.key] = { firstSeen: now, lastSeen: now };
+    accountsState.dirty = true;
+  }
+  for (const fld of ['name', 'email', 'org', 'plan']) {
+    if (id[fld] && r[fld] !== id[fld] && !(fld === 'plan' && r.planFromLogin)) { r[fld] = id[fld]; accountsState.dirty = true; }
+  }
+  return r;
+}
+
+function pushAccountTimeline(at, key) {
+  const tl = accountsState.timeline;
+  const last = tl[tl.length - 1];
+  if (last && last.key === key) return;
+  if (last && at <= last.at) at = last.at + 1;
+  tl.push({ at, key });
+  if (tl.length > ACCOUNTS_TIMELINE_MAX) tl.splice(0, tl.length - ACCOUNTS_TIMELINE_MAX);
+  accountsState.dirty = true;
+}
+
+// quiet: the very first observation ever — nothing to switch away from, so
+// the meters (maybe already showing this login's reading) are left alone.
+function acceptClaudeAccount(key, at, now, quiet) {
+  const prev = accountsState.current;
+  pushAccountTimeline(Math.min(at, now), key);
+  accountsState.current = key;
+  accountsState.pending = null;
+  accountsState.credsExplainedAt = now;
+  if (prev !== key) {
+    accountsState.gen++;
+    if (!quiet) onClaudeAccountSwitched(prev, key, now);
+  }
+}
+
+// Read the signed-in identity and advance the timeline. Cheap (two stats; a
+// re-parse only when .claude.json changed); throttled. Called from payload
+// builds, the meters refresh, status-line observations and a 30 s timer.
+function pollClaudeAccount(force) {
+  if (!accountTrackingEnabled()) return;
+  loadAccountsIfNeeded();
+  const now = Date.now();
+  if (!force && now - accountsState.lastPollAt < ACCOUNT_POLL_MIN_MS) return;
+  const prevPoll = accountsState.lastPollAt;
+  accountsState.lastPollAt = now;
+  const cm = claudeCredsMtime();
+  if (accountsState.credsSig !== undefined && cm !== accountsState.credsSig) {
+    accountsState.credsChangedAt = typeof cm === 'number' && cm <= now && cm > (prevPoll || now) - 60e3 ? cm : now;
+  }
+  accountsState.credsSig = cm;
+  const id = readClaudeIdentity();
+  if (id.state !== 'signed-in' && id.state !== 'signed-out') return; // no file, or mid-write: learn nothing
+  const key = id.state === 'signed-in' ? id.key : null;
+  if (key) {
+    const r = touchClaudeAccount(id, now);
+    if (key === accountsState.current || !accountsState.started) r.lastSeen = now;
+  }
+  const tl = accountsState.timeline;
+  const lastKey = tl.length ? tl[tl.length - 1].key : undefined;
+  if (!accountsState.started) {
+    accountsState.started = true;
+    if (!tl.length) {
+      if (key) acceptClaudeAccount(key, now, now, true);
+    } else if (lastKey === key) {
+      // Same account on both sides of the downtime: the gap is that account's.
+      accountsState.current = key;
+    } else {
+      const downSince = Math.max(accountsState.checkedAt || 0, tl[tl.length - 1].at);
+      const credsMoved = cm == null || accountsState.credsMtime == null || cm !== accountsState.credsMtime;
+      if (credsMoved || key == null || lastKey == null) {
+        // Changed while Burnglass was not running: the gap belongs to no one.
+        if (downSince < now - 1) pushAccountTimeline(downSince + 1, null);
+        accountsState.current = null;
+        if (key) acceptClaudeAccount(key, now, now);
+        else onClaudeAccountSwitched(lastKey, null, now);
+      } else {
+        accountsState.current = lastKey;
+        accountsState.pending = { key, since: now };
+      }
+    }
+  } else if (key === accountsState.current) {
+    accountsState.pending = null;
+  } else {
+    if (!accountsState.pending || accountsState.pending.key !== key) accountsState.pending = { key, since: now };
+    const p = accountsState.pending;
+    const credsNear = accountsState.credsChangedAt && Math.abs(accountsState.credsChangedAt - p.since) <= ACCOUNT_SWITCH_WINDOW_MS;
+    if (cm == null || key == null || accountsState.current == null || credsNear) {
+      let at = p.since;
+      if (credsNear) at = Math.min(at, accountsState.credsChangedAt);
+      if (prevPoll) at = Math.max(at, prevPoll + 1);
+      acceptClaudeAccount(key, at, now);
+    }
+  }
+  accountsState.checkedAt = now;
+  accountsState.credsMtime = cm;
+  persistAccounts(false);
+}
+
+// An accepted switch: the old account keeps its last good reading (already
+// filed at its last good fetch) and its 429 backoff; the meters, status-line
+// readings and projection samples start over for the new one — showing its
+// OWN last good reading (≤ 12 h old) when one exists, never the old account's.
+function onClaudeAccountSwitched(prev, next, now) {
+  summaryMemo.at = 0;
+  credCache = { at: 0, cred: null, sig: null };
+  if (prev && accountsState.accounts[prev]) {
+    const r = accountsState.accounts[prev];
+    if (metersState.status === 'rate-limited' && metersState.nextAttemptAt > now) {
+      if (!r.meters) r.meters = { fetchedAt: now, buckets: [], noFiveHour: false };
+      r.meters.backoffUntil = metersState.nextAttemptAt;
+      r.meters.streak = meters429Streak || 1;
+    }
+    r.lastSeen = now;
+  }
+  const snap = next && accountsState.accounts[next] ? accountsState.accounts[next].meters : null;
+  const buckets = snap && now - snap.fetchedAt <= METERS_CACHE_MAX_AGE_MS
+    ? snap.buckets.filter((b) => !(b.resetsAt != null && b.resetsAt <= now)).map((b) => ({ ...b })) : [];
+  metersState.buckets = buckets;
+  metersState.fetchedAt = buckets.length ? snap.fetchedAt : null;
+  metersState.lastGoodAt = buckets.length ? snap.fetchedAt : null;
+  metersState.noFiveHour = !!(buckets.length && snap.noFiveHour);
+  metersState.error = null;
+  metersState.status = metersEnabled() ? (buckets.length ? 'ok' : 'off') : 'off';
+  metersState.nextAttemptAt = 0;
+  meters429Streak = 0;
+  if (snap && snap.backoffUntil && snap.backoffUntil > now) {
+    metersState.nextAttemptAt = snap.backoffUntil;
+    meters429Streak = snap.streak || 1;
+    metersState.status = 'rate-limited';
+    metersState.error = metersRateLimitMessage(snap.backoffUntil - now);
+  }
+  for (const k of Object.keys(meterObs)) delete meterObs[k];
+  meterObsSwitchSids = new Map(meterObsApi);
+  meterObsSwitchAt = now;
+  _meterSamples.clear();
+  if (metersEnabled()) persistMetersCache();
+  if (prev !== undefined && accountsState.started) {
+    console.log('[burnglass] Claude login changed — account meters now follow the signed-in account' +
+      (next ? '' : ' (no account signed in)'));
+  }
+}
+
+// A good fetch is filed under the account only when nothing moved while it
+// ran: same switch generation, same credentials file, no pending identity and
+// no credentials change in the last switch window (a /login writes the token
+// before or after oauthAccount — until both agree the reading has no owner).
+function claudeAccountFetchStart() {
+  if (!accountTrackingEnabled()) return null;
+  pollClaudeAccount(true);
+  return { gen: accountsState.gen, key: accountsState.current, creds: claudeCredsMtime() };
+}
+function claudeAccountFetchMoved(t) {
+  if (!t) return false;
+  pollClaudeAccount(true);
+  return accountsState.gen !== t.gen;
+}
+function fileClaudeAccountReading(t, buckets, noFiveHour, plan) {
+  if (!t || !t.key || accountsState.current !== t.key || accountsState.pending) return;
+  const now = Date.now();
+  if (claudeCredsMtime() !== t.creds) return;
+  // A credentials change no switch explains yet (a /login whose oauthAccount
+  // write has not landed, or a token refresh): wait out the switch window.
+  if (accountsState.credsChangedAt > accountsState.credsExplainedAt &&
+      now - accountsState.credsChangedAt <= ACCOUNT_SWITCH_WINDOW_MS) return;
+  const r = accountsState.accounts[t.key];
+  if (!r) return;
+  r.meters = { fetchedAt: now, buckets: buckets.map((b) => ({ key: b.key, label: b.label, pct: b.pct, resetsAt: b.resetsAt })), noFiveHour: !!noFiveHour };
+  const pw = planWord(plan);
+  if (pw) { r.plan = pw; r.planFromLogin = true; }
+  r.lastSeen = now;
+  accountsState.dirty = true;
+  persistAccounts(true);
+}
+function clearClaudeAccountBackoff() {
+  const r = accountsState.current && accountsState.accounts[accountsState.current];
+  if (r && r.meters && r.meters.backoffUntil) { delete r.meters.backoffUntil; delete r.meters.streak; accountsState.dirty = true; }
+}
+
+// Status-line readings that arrived for a session known before the switch,
+// before Anthropic answered it again (its api counter is unchanged): the old
+// login's numbers — ignored. Untagged (older) status lines can't be told
+// apart, so their readings are ignored for a freshness window after a switch.
+function meterObsFromOldLogin(body, now) {
+  if (!meterObsSwitchAt) return false;
+  const sid = body && body.sid, api = body && body.api;
+  const tagged = typeof sid === 'string' && /^[0-9a-f]{16}$/.test(sid) && typeof api === 'number' && isFinite(api);
+  if (!tagged) return now - meterObsSwitchAt < METER_OBS_FRESH_MS;
+  if (!meterObsSwitchSids.has(sid)) return false;
+  if (meterObsSwitchSids.get(sid) === api) return true;
+  meterObsSwitchSids.delete(sid);
+  return false;
+}
+
+// The account active at `ts` per the timeline (null = Unattributed).
+function claudeAccountAt(ts) {
+  const tl = accountsState.timeline;
+  if (!tl.length || ts < tl[0].at) return null;
+  let lo = 0, hi = tl.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (tl[mid].at <= ts) lo = mid; else hi = mid - 1;
+  }
+  return tl[lo].key;
+}
+function claudeAccountsKnown() {
+  return accountTrackingEnabled() && Object.keys(accountsState.accounts).length > 0;
+}
+// Which split bucket a (source, model) cell belongs to: 'acct' = Claude Code
+// usage on a Claude model, split by account; '_desktop' = Claude Desktop /
+// Cowork (its own sign-in, not the CLI's — never attributed); '_other' =
+// another vendor's model through Claude Code (an Anthropic-compatible proxy:
+// no Claude login involved); null = not Claude Code usage at all.
+function accountSplitBucket(source, model, custom) {
+  if (custom || AGENT_SOURCES.has(source) || source === API_SOURCE) return null;
+  if (source === 'claude-desktop') return '_desktop';
+  if (!HIDDEN_MODELS.has(model) && !/claude/i.test(model)) return '_other';
+  return 'acct';
+}
+// Live entry → its cell's per-account map (cells are tiny; `acct` is set once).
+function foldEntryAccount(cell, e) {
+  if (!accountsState.timeline.length) return;
+  if (accountSplitBucket(e.source, e.model, e.provider === 'custom') !== 'acct') return;
+  const k = claudeAccountAt(e.ts) || '_u';
+  const a = cell.acct || (cell.acct = Object.create(null));
+  const r = a[k] || (a[k] = { cost: 0, tokens: 0, messages: 0 });
+  r.cost += e.cost; r.tokens += tokensOf(e); r.messages += msgsOf(e);
+}
+// A merged cell (live or archived) → byAccount. Whatever the cell's own map
+// does not cover goes to Unattributed, so the split always adds up to the
+// Claude Code total exactly.
+function addAccountSplit(out, cell) {
+  if (!out) return;
+  const b = accountSplitBucket(cell.source, cell.model, !!cell.c);
+  if (!b) return;
+  const add = (k, c, t, m) => {
+    const r = out[k] || (out[k] = { cost: 0, tokens: 0, messages: 0 });
+    r.cost += c; r.tokens += t; r.messages += m;
+  };
+  if (b !== 'acct') { add(b, cell.cost, cell.tokens, cell.messages); return; }
+  let rc = cell.cost, rt = cell.tokens, rm = cell.messages;
+  if (cell.acct) {
+    for (const k of Object.keys(cell.acct)) {
+      const v = cell.acct[k];
+      add(k, v.cost, v.tokens, v.messages);
+      rc -= v.cost; rt -= v.tokens; rm -= v.messages;
+    }
+  }
+  if (Math.abs(rc) > 1e-9 || rt !== 0 || rm !== 0) add('_u', rc, rt, rm);
+}
+// Archived cell `acct` map → validated copy (null when absent / malformed).
+function cleanCellAccounts(a) {
+  if (!a || typeof a !== 'object' || Array.isArray(a)) return null;
+  const out = Object.create(null);
+  let n = 0;
+  for (const k of Object.keys(a)) {
+    if (!(ACCOUNT_KEY_RE.test(k) || k === '_u') || ++n > ACCOUNTS_MAX + 1) continue;
+    const v = a[k];
+    if (!v || typeof v !== 'object') continue;
+    out[k] = { cost: +v.cost || 0, tokens: +v.tokens || 0, messages: +v.messages || 0 };
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+function claudeAccountDefaultLabel(r, index) {
+  return r.name || r.email || r.org || 'Account ' + (index + 1);
+}
+// payload.accounts (additive). Email addresses appear only masked, so the
+// same block is safe for a paired phone.
+function claudeAccountsForPayload() {
+  if (!accountTrackingEnabled()) return { enabled: false, current: null, list: [] };
+  const now = Date.now();
+  const keys = Object.keys(accountsState.accounts)
+    .sort((a, b) => accountsState.accounts[a].firstSeen - accountsState.accounts[b].firstSeen || a.localeCompare(b));
+  const meters = metersEnabled();
+  const list = keys.map((k, i) => {
+    const r = accountsState.accounts[k];
+    const current = k === accountsState.current;
+    const defaultLabel = claudeAccountDefaultLabel(r, i);
+    let m = null;
+    if (meters && r.meters && now - r.meters.fetchedAt <= ACCOUNT_SNAPSHOT_MAX_AGE_MS) {
+      m = {
+        fetchedAt: r.meters.fetchedAt,
+        noFiveHour: !!r.meters.noFiveHour,
+        // Same rule as payload.meters: a window whose reset passed rolled over
+        // since this reading — its % says nothing about the window now.
+        buckets: r.meters.buckets.map((b) => ({ ...b, stale: b.resetsAt != null && b.resetsAt <= now })),
+        rateLimitedUntil: r.meters.backoffUntil && r.meters.backoffUntil > now ? r.meters.backoffUntil : null,
+      };
+    }
+    // When did it stop being the signed-in account?
+    let signedOutAt = null;
+    if (!current) {
+      const tl = accountsState.timeline;
+      for (let j = tl.length - 1; j > 0; j--) if (tl[j - 1].key === k && tl[j].key !== k) { signedOutAt = tl[j].at; break; }
+    }
+    return {
+      key: k, label: r.label || defaultLabel, defaultLabel, labelSet: !!r.label,
+      name: r.name || null, email: r.email || null, org: r.org || null, plan: r.plan || null,
+      current, firstSeen: r.firstSeen, lastSeen: current ? now : (signedOutAt || r.lastSeen), meters: m,
+    };
+  });
+  return {
+    enabled: true,
+    current: accountsState.current,
+    pending: accountsState.pending ? { since: accountsState.pending.since } : null,
+    timelineSince: accountsState.timeline.length ? accountsState.timeline[0].at : null,
+    count: list.length,
+    list,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -12392,6 +13076,11 @@ function startServer(port, host, opts) {
           metersState.lastGoodAt = null;
           metersState.noFiveHour = false;
           removeMetersCache(); // consent withdrawn: the saved reading goes too
+          // ...and every Claude account's saved reading (labels stay).
+          for (const k of Object.keys(accountsState.accounts)) {
+            if (accountsState.accounts[k].meters) { delete accountsState.accounts[k].meters; accountsState.dirty = true; }
+          }
+          persistAccounts(true);
           codexUsageState.status = 'off';
           codexUsageState.stats = null;
           codexUsageState.error = null;
@@ -12405,6 +13094,7 @@ function startServer(port, host, opts) {
         credCache = { at: 0, cred: null };
         meters429Streak = 0;
         metersState.nextAttemptAt = 0;
+        clearClaudeAccountBackoff();
         persistMetersCache(); // drop a saved backoff — this attempt is deliberate
         codexUsage429Streak = 0;
         codexUsageState.nextAttemptAt = 0;
@@ -12431,6 +13121,7 @@ function startServer(port, host, opts) {
         credCache = { at: 0, cred: null };
         meters429Streak = 0;
         metersState.nextAttemptAt = 0;
+        clearClaudeAccountBackoff();
         // Forced: the saved backoff (restored across a restart or live) is
         // cleared too, so a restart after this doesn't resurrect it.
         persistMetersCache();
@@ -12452,7 +13143,8 @@ function startServer(port, host, opts) {
         if (!allowMutation(req, res)) return;
         readJsonBody(req, 4096, (err, body) => {
           let accepted = 0;
-          if (!err && body && typeof body === 'object' && metersEnabled()) {
+          pollClaudeAccount(false);
+          if (!err && body && typeof body === 'object' && metersEnabled() && !meterObsFromOldLogin(body, Date.now())) {
             const now = Date.now();
             // Additive optional {sid, api}: new reading vs redraw (see the
             // status-line observations section). The body stays tiny.
@@ -12468,6 +13160,38 @@ function startServer(port, host, opts) {
           }
           res.writeHead(err ? 400 : 200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify(err ? { ok: false, error: 'bad body' } : { ok: true, accepted }));
+        });
+        return;
+      }
+      if (route === '/api/accounts/label' || route === '/api/accounts/forget') {
+        // Claude accounts (2.7): a user label for an account, or forget its
+        // saved reading + label + display fields. The timeline (what the spend
+        // split is built from) is kept — forgetting is not rewriting history.
+        if (!allowMutation(req, res)) return;
+        readJsonBody(req, 2048, (err, body) => {
+          const send = (code, obj) => {
+            res.writeHead(code, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(obj));
+          };
+          if (err || !body || typeof body !== 'object') return send(400, { ok: false, error: 'bad body' });
+          loadAccountsIfNeeded();
+          const key = body.key;
+          const r = typeof key === 'string' && ACCOUNT_KEY_RE.test(key) ? accountsState.accounts[key] : null;
+          if (!r) return send(400, { ok: false, error: 'unknown account' });
+          if (route.endsWith('/label')) {
+            if (body.label != null && typeof body.label !== 'string') return send(400, { ok: false, error: 'label must be text' });
+            const label = cleanAccountLabel(body.label || '');
+            if (label) r.label = label; else delete r.label;
+          } else {
+            for (const fld of ['label', 'meters', 'name', 'email', 'org', 'plan', 'planFromLogin']) delete r[fld];
+            // The signed-in account's display fields come back with the next
+            // look at Claude Code's config; let that happen at once.
+            accountsState.identSig = null;
+          }
+          accountsState.dirty = true;
+          persistAccounts(true);
+          summaryMemo.at = 0;
+          send(200, { ok: true, accounts: claudeAccountsForPayload() });
         });
         return;
       }
@@ -12997,6 +13721,20 @@ function startServer(port, host, opts) {
     // is the gate, which also lets the Linux suites assert it).
     refreshLegacyTrayScript(port);
     warnBrokenIntegrations();
+    // Claude accounts (2.7): this process owns accounts.json from here on.
+    // The first look at the signed-in account comes BEFORE the meters
+    // restore, so a reading saved for another login is not restored as this
+    // one's. A 30 s timer keeps switch times sharp with no dashboard open.
+    accountsOwner = true;
+    try {
+      pollClaudeAccount(true);
+      persistAccounts(true);
+      if (!accountsTimer) {
+        process.on('exit', () => { try { persistAccounts(true); } catch (_) {} });
+        accountsTimer = setInterval(() => { try { pollClaudeAccount(false); persistAccounts(false); } catch (_) {} }, ACCOUNT_TIMER_MS);
+        if (accountsTimer.unref) accountsTimer.unref();
+      }
+    } catch (e) { console.warn('[burnglass] Claude accounts: ' + e.message); }
     // The last good account-meter reading (and any 429 backoff) from before
     // this restart — or the file's removal when the meters are off. Only the
     // port owner does this, after the migration settled the home.
@@ -14597,4 +15335,5 @@ module.exports = {
   normalizeCodexUsage, codexWindowIsWeekly, parseContinueFile,
   sealHistory, aapiBilledRecords, aapiEstimateRecords, aapiCentsToUsd, aapiEstimateCost, validAapiStore, API_SOURCE,
   compactAapiStore, anthropicApiCoverage, mergeDayRecord, buildSummary,
+  identityFromOauthAccount, maskEmail, accountSplitBucket, addAccountSplit, cleanCellAccounts,
 };
