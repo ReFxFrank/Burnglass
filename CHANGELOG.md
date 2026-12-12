@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (v2.7.0) — Several Claude accounts
+## v2.7.0 — Several Claude accounts
 
 - **Two Claude accounts, one Claude Code.** If you switch accounts with `/logout` and
   `/login`, Burnglass now notices which account is signed in (read-only, from the account
