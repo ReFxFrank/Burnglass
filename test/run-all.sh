@@ -12,7 +12,7 @@ export CODEX_DIR="${CODEX_DIR:-$NOAGENT/codex}"
 export GEMINI_DIR="${GEMINI_DIR:-$NOAGENT/gemini}" ANTIGRAVITY_DIR="${ANTIGRAVITY_DIR:-$NOAGENT/antigravity}"
 export CONTINUE_DIR="${CONTINUE_DIR:-$NOAGENT/continue}" CLINE_DIR="${CLINE_DIR:-$NOAGENT/cline}" ROO_DIR="${ROO_DIR:-$NOAGENT/roo}"
 FAILED=0
-for t in meters meters-observe refresh-claude-limits-ultra pricing refresh-anthropic refresh-openai refresh-deepseek-glm-kimi currency codex-usage refresh-codex-logs discord discord-presence effort-echo history statusline analytics model-families meters-polling alerts heatmap reach agents antigravity refresh-google budget comparison export projection tray meters-recheck meters-cache plan-value cache-savings speed-spend summary-cli startup meshy custom-sources reprice transcript-format phone-access agent-state migration web-notices packaging strip-heal; do
+for t in meters meters-observe refresh-claude-limits-ultra pricing refresh-anthropic refresh-openai refresh-deepseek-glm-kimi currency codex-usage refresh-codex-logs discord discord-presence effort-echo history statusline analytics model-families meters-polling alerts heatmap reach agents antigravity refresh-google budget comparison export projection tray meters-recheck meters-cache plan-value cache-savings speed-spend summary-cli startup meshy anthropic-api custom-sources reprice transcript-format phone-access agent-state migration web-notices packaging strip-heal; do
   echo "=== $t ==="
   if ! bash "$DIR/$t.test.sh"; then
     FAILED=1

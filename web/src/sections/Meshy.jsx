@@ -85,7 +85,12 @@ const plural = (n, one, many) => (n === 1 ? one : (many || one + 's'));
 //   hasKey     → "Replace key" wording (+ Remove when allowRemove)
 //   onDone     → after a successful save/remove
 //   onCancel   → shows a Cancel button
-export function MeshyKeyForm({ hasKey, onDone, onCancel, allowRemove = true, autoFocus = false, className }) {
+//   endpoint / name / hint → reused for another pasted key (the Anthropic Admin
+//              API key posts to /api/anthropic-api/key the same way)
+//   check(k)   → optional warning text for a key that doesn't look right
+//              (shown, never blocking — the provider decides)
+export function MeshyKeyForm({ hasKey, onDone, onCancel, allowRemove = true, autoFocus = false, className,
+  endpoint = '/api/meshy/enable', name = 'Meshy API key', hint = 'msy_…', check }) {
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(null); // 'save' | 'remove' | null
   const [err, setErr] = useState(null);
@@ -94,10 +99,10 @@ export function MeshyKeyForm({ hasKey, onDone, onCancel, allowRemove = true, aut
   async function send(value, kind) {
     setBusy(kind); setErr(null);
     try {
-      await postJson('/api/meshy/enable', { key: value });
+      const r = await postJson(endpoint, { key: value });
       setKey(''); // never keep the secret around longer than the request
       setBusy(null);
-      if (onDone) onDone(kind);
+      if (onDone) onDone(kind, r || {});
       return;
     } catch (e) {
       setKey(''); // a failed save still drops the secret; the user re-pastes
@@ -109,7 +114,7 @@ export function MeshyKeyForm({ hasKey, onDone, onCancel, allowRemove = true, aut
 
   return (
     <div className={cx('meshy-kf', className)}>
-      <label className="sr" htmlFor={id}>{hasKey ? 'New Meshy API key' : 'Meshy API key'}</label>
+      <label className="sr" htmlFor={id}>{hasKey ? 'New ' + name : name}</label>
       <div className="meshy-kf-row">
         <Input
           id={id}
@@ -118,7 +123,7 @@ export function MeshyKeyForm({ hasKey, onDone, onCancel, allowRemove = true, aut
           autoComplete="off"
           spellCheck={false}
           autoFocus={autoFocus}
-          placeholder={hasKey ? 'paste a new key · msy_…' : 'paste your key · msy_…'}
+          placeholder={(hasKey ? 'paste a new key · ' : 'paste your key · ') + hint}
           value={key}
           disabled={!!busy}
           onChange={(e) => { setKey(e.target.value); setErr(null); }}
@@ -137,6 +142,8 @@ export function MeshyKeyForm({ hasKey, onDone, onCancel, allowRemove = true, aut
         ) : null}
         {onCancel ? <Btn variant="ghost" size="sm" disabled={!!busy} onClick={onCancel}>Cancel</Btn> : null}
       </div>
+      {!err && check && key.trim() && check(key.trim())
+        ? <div className="meshy-kf-err" role="status"><Icon name="alert" size={12} />{check(key.trim())}</div> : null}
       {err ? <div className="meshy-kf-err" role="alert"><Icon name="alert" size={12} />Couldn’t save the key: {err}</div> : null}
     </div>
   );

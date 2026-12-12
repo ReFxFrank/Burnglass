@@ -219,7 +219,27 @@ export const SOURCE_LABELS = {
   cline: 'Cline',
   roo: 'Roo Code',
   antigravity: 'Antigravity',
+  'anthropic-api': 'Anthropic API',
 };
+// The Anthropic API source (opt-in, Admin key): billed figures + list-price
+// estimates for the hours Anthropic hasn't billed yet.
+export const API_SOURCE = 'anthropic-api';
+export const API_EST_TITLE = 'Recent hours priced at list price until Anthropic bills them';
+// What payload.anthropicApi.excluded left out over its window (last 30 days):
+//   cc       Claude Code usage on the org (this PC's logs already count it)
+//   other    billed usage that can't be attributed (no product label…)
+//   withheld hourly estimates waiting for the billed figure (keys Claude Code
+//            used, keyless use, keys not billed yet)
+export function apiExcluded(api) {
+  const ex = api && api.excluded;
+  const c = (o) => (o && typeof o.cost === 'number' ? o.cost : 0);
+  if (!ex) return { cc: 0, other: 0, withheld: 0, any: false };
+  const cc = c(ex.billed && ex.billed.claudeCode);
+  const other = c(ex.billed && ex.billed.unattributed);
+  const e = ex.estimate || {};
+  const withheld = c(e.claudeCodeKey) + c(e.noKey) + c(e.unknownKey);
+  return { cc, other, withheld, any: cc > 0 || other > 0 || withheld > 0, includeClaudeCode: !!ex.includeClaudeCode };
+}
 // Live-state provider → the word the status line uses.
 export function providerWord(p) {
   return p === 'codex' ? 'Codex' : p === 'antigravity' ? 'Antigravity' : 'Claude';

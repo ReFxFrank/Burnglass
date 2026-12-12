@@ -36,7 +36,7 @@ history is archived under, so treat it as permanent**. Change the visible text w
 `label` instead.
 
 - Built-in names are reserved: `cli`, `claude`, `codex`, `gemini`, `cline`, `continue`,
-  `roo` and `mixed`.
+  `roo`, `anthropic-api` and `mixed`.
 - You can have up to 8 custom sources.
 - An invalid row (bad or reserved name, a duplicate, a missing path) is dropped, with a
   one-time warning in the server log saying why.

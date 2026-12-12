@@ -13,7 +13,7 @@ Guides and reference for Burnglass (formerly Pulse), the local usage dashboard f
 | [Discord Rich Presence](discord.md) | Setup, the image slots, live Claude states, hosting animated GIFs, the Clawd gallery. |
 | [Windows guide](windows.md) | Installer, portable exe, `--install`, updates, start with Windows, the tray icon and its diagnostics, Burnglass Strip. |
 | [Custom sources](custom-sources.md) | Bring your own agent: config, the record schema, rotation and dedup. |
-| [How it works](how-it-works.md) | Parsing, pricing and accuracy, reasoning effort, live state, 5-hour blocks, history, what Burnglass can and can't see, Meshy. |
+| [How it works](how-it-works.md) | Parsing, pricing and accuracy, reasoning effort, live state, 5-hour blocks, history, what Burnglass can and can't see, Anthropic API usage, Meshy. |
 | [Privacy & security](privacy-security.md) | What's read, what's written, every network call, tokens and keys, request hardening. |
 | [HTTP API](api.md) | Every route, the export formats, the summary payload and the request rules. |
 | [Upgrading from Pulse](upgrading-from-pulse.md) | What the v2.0 rename changes and what it keeps. |

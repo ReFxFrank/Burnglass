@@ -101,6 +101,17 @@ Each image value is an art-asset key of the Discord application or an `https://`
 | `meshy` | off | Track Meshy 3D credits. |
 | `meshyApiKey` | unset | Your Meshy API key. Best set from the dashboard, which sends it in a request body; the dashboard never shows it back. |
 
+### Anthropic API usage
+
+Your Console organization's API usage as its own source, *Anthropic API* (see
+[How it works](how-it-works.md#anthropic-api-usage)).
+
+| Key | Default | Effect |
+| --- | --- | --- |
+| `anthropicApi` | off | Read the organization's usage and cost reports. Needs `anthropicAdminKey`. |
+| `anthropicAdminKey` | unset | An **Admin API key** (`sk-ant-admin01-…`, created by an organization admin under Settings → Admin keys). Best set from the dashboard (**System → Integrations → Anthropic API usage**), which sends it in a request body; the dashboard never shows it back. |
+| `anthropicApiIncludeClaudeCode` | off | `true` counts everything the organization reports, Claude Code included. Only for an organization whose Claude Code usage never runs on this PC; otherwise it is counted twice. |
+
 ### Windows companions
 
 See the [Windows guide](windows.md).
@@ -207,6 +218,7 @@ suites; they are listed in `CLAUDE.md`.
 | `meters-cache.json` | The last good account-meter reading (percentages and reset times, never a token). Deleted when you turn meters off. |
 | `fx-rates.json` | The last ECB exchange rates, written only while a non-USD currency uses them. |
 | `meshy.json` | Meshy task history (credits and task types, never your prompts). |
+| `anthropic-api.json` | Anthropic API usage by hour, model and key id (billed rows and recent estimates, never the key). Deleted when you turn it off or change the key. |
 | `modes.jsonl` | Effort levels logged by the optional hook. |
 | `discord-presence.json` | The Discord elapsed-timer start, so updates and quick restarts don't reset it. |
 | `tray.ps1` · `tray-error.log` | The tray icon's script and its own output (Windows). |

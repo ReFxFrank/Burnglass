@@ -10,6 +10,8 @@
 //               history{enabled,archivedDays}, meters{enabled,status,fetchedAt},
 //               discord{enabled,status,error,images{…6 slots}}, agentState,
 //               meshy{enabled,hasKey,status,fetchedAt}, tray/strip/startup{supported,enabled[,path]},
+//               anthropicApi{supported,reason?,enabled,hasKey,keyLooksAdmin,status,fetchedAt,
+//                 billedThrough,estimatedFrom,error,estimateError,excluded{…},includeClaudeCode},
 //               currency{code,rate,prefix,digits,source,asOf,status,requested,supported[],ecb?,typedRate?},
 //               phone{supported,reason?,enabled,status,port,error,lastSeen,addresses[],codeId?}
 //   gfx        { mode, lite, set } → Graphics <Seg>
@@ -23,6 +25,7 @@
 // /api/health until the version changes → reload), /api/meters/enable|disable,
 // /api/discord/enable|disable, /api/discord/images (JSON body, ONLY the edited
 // slots), /api/meshy/enable|disable (+ key in the BODY via MeshyKeyForm),
+// /api/anthropic-api/enable|disable + /api/anthropic-api/key (Admin key in the BODY, MeshyKeyForm),
 // /api/tray/…, /api/strip/…, /api/startup/enable|disable,
 // /api/currency/set?code[&rate] (then lib.requestRefresh → a fresh payload),
 // /api/phone/enable|disable|pairing|reset (replies carry phone{…} + pairing
@@ -34,7 +37,7 @@ import { Icon } from '../icons.jsx';
 import {
   BRAND, FORMER_BRAND, STRIP_EXE_NAME, exeName, launchInfo, homePath, BP, ago, clockTime, dur, hm, postJson, useLogs, useMedia,
   setDisplayCurrency, requestRefresh,
-  providerWord,
+  providerWord, money, formatReset, apiExcluded,
 } from '../lib.js';
 import { integrationRows } from '../notices.js';
 import { MeshyKeyForm } from './Meshy.jsx';
@@ -461,6 +464,7 @@ function Integrations({ data, notify, thresholds, ovr }) {
   const [busy, setBusy] = useState(null);
   const [note, setNote] = useState(null); // { at, text, tone }
   const [keyForm, setKeyForm] = useState(false);
+  const [apiKeyForm, setApiKeyForm] = useState(false);
   // Phone access: the pairing code lives only in this component's state (it
   // comes from the enable / pairing / reset replies, never from the payload).
   const [pairing, setPairing] = useState(null);
@@ -474,6 +478,7 @@ function Integrations({ data, notify, thresholds, ovr }) {
   const meters = data.meters || {};
   const discord = data.discord || {};
   const meshy = data.meshy;
+  const aapi = data.anthropicApi; // absent from a server without the Anthropic API source
   const startup = data.startup || {};
   const tray = data.tray || {};
   const strip = data.strip || {};
@@ -502,6 +507,7 @@ function Integrations({ data, notify, thresholds, ovr }) {
     meters: !!meters.enabled,
     discord: !!discord.enabled,
     meshy: !!(meshy && meshy.enabled),
+    'anthropic-api': !!(aapi && aapi.enabled),
     startup: !!startup.enabled,
     tray: !!tray.enabled,
     strip: !!strip.enabled,
@@ -561,6 +567,15 @@ function Integrations({ data, notify, thresholds, ovr }) {
     setBusy(null);
   }
 
+  async function removeApiKey() {
+    setBusy('aapi-key'); setNote(null);
+    try {
+      await postJson('/api/anthropic-api/key', { key: '' }); // body, never a URL
+      setNote({ at: 'anthropic-api', text: 'Key removed, and the stored API rows with it. Add a key to read the usage again.', tone: '' });
+    } catch (e) { setNote({ at: 'anthropic-api', text: 'Couldn’t remove the key: ' + e.message, tone: 'crit' }); }
+    setBusy(null);
+  }
+
   // ---- status words ----
   const metersStat = !on('meters') ? <Stat>Off</Stat>
     : meters.status === 'ok' ? <Stat tone="good">Live{meters.fetchedAt ? ' · ' + ago(meters.fetchedAt) : ''}</Stat>
@@ -581,6 +596,38 @@ function Integrations({ data, notify, thresholds, ovr }) {
         : meshy.status === 'stale' && meshy.fetchedAt ? <Stat tone="warn" title={meshy.error || undefined}>Stale</Stat>
           : meshy.status === 'ok' ? <Stat tone="good">Key set</Stat>
             : <Stat tone="idle">Reading…</Stat>;
+  const aapiStat = !aapi ? null
+    : aapi.supported === false ? <Stat tone="warn" title={aapi.reason || undefined}>Unavailable</Stat>
+    : !on('anthropic-api') ? <Stat>Off</Stat>
+    : (!aapi.hasKey || aapi.status === 'missing-key') ? <Stat tone="warn">No key yet</Stat>
+    : aapi.status === 'expired' ? <Stat tone="crit" title={aapi.error || undefined}>Key rejected</Stat>
+    : aapi.status === 'error' ? <Stat tone="crit" title={aapi.error || undefined}>Error</Stat>
+    : aapi.status === 'stale' ? <Stat tone="warn" title={aapi.error || undefined}>Stale</Stat>
+    : aapi.status === 'ok' ? <Stat tone="good">Live{aapi.fetchedAt ? ' · ' + ago(aapi.fetchedAt) : ''}</Stat>
+    : <Stat tone="idle">Reading…</Stat>;
+  const aapiEx = apiExcluded(aapi);
+  const aapiCheck = (k) => (/^sk-ant-admin/.test(k) ? null
+    : 'This doesn’t look like an Admin API key (sk-ant-admin01-…). Only an organization’s Admin key can read its usage.');
+  const aapiDetails = aapi && on('anthropic-api') && aapi.hasKey ? (
+    <span className="hint sys-aapi">
+      {aapi.billedThrough
+        ? <>Billed by Anthropic through <b>{formatReset(aapi.billedThrough)}</b> ({ago(aapi.billedThrough)}){aapi.estimatedFrom
+          ? '; the hours after that are list-price estimates (marked est) until the billed figure arrives' : ''}. </>
+        : aapi.status === 'ok' ? <>No billed usage reported yet. </> : null}
+      {aapiEx.includeClaudeCode
+        ? <>Counting everything the organization reports, Claude Code included (anthropicApiIncludeClaudeCode). </>
+        : aapiEx.any ? (
+          <>Left out over the last 30 days so nothing is counted twice:{' '}
+            {[aapiEx.cc > 0 ? <span key="cc"><b>{money(aapiEx.cc)}</b> of Claude Code usage (this PC’s logs already count it)</span> : null,
+              aapiEx.other > 0 ? <span key="o"><b>{money(aapiEx.other)}</b> Anthropic couldn’t attribute to a product</span> : null,
+              aapiEx.withheld > 0 ? <span key="w"><b>{money(aapiEx.withheld)}</b> of recent hours from keys Claude Code may use, shown once billed</span> : null]
+              .filter(Boolean).reduce((a, x, i) => (i ? [...a, '; ', x] : [x]), [])}.{' '}
+          </>
+        ) : null}
+      {(aapi.status === 'expired' || aapi.status === 'error' || aapi.status === 'stale') && aapi.error ? <><b>{aapi.error}</b> </> : null}
+      {aapi.estimateError ? <>Estimates: {aapi.estimateError}. </> : null}
+    </span>
+  ) : null;
   const onOff = (k) => (on(k) ? <Stat tone="good">On</Stat> : <Stat>Off</Stat>);
   const phoneStat = !phone ? null
     : phoneUnsupported ? <Stat tone="warn" title={phone.reason || undefined}>Unavailable</Stat>
@@ -732,6 +779,70 @@ function Integrations({ data, notify, thresholds, ovr }) {
           >
             Balance and per-task credits from api.meshy.ai with a key you paste. Kept in {homePath(data, 'config.json')} and never
             logged or shown back.
+          </ToggleRow>
+        ) : null}
+
+        {aapi && aapi.supported === false ? (
+          <ToggleRow title="Anthropic API usage" on={false} status={aapiStat} disabled onToggle={() => {}}>
+            {aapi.reason || `Anthropic API usage isn’t available while ${BRAND} runs on its old data folder.`}
+          </ToggleRow>
+        ) : aapi ? (
+          <ToggleRow
+            title="Anthropic API usage"
+            on={on('anthropic-api')}
+            status={aapiStat}
+            busy={busy === 'anthropic-api'}
+            note={noteFor('anthropic-api')}
+            onToggle={(next) => {
+              if (!next) setApiKeyForm(false);
+              toggle('anthropic-api', next, (n) => (n
+                ? (aapi.hasKey
+                  ? 'Anthropic API usage on. The first read can take a minute; it then appears as its own source.'
+                  : 'On. Add an Admin API key and ' + BRAND + ' starts reading the organization’s usage.')
+                : 'Off. ' + BRAND + ' stops calling the Admin API and deletes its stored API rows; your key stays in ' + homePath(data, 'config.json') + ' until you remove it.'),
+              'Anthropic API toggle failed: ');
+            }}
+            extra={on('anthropic-api') ? (
+              <>
+                {apiKeyForm ? (
+                  <MeshyKeyForm
+                    className="sys-kf"
+                    endpoint="/api/anthropic-api/key"
+                    name="Anthropic Admin API key"
+                    hint="sk-ant-admin01-…"
+                    check={aapiCheck}
+                    hasKey={!!aapi.hasKey}
+                    allowRemove={false}
+                    autoFocus
+                    onDone={(kind, r) => {
+                      setApiKeyForm(false);
+                      setNote(r && r.warning
+                        ? { at: 'anthropic-api', text: r.warning, tone: 'warn' }
+                        : { at: 'anthropic-api', text: 'Key saved. The usage appears as the Anthropic API source on the next refresh.', tone: 'good' });
+                    }}
+                    onCancel={() => setApiKeyForm(false)}
+                  />
+                ) : aapi.hasKey ? (
+                  <>
+                    <Btn size="sm" icon="key" onClick={() => setApiKeyForm(true)} disabled={busy === 'aapi-key'}>Replace key</Btn>
+                    <Btn size="sm" variant="ghost" onClick={removeApiKey} disabled={busy === 'aapi-key'}>
+                      {busy === 'aapi-key' ? 'Removing…' : 'Remove key'}
+                    </Btn>
+                  </>
+                ) : (
+                  <Btn size="sm" variant="primary" icon="key" onClick={() => setApiKeyForm(true)}>Add key</Btn>
+                )}
+                {aapi.hasKey && aapi.keyLooksAdmin === false && !apiKeyForm
+                  ? <span className="hint sys-aapi">The stored key doesn’t look like an Admin API key (sk-ant-admin01-…).</span> : null}
+                {aapiDetails}
+              </>
+            ) : null}
+          >
+            Your Console organization’s API usage as its own spend source, with an Admin API key you paste (an org admin
+            creates one under Settings → Admin keys; an individual Console account must set up an organization first).
+            Billed figures arrive 4–24 h late; the hours after them are list-price estimates. Claude Code usage on the
+            org is left out, because this PC’s logs already count it. The key is kept in {homePath(data, 'config.json')},
+            sent only to api.anthropic.com and never logged or shown back.
           </ToggleRow>
         ) : null}
 

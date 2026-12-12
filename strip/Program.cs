@@ -683,7 +683,8 @@ sealed class DisplayCurrency
 /// Never throws — any parse trouble yields an empty wrapper.
 static class SummaryTransform
 {
-    private static readonly string[] AgentSources = { "gemini", "cline", "roo", "continue", "antigravity" };
+    // "anthropic-api" = a Console organization's API usage (opt-in): its own card, never folded into Claude.
+    private static readonly string[] AgentSources = { "gemini", "cline", "roo", "continue", "antigravity", "anthropic-api" };
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
     /// The dashboard's categorical source series, DARK values (web/src/styles.css --s1…--s6; the
@@ -708,6 +709,7 @@ static class SummaryTransform
         ["cline"] = "Cline",
         ["roo"] = "Roo Code",
         ["antigravity"] = "Antigravity",
+        ["anthropic-api"] = "Anthropic API",
     };
 
     public static string ToUi(string summaryJson)
@@ -859,7 +861,7 @@ static class SummaryTransform
             if (c30 <= 0) continue;
             var lines = new JsonArray();
             AddSpendLines(lines, src, TodayFor(src), Week7For(src), c30, tokens30.GetValueOrDefault(src), daily, cur);
-            providers.Add(Provider(src, char.ToUpperInvariant(src[0]) + src[1..], lines));
+            providers.Add(Provider(src, src == "anthropic-api" ? "Anthropic API" : char.ToUpperInvariant(src[0]) + src[1..], lines));
         }
 
         var thresholds = new JsonArray();

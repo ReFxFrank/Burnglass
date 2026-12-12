@@ -21,12 +21,18 @@
  *     asset (the Burnglass Strip is refreshed to the server's version).
  *     Opt-out for all of it: --no-update-check.
  *   - api.anthropic.com — Claude account limit meters. Opt-in.
+ *   - api.anthropic.com/v1/organizations/… — a Console organization's API
+ *     usage + billed cost (analytics/usage, analytics/cost) and the hourly
+ *     token report (usage_report/messages). Opt-in TWICE (config
+ *     `anthropicApi: true` AND a stored `anthropicAdminKey`), port owner only.
  *   - chatgpt.com — Codex account token totals (wham/profiles/me) + plan
  *     limits (wham/usage). Opt-in (one consent for both).
  *   - api.meshy.ai — Meshy 3D credit balance + task credit usage. Opt-in
- *     TWICE (config `meshy: true` AND a stored `meshyApiKey`). The API key is
- *     the one credential Burnglass stores: header-only, never logged, never
- *     in a payload, never in a URL, sent to no other host.
+ *     TWICE (config `meshy: true` AND a stored `meshyApiKey`).
+ *   The Meshy API key and the Anthropic Admin API key are the only
+ *   credentials Burnglass stores (both pasted by the user): header-only,
+ *   never logged, never in a payload, never in a URL, each sent to its own
+ *   provider's host and nowhere else.
  *   - the Discord desktop client's LOCAL socket (opt-in; not the network).
  *
  * FROZEN COMPATIBILITY IDENTIFIERS (the product was called Pulse up to v1.34;
@@ -72,6 +78,13 @@ let IS_AFTER_UPDATE = false; // set on the relaunch right after a self-update
 // Claude Code usage, never Codex or the other ingested agents. GLM stays in
 // (it flows through Claude Code itself).
 const AGENT_SOURCES = new Set(['codex', 'gemini', 'cline', 'continue', 'roo', 'antigravity']);
+// A Console organization's API usage, read with an opt-in Admin key (see
+// ANTHROPIC API USAGE). Spend only: never the 5-hour block, the live state,
+// sessions, effort/project breakdowns or the plan value.
+const API_SOURCE = 'anthropic-api';
+// Requests an entry stands for: 1 for a log record; an API row carries its
+// billed request count (0 for an hourly estimate — that report has none).
+function msgsOf(e) { return e.msgs === undefined ? 1 : e.msgs; }
 // Sources whose numbers are self-reported estimates (Continue computes token
 // counts locally rather than reading provider billing). Constant so the "est"
 // badge survives after the live logs are pruned and only the archive remains.
@@ -80,7 +93,7 @@ const KNOWN_ESTIMATE_SOURCES = new Set(['continue']);
 // limits/billing): the fixed agent roster above plus any config-defined custom
 // source (provider 'custom'). Gates the 5h block, selfCheck, and Discord art —
 // the roster alone can't know config-defined names, the provider tag can.
-function nonClaudeEntry(e) { return AGENT_SOURCES.has(e.source) || e.provider === 'custom'; }
+function nonClaudeEntry(e) { return AGENT_SOURCES.has(e.source) || e.provider === 'custom' || e.source === API_SOURCE; }
 // Which live-state provider an entry belongs to: the agents with a live
 // conversation state (Claude Code, Codex, Antigravity), or null for the
 // usage-only sources.
@@ -315,7 +328,7 @@ function writeConfig(patch) {
     // An existing file keeps its mode (written in place, never replaced). A
     // NEW one that carries the user's Meshy key is created user-only; the
     // mode only applies on creation, so a user's own chmod is never undone.
-    fs.writeFileSync(configFilePath(), JSON.stringify(next, null, 2) + '\n', next.meshyApiKey ? { mode: 0o600 } : undefined);
+    fs.writeFileSync(configFilePath(), JSON.stringify(next, null, 2) + '\n', (next.meshyApiKey || next.anthropicAdminKey) ? { mode: 0o600 } : undefined);
     wrote = true;
     configWriteError = null;
   } catch (e) {
@@ -476,6 +489,8 @@ function adoptHome(dir) {
   historyCache = { sig: '', data: null };
   modesCache = { sig: '', bySession: {} };
   meshyStore = null;
+  aapiStoreMemo = { sig: '', store: null, ver: aapiStoreMemo.ver + 1 };
+  aapiEntriesMemo = { sig: '', entries: [], info: null };
   summaryMemo = { at: 0, payload: null };
   statuslineMemo = { at: 0, data: null };
   stripMemo = { at: 0, key: null, path: null };
@@ -1918,7 +1933,8 @@ function rooTaskFiles() { return taskFilesUnder(rooExtensionDirs()); }
 const CUSTOM_SOURCE_NAME_RE = /^[a-z][a-z0-9_-]{0,23}$/;
 // Names that would collide with (or spoof) a built-in source — including
 // 'mixed', the sessions table's multi-source label.
-const CUSTOM_SOURCE_RESERVED = new Set(['cli', 'claude', 'codex', 'gemini', 'cline', 'continue', 'roo', 'antigravity', 'mixed']);
+const CUSTOM_SOURCE_RESERVED = new Set(['cli', 'claude', 'codex', 'gemini', 'cline', 'continue', 'roo', 'antigravity', 'mixed',
+  'anthropic-api', 'anthropic api']);
 const CUSTOM_SOURCES_MAX = 8;
 const customSourceWarned = new Set(); // warn ONCE per dropped row / oversized file
 function customSourcesConfig() {
@@ -2006,7 +2022,9 @@ function customFileKeys(f) {
 // label differs from the raw key (the UI falls back to the key otherwise).
 // Config-derived, so it is identical in filtered and unfiltered builds.
 function sourceMetaForPayload() {
-  const meta = {};
+  // The built-in API source carries its label here too, so a strip or an old
+  // dashboard that doesn't know the key still shows a readable name.
+  const meta = { [API_SOURCE]: { label: 'Anthropic API' } };
   for (const src of customSourcesConfig()) {
     if (src.label !== src.name) meta[src.name] = { label: src.label };
   }
@@ -4065,6 +4083,12 @@ function parseAll() {
     }
   }
 
+  // Anthropic API usage (opt-in): rows from <home>/anthropic-api.json, built
+  // into entries (memoized on the store). Keys are 'aa:…', unique by
+  // construction, so they never meet a log entry in the dedup above.
+  try { for (const e of anthropicApiEntries()) merged.push(e); }
+  catch (err) { console.warn('[burnglass] anthropic api: ' + err.message); }
+
   const agentBits = [];
   if (geminiFiles.length) agentBits.push(`${geminiFiles.length} gemini`);
   if (continueFiles.length) agentBits.push(`${continueFiles.length} continue`);
@@ -4365,6 +4389,8 @@ function aggregate(entries, sessionMeta, desktopTitles, now, modesBySession, ult
   const windowStart = now - 60 * MINUTE_MS;
   let brTokens = 0, brCost = 0, earliest = null;
   for (const e of asc) {
+    // API rows are hour buckets that ended before now — not a live burn.
+    if (e.source === API_SOURCE) continue;
     if (e.ts >= windowStart && e.ts <= now) {
       brTokens += tokensOf(e);
       brCost += e.cost;
@@ -4398,8 +4424,9 @@ function aggregate(entries, sessionMeta, desktopTitles, now, modesBySession, ult
   const week  = { cost: 0, tokens: 0, messages: 0 };
   for (const e of asc) {
     const tk = tokensOf(e);
-    if (e.ts >= midnight) { today.cost += e.cost; today.tokens += tk; today.messages++; }
-    if (e.ts >= sevenDaysAgo) { week.cost += e.cost; week.tokens += tk; week.messages++; }
+    const mc = msgsOf(e);
+    if (e.ts >= midnight) { today.cost += e.cost; today.tokens += tk; today.messages += mc; }
+    if (e.ts >= sevenDaysAgo) { week.cost += e.cost; week.tokens += tk; week.messages += mc; }
   }
 
   // ---- distinct sources / models across all time (stable color assignment) ----
@@ -4487,6 +4514,8 @@ function aggregate(entries, sessionMeta, desktopTitles, now, modesBySession, ult
   // Null-prototype: keyed by record-supplied sessionIds ("__proto__" etc.).
   const sessMap = Object.create(null);
   for (const e of asc) {
+    // API rows have no session — they must not make an "(unknown)" one.
+    if (e.source === API_SOURCE) continue;
     const sid = e.sessionId || '(unknown)';
     let s = sessMap[sid];
     if (!s) {
@@ -4532,7 +4561,7 @@ function aggregate(entries, sessionMeta, desktopTitles, now, modesBySession, ult
     const k = cellKey(e.source, e.model);
     const day = liveCellsByDay[ds] || (liveCellsByDay[ds] = Object.create(null));
     const cell = day[k] || (day[k] = { source: e.source, model: e.model, cost: 0, tokens: 0, messages: 0 });
-    cell.cost += e.cost; cell.tokens += tokensOf(e); cell.messages++;
+    cell.cost += e.cost; cell.tokens += tokensOf(e); cell.messages += msgsOf(e);
     if (e.provider === 'custom') cell.c = 1;
   }
   const totals = { cost: 0, tokens: 0, messages: 0, sessions: Object.keys(sessMap).length, bySource: Object.create(null) };
@@ -4619,6 +4648,8 @@ function aggregate(entries, sessionMeta, desktopTitles, now, modesBySession, ult
   const hmGrid = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => ({ cost: 0, tokens: 0, messages: 0 })));
   let hmMaxCost = 0, hmMaxMsgs = 0;
   for (const e of asc) {
+    // This machine's activity: an org's API traffic (servers, apps) is not.
+    if (e.source === API_SOURCE) continue;
     const d = new Date(e.ts);
     const dow = d.getDay(), hr = d.getHours();
     if (!(dow >= 0 && dow <= 6) || !(hr >= 0 && hr <= 23)) continue; // guard a bad ts (Invalid Date → NaN index)
@@ -4716,9 +4747,24 @@ function buildPeriod(key, label, entries, dayList, allSources, hist, liveDays) {
     const k = cellKey(e.source, e.model);
     const day = liveCells[ds] || (liveCells[ds] = Object.create(null));
     const cell = day[k] || (day[k] = { source: e.source, model: e.model, cost: 0, tokens: 0, messages: 0 });
-    cell.cost += e.cost; cell.tokens += tokensOf(e); cell.messages++;
+    cell.cost += e.cost; cell.tokens += tokensOf(e); cell.messages += msgsOf(e);
     if (e.provider === 'custom') cell.c = 1; // custom identity — see the archive-merge rule
     if (e.sessionId) sess.add(e.sessionId);
+    // Anthropic API rows: spend + the by-model / by-source rollups only. They
+    // carry no session, project or effort, their cost is billed (or a list
+    // estimate) with no per-token economics, and fast mode / usage credits are
+    // a subscription concept — so every breakdown below covers the local logs.
+    const apiRow = e.source === API_SOURCE;
+    if (apiRow) {
+      if (!HIDDEN_MODELS.has(e.model)) {
+        const m = byModel[e.model] || (byModel[e.model] = { cost: 0, tokens: 0, messages: 0, speeds: {}, tiers: {} });
+        m.speeds[e.speed] = (m.speeds[e.speed] || 0) + 1;
+        m.tiers[e.serviceTier] = (m.tiers[e.serviceTier] || 0) + 1;
+      }
+      const s = bySource[e.source] || (bySource[e.source] = { cost: 0, tokens: 0, messages: 0, speeds: {}, tiers: {} });
+      s.speeds[e.speed] = (s.speeds[e.speed] || 0) + 1;
+      continue;
+    }
     const ce = cacheEconomicsForEntry(e);
     cacheSavings.readTokens += ce.read;
     cacheSavings.saved += ce.saved;
@@ -5051,6 +5097,11 @@ function indexCells(rows) {
 function pickCell(a, b) {
   if (!a) return b;
   if (!b) return a;
+  // Anthropic API cells are rebuilt from the API store (whole local days, the
+  // current exclusion rules, revised billed figures): wherever the store
+  // still has the day, it is authoritative — a message-count contest could
+  // keep an archived figure that the user has since excluded, or a revised one.
+  if (a.source === API_SOURCE) return a;
   const win = b.messages > a.messages ? b : a;
   if ((a.est || b.est) && !win.est) win.est = 1;
   if ((a.c || b.c) && !win.c) win.c = 1;
@@ -5088,13 +5139,25 @@ function sealHistory(entries) {
   lastSealAt = now;
   const today = localDateStr(now);
   const byDay = {}, sessByDay = {};
+  // Anthropic API rows are sealed only for local days the BILLED figure covers
+  // completely: an hourly estimate never reaches the archive.
+  const apiThrough = anthropicApiBilledThrough();
+  const apiSealable = Object.create(null);
   for (const e of entries) {
     const ds = localDateStr(e.ts);
     if (ds >= today) continue; // never seal today (still accumulating)
+    if (e.source === API_SOURCE) {
+      if (e.estimate || apiThrough == null) continue;
+      if (apiSealable[ds] === undefined) {
+        const [y, m, d] = ds.split('-').map(Number);
+        apiSealable[ds] = new Date(y, m - 1, d + 1).getTime() <= apiThrough;
+      }
+      if (!apiSealable[ds]) continue;
+    }
     const key = cellKey(e.source, e.model);
     const d = byDay[ds] || (byDay[ds] = Object.create(null));
     const cell = d[key] || (d[key] = { source: e.source, model: e.model, cost: 0, tokens: 0, messages: 0 });
-    cell.cost += e.cost; cell.tokens += tokensOf(e); cell.messages++;
+    cell.cost += e.cost; cell.tokens += tokensOf(e); cell.messages += msgsOf(e);
     // Persist identity marks: est so the badge survives archive-only retention,
     // c so the merge paths can retire renamed-away custom identities.
     if (e.estimate) cell.est = 1;
@@ -5420,6 +5483,11 @@ function buildSummary(sourceFilter, opts) {
   // credit→dollar rate. Account-level like the meters, so it is NOT rescoped
   // by ?sources= — it has no per-source detail to filter.
   payload.meshy = meshyForPayload(background);
+  // Anthropic API usage (opt-in, Admin key): its rows are already in the
+  // periods as source 'anthropic-api'; this block is the integration's state —
+  // billed-through time, estimate window and what was left out to avoid
+  // counting Claude Code twice. Never the key (`hasKey` only).
+  payload.anthropicApi = anthropicApiForPayload(background);
   // Limit alerts: which windows are at/above a warning threshold right now.
   // Stateless — the dashboard de-dups notifications per reset cycle client-side.
   payload.alerts = computeAlerts(payload.meters, payload.codexMeters);
@@ -5641,7 +5709,10 @@ function computePlanValue(periods, now) {
   const { cost, label, currency, amount } = planConfig();
   const list = periods || [];
   const last30 = list.find((p) => p.key === 'last30');
-  const spend30 = last30 ? last30.cost : 0;
+  // Anthropic API usage is billed to the Console organization, not paid by
+  // the subscription — it stays out of "is the plan paying for itself".
+  const apiOf = (p) => (p && p.bySource && p.bySource[API_SOURCE] ? p.bySource[API_SOURCE].cost : 0);
+  const spend30 = last30 ? last30.cost - apiOf(last30) : 0;
   // The CURRENT calendar month is only partly spent, but it is divided by a
   // FULL month of plan cost — so on the 2nd of the month a perfectly healthy
   // month reads as "the plan isn't paying for itself". Flag it (and say how far
@@ -5665,7 +5736,8 @@ function computePlanValue(periods, now) {
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)) // periods are newest-first; the chart wants oldest-first
     .slice(-PLAN_MONTHS)
     .map((p) => {
-      const m = { key: p.key, spend: p.cost, multiplier: cost ? p.cost / cost : null, fastCredits: fastOf(p) };
+      const spend = p.cost - apiOf(p);
+      const m = { key: p.key, spend, multiplier: cost ? spend / cost : null, fastCredits: fastOf(p) };
       if (p.key === curKey) { m.partial = true; m.elapsedFraction = elapsedFraction; }
       return m;
     });
@@ -5678,6 +5750,8 @@ function computePlanValue(periods, now) {
     months,
     // Additive (USD, live days): the Claude fast-mode part of spend30.
     fastCredits30: fastOf(last30),
+    // Additive (USD): the Anthropic API spend left out of spend30.
+    apiExcluded30: apiOf(last30),
     // Additive: the price as the user entered it (cost stays USD).
     currency: cost ? currency : null,
     amount: cost ? amount : null,
@@ -8170,6 +8244,677 @@ function meshyForPayload(background) {
     fetchedAt: meshyState.fetchedAt,
     error: meshyState.error,
   };
+}
+
+// ---------------------------------------------------------------------------
+// ANTHROPIC API USAGE (opt-in, Admin-key authenticated)
+//
+// Usage of a Claude Console ORGANIZATION (API keys, Workbench, batches, managed
+// agents…) as one more spend source, 'anthropic-api'. Nothing on disk logs it,
+// so — like Meshy — it is read from an authenticated API, with TWO consents:
+// `anthropicApi: true` AND a stored `anthropicAdminKey` (an Admin API key,
+// sk-ant-admin01-…, that only an org admin can create; individual Console
+// accounts must set up an organization first, and Team-plan orgs have none).
+//
+// TWO FEEDS, NEVER BOTH FOR ONE HOUR:
+//   billed   — GET /v1/organizations/analytics/usage + /cost (beta header
+//              analytics-usage-cost-2026-08-24), hourly buckets grouped by
+//              product × model × api_key_id. `cost.amount` (post-discount,
+//              pre-credit, CENTS as a decimal string) is taken verbatim → USD.
+//              Complete only up to `data_refreshed_at` (4–24 h behind); later
+//              hours are dropped and fetched again next time.
+//   estimate — the hours AFTER that from the legacy hourly token report
+//              GET /v1/organizations/usage_report/messages (~30 min lag,
+//              tokens only), priced at LIST price through priceFor and flagged
+//              `estimate`. A billed refresh that covers an hour deletes its
+//              estimate rows, so an hour is billed or estimated, never both.
+//
+// NO DOUBLE COUNTING WITH CLAUDE CODE. Claude Code on this PC is already
+// counted from its local transcripts, and the org report contains the same
+// calls when Claude Code runs on this org. Billed rows carry a `product`:
+// claude_code / cowork / chat_cowork_unified (and cc_*) are left out, and so
+// is every row Burnglass can't attribute (no product label with a model,
+// "other", a value it doesn't know) — the user chose "err toward not counting".
+// The legacy report has NO product, so an estimate row counts only when its
+// API key is PROVEN clean by the billed data (the key had API-product usage
+// and never any Claude Code or unattributed usage); keyless rows (Console
+// sign-in, Workbench) and keys the billed data hasn't seen yet are withheld
+// until the billed figure covers them. Everything left out is reported in
+// payload.anthropicApi.excluded so the UI can say so. Config
+// `anthropicApiIncludeClaudeCode: true` (Claude Code on this org runs only on
+// OTHER machines) turns every exclusion off.
+//
+// THE KEY: set through a POST body, stored in config.json (0600 on
+// creation), never logged, never in a payload (`hasKey` only), never in a
+// URL, sent in `x-api-key` ONLY to the Anthropic API base, and requests here
+// never follow a redirect (redirects: 0). Only the port owner fetches and
+// writes <home>/anthropic-api.json (rows only — no key, nothing derived from
+// it). Refused while the live home IS the legacy ~/.pulse (rule 3b: the key
+// would be copied by the next migration and could never be scrubbed there).
+// ---------------------------------------------------------------------------
+const ANTHROPIC_ADMIN_BASE = String(envv('ANTHROPIC_ADMIN_API') || 'https://api.anthropic.com').replace(/\/+$/, '');
+const ANTHROPIC_API_VERSION = '2026-10-21';
+const ANTHROPIC_ANALYTICS_BETA = 'analytics-usage-cost-2026-08-24';
+function aapiEnvMs(name, dflt) {
+  const v = parseInt(envv(name), 10);
+  return isFinite(v) && v >= 0 ? v : dflt; // explicit 0 honoured (test hook)
+}
+// Billed data refreshes about every 4 h upstream: polling hourly gains
+// nothing faster. The estimate feed lags ~30 min.
+const AAPI_BILLED_MS = aapiEnvMs('ANTHROPIC_ADMIN_BILLED_MS', 60 * 60 * 1000);
+const AAPI_ESTIMATE_MS = aapiEnvMs('ANTHROPIC_ADMIN_ESTIMATE_MS', 15 * 60 * 1000);
+const AAPI_ERR_MS = 10 * 60 * 1000;
+const AAPI_429_MAX_MS = 60 * 60 * 1000;
+// Pause between two requests of one refresh (the analytics API's documented
+// default is 60 requests per minute per ORGANIZATION, shared with whatever
+// else reads it). Test hook: 0.
+const AAPI_PACE_MS = aapiEnvMs('ANTHROPIC_ADMIN_PACE_MS', 1100);
+const AAPI_BACKFILL_DAYS = 90;   // first enable reads this far back
+const AAPI_RETAIN_DAYS = 100;    // the store keeps this many local days; the archive keeps older ones
+const AAPI_REVISE_MS = 24 * 60 * 60 * 1000; // re-read the current month this often (values are revised)
+const AAPI_RECENT_MS = 48 * HOUR_MS;        // every billed refresh re-reads this much before the last cutoff
+const AAPI_SPAN_MS = 30 * 24 * HOUR_MS;     // per request (the API caps a range at 31 days)
+const AAPI_EST_MAX_HOURS = 168;             // estimate window cap (one legacy page of 1h buckets)
+const AAPI_MAX_PAGES = 60;                  // per request series — a hard politeness ceiling
+const AAPI_STORE_MAX_BYTES = 16 * 1024 * 1024;
+const AAPI_ANALYTICS_FLOOR = Date.UTC(2026, 0, 1); // starting_at may not be earlier
+const AAPI_USER_AGENT = 'Burnglass/' + PULSE_VERSION + ' (https://github.com/ReFxFrank/Burnglass)';
+// Products that may also be in THIS PC's local logs (Claude Code transcripts,
+// incl. Desktop / Cowork sessions) — left out unless the user opts in.
+const AAPI_LOCAL_PRODUCTS = new Set(['claude_code', 'cowork', 'chat_cowork_unified']);
+// Products no local log ever holds — counted.
+const AAPI_API_PRODUCTS = new Set(['messages_api', 'message_batches_api', 'claude_console', 'managed_agents_api',
+  'chat', 'office_agent', 'claude_in_chrome', 'claude_design', 'claude_tag']);
+// Labels for rows that carry no model (cost_type of a model-less cost row).
+const AAPI_NOMODEL_LABELS = { code_execution: 'code-execution', web_search: 'web-search', session_usage: 'agent-sessions' };
+const AAPI_ID_RE = /^[A-Za-z0-9._:@/[\]+-]{1,100}$/;
+const AAPI_PRODUCT_RE = /^[a-z0-9_]{1,48}$/;
+
+const aapiState = {
+  status: 'idle',      // idle | ok | stale | error | expired | disabled | missing-key | unavailable
+  fetchedAt: null,     // last refresh attempt that answered
+  lastGoodAt: null,    // last fully successful billed refresh
+  error: null,
+  estimateError: null, // the estimate feed's own trouble (billed may still be fine)
+  nextBilledAt: 0,
+  nextEstimateAt: 0,
+  badKeyHash: null,    // fingerprint of a rejected key — NEVER the key
+};
+let aapiInFlight = false;
+let aapi429Streak = 0;
+// Only the process that owns the port fetches and writes the store (set in
+// the listen callback); short-lived commands (--summary) only read it.
+let anthropicApiOwner = false;
+
+function anthropicApiEnabled() { return readConfig().anthropicApi === true; }
+function anthropicApiConfiguredKey() {
+  const k = readConfig().anthropicAdminKey;
+  return typeof k === 'string' && k.trim() ? k.trim() : null;
+}
+function anthropicApiKey() {
+  const k = anthropicApiConfiguredKey();
+  return k && HEADER_SAFE.test(k) ? k : null;
+}
+function anthropicApiIncludeClaudeCode() { return readConfig().anthropicApiIncludeClaudeCode === true; }
+// The same three reasons as phone access: a live home that IS ~/.pulse.
+function anthropicApiLegacyHomeReason() {
+  if (!sameEntry(appHome(), legacyHomePath())) return null;
+  const head = 'Burnglass is using its old Pulse data folder (' + homeLabel() + '), where Anthropic API usage never stores an Admin key. ';
+  if (explicitHome()) return head + 'Point BURNGLASS_HOME at another folder to use it.';
+  if ((homeMigration && homeMigration.status === 'failed') || homeMigrationPending()) {
+    return head + 'It becomes available once the move to ~/.burnglass succeeds (Burnglass retries it at its next start).';
+  }
+  return 'Burnglass’s data folder ~/.burnglass and the old Pulse folder ~/.pulse are the same folder here (one is a link ' +
+    'to the other), and Anthropic API usage never stores an Admin key in the old folder. Make ~/.burnglass a separate folder to use it.';
+}
+
+// ---- the store (<home>/anthropic-api.json) ----
+// { v:1, billedFrom, billedThrough, dataRefreshedAt, revisedAt, estFrom, estTo,
+//   billed: [{h,p,m,nm?,k,i,o,cr,w5,w1,ws,rq,c}], est: [{h,m,k,t,s,g,x,i,o,cr,w5,w1,ws}] }
+// h = UTC hour start (ms), p = product, m = model (or a label when nm = 1),
+// k = api_key_id, c = billed USD, rq = requests. No key, nothing derived from one.
+function anthropicApiStorePath() {
+  return sameEntry(appHome(), legacyHomePath()) ? null : path.join(appHome(), 'anthropic-api.json');
+}
+function emptyAapiStore() {
+  return { v: 1, billedFrom: null, billedThrough: null, dataRefreshedAt: null, revisedAt: 0, estFrom: null, estTo: null, billed: [], est: [] };
+}
+let aapiStoreMemo = { sig: '', store: null, ver: 0 };
+const aapiNum = (v) => { const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v; return typeof n === 'number' && isFinite(n) && n >= 0 ? n : 0; };
+const aapiTs = (v) => (typeof v === 'number' && isFinite(v) && v > 0 ? v : null);
+function aapiId(v) { return typeof v === 'string' && AAPI_ID_RE.test(v) ? v : null; }
+function aapiProduct(v) {
+  if (v === null || v === undefined) return null;
+  return typeof v === 'string' && AAPI_PRODUCT_RE.test(v) ? v : 'invalid';
+}
+function aapiTokens(r) {
+  return { i: aapiNum(r.i), o: aapiNum(r.o), cr: aapiNum(r.cr), w5: aapiNum(r.w5), w1: aapiNum(r.w1), ws: aapiNum(r.ws) };
+}
+// Re-validates every field: the file is ours, but a hand edit or a torn
+// write must never put a non-number into a cost total.
+function validAapiStore(j) {
+  const s = emptyAapiStore();
+  if (!j || typeof j !== 'object' || j.v !== 1) return s;
+  s.billedFrom = aapiTs(j.billedFrom); s.billedThrough = aapiTs(j.billedThrough);
+  s.dataRefreshedAt = aapiTs(j.dataRefreshedAt); s.revisedAt = aapiTs(j.revisedAt) || 0;
+  s.estFrom = aapiTs(j.estFrom); s.estTo = aapiTs(j.estTo);
+  if (Array.isArray(j.billed)) for (const r of j.billed) {
+    if (!r || typeof r !== 'object' || !aapiTs(r.h)) continue;
+    const m = aapiId(r.m);
+    if (!m) continue;
+    const c = typeof r.c === 'number' && isFinite(r.c) ? r.c : 0;
+    s.billed.push({ h: r.h, p: aapiProduct(r.p), m, nm: r.nm === 1 ? 1 : 0, k: aapiId(r.k), ...aapiTokens(r),
+      rq: aapiNum(r.rq), c });
+  }
+  if (Array.isArray(j.est)) for (const r of j.est) {
+    if (!r || typeof r !== 'object' || !aapiTs(r.h)) continue;
+    const m = aapiId(r.m);
+    if (!m) continue;
+    s.est.push({ h: r.h, m, k: aapiId(r.k), t: aapiId(r.t) || 'standard', s: r.s === 'fast' ? 'fast' : 'standard',
+      g: r.g === 'us' ? 'us' : '', x: r.x === 1 ? 1 : 0, ...aapiTokens(r) });
+  }
+  return s;
+}
+function readAapiStore() {
+  const p = anthropicApiStorePath();
+  if (!p) return emptyAapiStore();
+  let st = null;
+  try { st = fs.statSync(p); } catch (_) { /* none yet */ }
+  const sig = st ? st.mtimeMs + ':' + st.size : 'none';
+  if (aapiStoreMemo.store && aapiStoreMemo.sig === sig) return aapiStoreMemo.store;
+  let store = emptyAapiStore();
+  if (st && st.size <= AAPI_STORE_MAX_BYTES) {
+    try { store = validAapiStore(JSON.parse(fs.readFileSync(p, 'utf8'))); }
+    catch (_) { console.warn('[burnglass] anthropic api: ignoring an unreadable ' + homeLabel('anthropic-api.json')); }
+  } else if (st) console.warn('[burnglass] anthropic api: ignoring an oversized ' + homeLabel('anthropic-api.json'));
+  aapiStoreMemo = { sig, store, ver: aapiStoreMemo.ver + 1 };
+  return store;
+}
+function writeAapiStore(store) {
+  const p = anthropicApiStorePath();
+  if (!p || !anthropicApiOwner) return;
+  const tmp = p + '.tmp';
+  try {
+    fs.mkdirSync(appHome(), { recursive: true });
+    fs.writeFileSync(tmp, JSON.stringify(store));
+    fs.renameSync(tmp, p);
+    let sig = 'none';
+    try { const st = fs.statSync(p); sig = st.mtimeMs + ':' + st.size; } catch (_) {}
+    aapiStoreMemo = { sig, store, ver: aapiStoreMemo.ver + 1 };
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch (_) {}
+    console.warn('[burnglass] anthropic api: could not write ' + homeLabel('anthropic-api.json') + ': ' + e.message);
+  }
+}
+function removeAapiStore() {
+  const p = anthropicApiStorePath();
+  if (p) { try { fs.unlinkSync(p); } catch (_) {} }
+  aapiStoreMemo = { sig: '', store: null, ver: aapiStoreMemo.ver + 1 };
+}
+function pruneAapiStore(store, now) {
+  const cutoff = localDateStr(startOfLocalDay(now) - (AAPI_RETAIN_DAYS - 1) * 24 * HOUR_MS);
+  store.billed = store.billed.filter((r) => localDateStr(r.h) >= cutoff);
+  store.est = store.est.filter((r) => store.billedThrough == null || r.h >= store.billedThrough);
+}
+
+// ---- requests ----
+const floorUtcHour = (ts) => Math.floor(ts / HOUR_MS) * HOUR_MS;
+const aapiIso = (ts) => new Date(ts).toISOString().replace(/\.\d{3}Z$/, 'Z');
+// One GET. Array params keep their literal `[]` (the documented form; the URL
+// parser leaves brackets in a query alone); values are percent-encoded. The
+// key rides in a header only, and no redirect is followed.
+function aapiGet(pathname, params, key, beta, cb) {
+  const qs = params.map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
+  const headers = { 'x-api-key': key, 'anthropic-version': ANTHROPIC_API_VERSION, 'Accept': 'application/json', 'User-Agent': AAPI_USER_AGENT };
+  if (beta) headers['anthropic-beta'] = ANTHROPIC_ANALYTICS_BETA;
+  fetchUrl(ANTHROPIC_ADMIN_BASE + pathname + (qs ? '?' + qs : ''), { timeoutMs: 30000, redirects: 0, headers }, cb);
+}
+let aapiLastRequestAt = 0;
+function aapiPaced(fn) {
+  const wait = Math.max(0, aapiLastRequestAt + AAPI_PACE_MS - Date.now());
+  const go = () => { aapiLastRequestAt = Date.now(); fn(); };
+  if (wait > 0) setTimeout(go, wait); else go();
+}
+// Every page of one request series → { rows, refreshedAt } (the newest page's
+// data_refreshed_at is not trusted over an older one: the MINIMUM wins). An
+// expired cursor (410) restarts the series once from page 1.
+function aapiPaged(pathname, params, key, beta, cb) {
+  let rows = [], refreshed = null, sawRefreshed = false, pages = 0, restarted = false;
+  const step = (page) => {
+    if (pages >= AAPI_MAX_PAGES) { const e = new Error('too many pages'); e.status = 0; return cb(e); }
+    pages++;
+    aapiPaced(() => aapiGet(pathname, page ? params.concat([['page', page]]) : params, key, beta, (err, body) => {
+      if (err) {
+        if (err.status === 410 && !restarted) { restarted = true; rows = []; refreshed = null; sawRefreshed = false; return step(null); }
+        return cb(err);
+      }
+      let j = null;
+      try { j = JSON.parse(body); } catch (_) { /* below */ }
+      if (!j || typeof j !== 'object' || !Array.isArray(j.data)) return cb(new Error('unexpected response shape'));
+      for (const r of j.data) rows.push(r);
+      if (Object.prototype.hasOwnProperty.call(j, 'data_refreshed_at')) {
+        const t = typeof j.data_refreshed_at === 'string' ? Date.parse(j.data_refreshed_at) : NaN;
+        if (isFinite(t)) { sawRefreshed = true; refreshed = refreshed == null ? t : Math.min(refreshed, t); }
+      }
+      if (j.has_more === true && typeof j.next_page === 'string' && j.next_page) return step(j.next_page);
+      cb(null, { rows, refreshedAt: sawRefreshed ? refreshed : null });
+    }));
+  };
+  step(null);
+}
+// Cents as a decimal string ("41280.000000") or a number → USD.
+function aapiCentsToUsd(v) {
+  if (typeof v === 'number' && isFinite(v)) return v / 100;
+  if (typeof v === 'string' && /^-?\d+(?:\.\d+)?$/.test(v.trim())) return Number(v.trim()) / 100;
+  return 0;
+}
+function aapiUsageTokens(u) {
+  const cc = u && u.cache_creation && typeof u.cache_creation === 'object' ? u.cache_creation : {};
+  const st = u && u.server_tool_use && typeof u.server_tool_use === 'object' ? u.server_tool_use : {};
+  return {
+    i: aapiNum(u && u.uncached_input_tokens), o: aapiNum(u && u.output_tokens), cr: aapiNum(u && u.cache_read_input_tokens),
+    w5: aapiNum(cc.ephemeral_5m_input_tokens), w1: aapiNum(cc.ephemeral_1h_input_tokens), ws: aapiNum(st.web_search_requests),
+  };
+}
+// Usage rows + cost rows of the analytics API → billed store records, one per
+// (hour, product, model, key). A model-less row gets a label instead
+// (code execution has no model; a model-less cost row is named by cost_type).
+function aapiBilledRecords(usageRows, costRows) {
+  const map = new Map();
+  const rec = (h, p, m, nm, k) => {
+    const id = h + '|' + p + '|' + m + '|' + k;
+    let r = map.get(id);
+    if (!r) { r = { h, p, m, nm, k, i: 0, o: 0, cr: 0, w5: 0, w1: 0, ws: 0, rq: 0, c: 0 }; map.set(id, r); }
+    return r;
+  };
+  const head = (row) => {
+    if (!row || typeof row !== 'object') return null;
+    const t = typeof row.starting_at === 'string' ? Date.parse(row.starting_at) : NaN;
+    if (!isFinite(t)) return null;
+    const g = row.group && typeof row.group === 'object' ? row.group : {};
+    return { h: floorUtcHour(t), p: aapiProduct(g.product), model: aapiId(g.model), k: aapiId(g.api_key_id), g };
+  };
+  for (const row of usageRows) {
+    const x = head(row);
+    if (!x) continue;
+    const u = row.usage && typeof row.usage === 'object' ? row.usage : {};
+    const r = rec(x.h, x.p, x.model || 'code-execution', x.model ? 0 : 1, x.k);
+    const t = aapiUsageTokens(u);
+    r.i += t.i; r.o += t.o; r.cr += t.cr; r.w5 += t.w5; r.w1 += t.w1; r.ws += t.ws;
+    r.rq += aapiNum(u.requests);
+  }
+  for (const row of costRows) {
+    const x = head(row);
+    if (!x) continue;
+    const c = row.cost && typeof row.cost === 'object' ? row.cost : {};
+    const ct = typeof x.g.cost_type === 'string' ? x.g.cost_type : '';
+    const label = x.model || AAPI_NOMODEL_LABELS[ct] || 'unknown-model';
+    rec(x.h, x.p, label, x.model ? 0 : 1, x.k).c += aapiCentsToUsd(c.amount);
+  }
+  return Array.from(map.values());
+}
+// Legacy usage_report buckets → estimate store records.
+function aapiEstimateRecords(buckets) {
+  const out = [];
+  for (const b of buckets) {
+    if (!b || typeof b !== 'object' || !Array.isArray(b.results)) continue;
+    const t = typeof b.starting_at === 'string' ? Date.parse(b.starting_at) : NaN;
+    if (!isFinite(t)) continue;
+    for (const r of b.results) {
+      if (!r || typeof r !== 'object') continue;
+      const tk = aapiUsageTokens(r);
+      if (!(tk.i || tk.o || tk.cr || tk.w5 || tk.w1 || tk.ws)) continue;
+      out.push({
+        h: floorUtcHour(t), m: aapiId(r.model) || 'unknown-model', k: aapiId(r.api_key_id),
+        t: aapiId(r.service_tier) || 'standard', s: r.speed === 'fast' ? 'fast' : 'standard',
+        g: r.inference_geo === 'us' ? 'us' : '', x: r.context_window === '200k-1M' ? 1 : 0, ...tk,
+      });
+    }
+  }
+  return out;
+}
+// Retry-After (seconds or HTTP-date), else doubling from a minute.
+function aapiBackoffMs(err, streak) {
+  let waitMs = null;
+  const ra = err && err.retryAfter;
+  if (ra != null) {
+    const sec = parseInt(ra, 10);
+    if (isFinite(sec) && sec > 0) waitMs = sec * 1000;
+    else { const t = Date.parse(ra); if (isFinite(t)) waitMs = t - Date.now(); }
+  }
+  if (waitMs == null || !isFinite(waitMs) || waitMs <= 0) {
+    waitMs = Math.min(60 * 1000 * Math.pow(2, Math.max(0, streak - 1)), AAPI_429_MAX_MS);
+  }
+  return Math.max(5000, Math.min(waitMs, AAPI_429_MAX_MS));
+}
+// Where the next billed read starts: the whole backfill on a fresh store, the
+// current month (+ the previous one until the 8th, while Anthropic may still
+// revise it) once a day, else the last 48 h before the previous cutoff.
+function aapiBilledStart(store, now) {
+  const floor = Math.max(AAPI_ANALYTICS_FLOOR, floorUtcHour(now - 364 * 24 * HOUR_MS));
+  const backfill = Math.max(floor, startOfLocalDay(now - (AAPI_BACKFILL_DAYS - 1) * 24 * HOUR_MS));
+  if (store.billedFrom == null || store.billedFrom > backfill + 24 * HOUR_MS) return { start: backfill, revise: true };
+  const recent = Math.max(store.billedFrom, floorUtcHour((store.billedThrough || now) - AAPI_RECENT_MS));
+  if (now - (store.revisedAt || 0) >= AAPI_REVISE_MS) {
+    const d = new Date(now);
+    const month = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - (d.getUTCDate() <= 8 ? 1 : 0), 1);
+    return { start: Math.max(floor, store.billedFrom, Math.min(month, recent)), revise: true };
+  }
+  return { start: Math.max(floor, recent), revise: false };
+}
+
+function refreshAnthropicApi(done, opts) {
+  const finish = () => { if (done) done(aapiState); };
+  const force = !!(opts && opts.force);
+  if (!anthropicApiEnabled()) { aapiState.status = 'disabled'; return finish(); }
+  if (anthropicApiLegacyHomeReason()) { aapiState.status = 'unavailable'; aapiState.error = anthropicApiLegacyHomeReason(); return finish(); }
+  const key = anthropicApiKey();
+  if (!key) {
+    aapiState.status = 'missing-key';
+    aapiState.error = anthropicApiConfiguredKey()
+      ? 'The stored Admin API key has characters that cannot go in an HTTP header — paste it again.'
+      : 'No Admin API key stored — add one from the dashboard.';
+    return finish();
+  }
+  if (!anthropicApiOwner) return finish(); // only the port owner asks
+  const keyHash = meshyKeyHash(key);
+  if (aapiState.badKeyHash) {
+    if (aapiState.badKeyHash === keyHash) return finish(); // retried only once the key changes
+    aapiState.badKeyHash = null;
+    aapiState.error = null;
+  }
+  if (aapiInFlight) return finish();
+  const now = Date.now();
+  const billedDue = force || now >= aapiState.nextBilledAt;
+  const estDue = force || billedDue || now >= aapiState.nextEstimateAt;
+  if (!billedDue && !estDue) return finish();
+  aapiInFlight = true;
+  const startedAt = now;
+  const store = readAapiStore();
+  // Rows already in the store stay on screen through a failure: 'stale'.
+  const softStatus = () => (aapiState.lastGoodAt || store.billedThrough != null ? 'stale' : 'error');
+  const still = () => anthropicApiEnabled() && anthropicApiKey() === key; // consent / key unchanged mid-flight
+  const end = () => { aapiInFlight = false; finish(); };
+  const authFail = (err) => {
+    aapiState.badKeyHash = keyHash;
+    aapiState.status = 'expired';
+    aapiState.fetchedAt = Date.now();
+    aapiState.error = 'Anthropic rejected the Admin API key (' + err.message + '). It may be revoked or expired, or not be an ' +
+      'Admin key of an organization. Burnglass will not retry until the key changes.';
+    console.warn('[burnglass] anthropic api: ' + aapiState.error);
+    end();
+  };
+  const throttled = (err) => {
+    aapi429Streak++;
+    const waitMs = aapiBackoffMs(err, aapi429Streak);
+    aapiState.nextBilledAt = Math.max(aapiState.nextBilledAt, Date.now() + waitMs);
+    aapiState.nextEstimateAt = Math.max(aapiState.nextEstimateAt, Date.now() + waitMs);
+    return waitMs;
+  };
+
+  const runEstimate = (billedOk) => {
+    if (!estDue || !still()) return wrapUp(billedOk);
+    const endH = floorUtcHour(Date.now()); // the current hour is never returned
+    const startH = Math.max(store.billedThrough != null ? store.billedThrough : floorUtcHour(Date.now() - AAPI_RECENT_MS),
+      endH - AAPI_EST_MAX_HOURS * HOUR_MS);
+    if (endH <= startH) { store.est = []; store.estFrom = store.estTo = null; aapiState.estimateError = null; return wrapUp(billedOk); }
+    const params = [['starting_at', aapiIso(startH)], ['ending_at', aapiIso(endH)], ['bucket_width', '1h'], ['limit', '168'],
+      ['group_by[]', 'model'], ['group_by[]', 'api_key_id'], ['group_by[]', 'service_tier'], ['group_by[]', 'speed'],
+      ['group_by[]', 'inference_geo'], ['group_by[]', 'context_window']];
+    aapiPaged('/v1/organizations/usage_report/messages', params, key, false, (err, res) => {
+      if (!still()) return end();
+      if (err) {
+        if (err.status === 401 || err.status === 403) return authFail(err);
+        let msg = 'hourly estimate read failed: ' + err.message;
+        if (err.status === 429) msg += ' — retrying in ~' + Math.max(1, Math.round(throttled(err) / 60000)) + 'm';
+        else aapiState.nextEstimateAt = Date.now() + AAPI_ERR_MS;
+        aapiState.estimateError = msg;
+        console.warn('[burnglass] anthropic api: ' + msg);
+        return wrapUp(billedOk);
+      }
+      const through = store.billedThrough;
+      store.est = aapiEstimateRecords(res.rows).filter((r) => r.h >= startH && r.h < endH && (through == null || r.h >= through));
+      store.estFrom = startH; store.estTo = endH;
+      aapiState.estimateError = null;
+      aapiState.nextEstimateAt = Math.max(aapiState.nextEstimateAt, Date.now() + AAPI_ESTIMATE_MS);
+      wrapUp(billedOk);
+    });
+  };
+
+  let billedMsg = null;
+  const wrapUp = (billedOk) => {
+    if (!still()) return end();
+    pruneAapiStore(store, Date.now());
+    writeAapiStore(store);
+    aapiState.fetchedAt = Date.now();
+    if (billedOk) {
+      aapi429Streak = 0;
+      aapiState.status = 'ok';
+      aapiState.lastGoodAt = Date.now();
+      aapiState.error = null;
+    } else if (billedOk === false) {
+      aapiState.status = softStatus();
+      aapiState.error = billedMsg;
+    } else if (aapiState.status !== 'ok' && aapiState.status !== 'stale') {
+      // estimate-only run before any billed success this session
+      aapiState.status = store.billedThrough != null ? 'stale' : aapiState.status;
+    }
+    console.log('[burnglass] anthropic api refreshed (' + store.billed.length + ' billed / ' + store.est.length +
+      ' estimate row(s), billed through ' + (store.billedThrough ? new Date(store.billedThrough).toISOString() : 'n/a') +
+      ', ' + (Date.now() - startedAt) + 'ms)');
+    end();
+  };
+
+  if (!billedDue) return runEstimate(null);
+  const { start, revise } = aapiBilledStart(store, now);
+  const endH = floorUtcHour(now) + HOUR_MS;
+  const chunks = [];
+  for (let s = start; s < endH; s += AAPI_SPAN_MS) chunks.push([s, Math.min(endH, s + AAPI_SPAN_MS)]);
+  const usageRows = [], costRows = [];
+  let refreshed = null;
+  const take = (t) => { if (t != null) refreshed = refreshed == null ? t : Math.min(refreshed, t); };
+  const groups = [['group_by[]', 'product'], ['group_by[]', 'model'], ['group_by[]', 'api_key_id']];
+  const walk = (ci) => {
+    if (!still()) return end();
+    if (ci >= chunks.length) return applyBilled();
+    const [s, e] = chunks[ci];
+    const base = [['starting_at', aapiIso(s)], ['ending_at', aapiIso(e)], ['time_bucket_width', '1h'], ['limit', '1000']];
+    aapiPaged('/v1/organizations/analytics/usage', base.concat(groups, [['order_by', 'time'], ['order', 'asc']]), key, true, (err, u) => {
+      if (err) return billedFail(err);
+      if (!still()) return end();
+      for (const r of u.rows) usageRows.push(r);
+      take(u.refreshedAt);
+      aapiPaged('/v1/organizations/analytics/cost',
+        base.concat(groups, [['group_by[]', 'cost_type'], ['order_by', 'time'], ['order', 'asc']]), key, true, (err2, c) => {
+          if (err2) return billedFail(err2);
+          if (!still()) return end();
+          for (const r of c.rows) costRows.push(r);
+          take(c.refreshedAt);
+          walk(ci + 1);
+        });
+    });
+  };
+  const billedFail = (err) => {
+    if (!still()) return end();
+    if (err.status === 401 || err.status === 403) return authFail(err);
+    if (err.status === 429) {
+      billedMsg = 'Anthropic rate-limited the usage read (HTTP 429) — retrying in ~' + Math.max(1, Math.round(throttled(err) / 60000)) + 'm.';
+      console.warn('[burnglass] anthropic api: ' + billedMsg);
+      // A 429 holds the estimate feed back as well — same organization limit.
+      return wrapUp(false);
+    }
+    aapiState.nextBilledAt = Date.now() + AAPI_ERR_MS;
+    billedMsg = 'billed usage read failed: ' + err.message +
+      (err.status === 400 ? ' (the organization may not have the Usage and Cost Analytics API)' : '');
+    console.warn('[burnglass] anthropic api: ' + billedMsg);
+    // Billed figures stay as last read; the hours after them still get estimates.
+    runEstimate(false);
+  };
+  const applyBilled = () => {
+    const recs = aapiBilledRecords(usageRows, costRows);
+    const newThrough = refreshed != null ? floorUtcHour(refreshed) : null;
+    if (newThrough != null) {
+      // Replace what this read covered: empty hours produce no row, so stale
+      // rows of the covered range must go even when nothing replaces them.
+      store.billed = store.billed.filter((r) => r.h < start || r.h >= newThrough);
+      for (const r of recs) if (r.h >= start && r.h < newThrough) store.billed.push(r);
+      store.billedThrough = Math.max(store.billedThrough || 0, newThrough);
+      store.dataRefreshedAt = refreshed;
+    }
+    if (store.billedFrom == null || start < store.billedFrom) store.billedFrom = start;
+    if (revise) store.revisedAt = Date.now();
+    if (store.billedThrough != null) store.est = store.est.filter((r) => r.h >= store.billedThrough);
+    aapiState.nextBilledAt = Date.now() + AAPI_BILLED_MS;
+    runEstimate(true);
+  };
+  walk(0);
+}
+
+// ---- entries (what the aggregation sees) ----
+// Billed records → one entry per (hour, model), cost verbatim; estimate
+// records → priced at list (batch half price), one entry per (hour, model,
+// speed, tier). Every entry is costFromSource (never re-priced, no cache
+// economics), source 'anthropic-api', provider 'anthropic', no session/project;
+// `msgs` = the billed request count (estimates: 0 — the legacy report has none).
+function aapiEstimateCost(r, ts) {
+  const e = { inputTokens: r.i, outputTokens: r.o, cacheRead: r.cr, cacheWrite5m: r.w5, cacheWrite1h: r.w1, geoUs: r.g === 'us' };
+  // context_window '200k-1M' is classified against the model's OWN boundary,
+  // so it selects a row's long-context tier (Haiku 5.5's > 100K) directly; an
+  // hour's summed tokens would put every busy hour there.
+  const price = priceFor(r.m, ts, r.s, false, r.x ? Infinity : 0);
+  const tok = claudeTokenCost(e, price) * (r.t === 'batch' ? 0.5 : 1);
+  return tok + (r.ws / 1000) * price.webSearchPer1k;
+}
+function aapiEntry(key, ts, model, speed, tier, t, cost, msgs, estimate) {
+  return {
+    key, ts, model: intern(model), source: API_SOURCE, provider: 'anthropic', speed, serviceTier: intern(tier),
+    inputTokens: t.i, outputTokens: t.o, cacheWrite5m: t.w5, cacheWrite1h: t.w1, cacheRead: t.cr, webSearches: t.ws,
+    sessionId: '', project: '', cost, costFromSource: true, estimate, msgs,
+    effort: null, ultracode: false, parseEffort: null, sidechain: false,
+  };
+}
+function aapiZero() { return { cost: 0, tokens: 0, requests: 0 }; }
+let aapiEntriesMemo = { sig: '', entries: [], info: null };
+function anthropicApiData(now) {
+  const enabled = anthropicApiEnabled();
+  const store = enabled ? readAapiStore() : emptyAapiStore();
+  const includeCC = anthropicApiIncludeClaudeCode();
+  const day = localDateStr(now);
+  const sig = (enabled ? 1 : 0) + '|' + aapiStoreMemo.ver + '|' + (includeCC ? 1 : 0) + '|' + day;
+  if (aapiEntriesMemo.sig === sig) return aapiEntriesMemo;
+  const since = startOfLocalDay(now) - 29 * 24 * HOUR_MS;
+  const excluded = {
+    since, includeClaudeCode: includeCC,
+    billed: { claudeCode: aapiZero(), unattributed: aapiZero() },
+    estimate: { claudeCodeKey: aapiZero(), noKey: aapiZero(), unknownKey: aapiZero() },
+  };
+  const add = (b, cost, tokens, rq) => { b.cost += cost; b.tokens += tokens; b.requests += rq; };
+  const tokOf = (r) => r.i + r.o + r.cr + r.w5 + r.w1;
+  const keyInfo = new Map();
+  const billedMap = new Map();
+  const days = new Set();
+  for (const r of store.billed) {
+    let cls = 'in';
+    if (!includeCC) {
+      if (r.p && (AAPI_LOCAL_PRODUCTS.has(r.p) || /^(?:cc_|claude_code)/.test(r.p))) cls = 'claudeCode';
+      else if (r.p && AAPI_API_PRODUCTS.has(r.p)) cls = 'in';
+      else if (!r.p && r.nm) cls = 'in'; // model-less server tools (code execution, agent session time): in no local log
+      else cls = 'unattributed';
+    }
+    if (r.k) {
+      const ki = keyInfo.get(r.k) || { api: false, cc: false, other: false };
+      if (cls === 'claudeCode') ki.cc = true;
+      else if (cls === 'unattributed') ki.other = true;
+      else if (r.p) ki.api = true;
+      keyInfo.set(r.k, ki);
+    }
+    if (cls !== 'in') { if (r.h >= since) add(excluded.billed[cls], r.c, tokOf(r), r.rq); continue; }
+    const id = r.h + '|' + r.m;
+    let a = billedMap.get(id);
+    if (!a) { a = { h: r.h, m: r.m, i: 0, o: 0, cr: 0, w5: 0, w1: 0, ws: 0, rq: 0, c: 0 }; billedMap.set(id, a); }
+    a.i += r.i; a.o += r.o; a.cr += r.cr; a.w5 += r.w5; a.w1 += r.w1; a.ws += r.ws; a.rq += r.rq; a.c += r.c;
+  }
+  const entries = [];
+  for (const a of billedMap.values()) {
+    if (!(a.c || a.rq || tokOf(a) || a.ws)) continue;
+    entries.push(aapiEntry('aa:b:' + a.h + ':' + a.m, a.h, a.m, 'standard', 'standard', a, a.c, a.rq, false));
+    days.add(localDateStr(a.h));
+  }
+  const estMap = new Map();
+  let estimatedFrom = null;
+  for (const r of store.est) {
+    if (store.billedThrough != null && r.h < store.billedThrough) continue; // billed covers it now
+    const cost = aapiEstimateCost(r, r.h);
+    let cls = 'in';
+    if (!includeCC) {
+      const ki = r.k ? keyInfo.get(r.k) : null;
+      if (!r.k) cls = 'noKey';
+      else if (ki && ki.cc) cls = 'claudeCodeKey';
+      else if (!ki || !ki.api || ki.other) cls = 'unknownKey';
+    }
+    if (cls !== 'in') { add(excluded.estimate[cls], cost, tokOf(r), 0); continue; }
+    const id = r.h + '|' + r.m + '|' + r.s + '|' + r.t;
+    let a = estMap.get(id);
+    if (!a) { a = { h: r.h, m: r.m, s: r.s, t: r.t, i: 0, o: 0, cr: 0, w5: 0, w1: 0, ws: 0, c: 0 }; estMap.set(id, a); }
+    a.i += r.i; a.o += r.o; a.cr += r.cr; a.w5 += r.w5; a.w1 += r.w1; a.ws += r.ws; a.c += cost;
+  }
+  for (const a of estMap.values()) {
+    entries.push(aapiEntry('aa:e:' + a.h + ':' + a.m + ':' + a.s + ':' + a.t, a.h, a.m, a.s, a.t, a, a.c, 0, true));
+    days.add(localDateStr(a.h));
+    if (estimatedFrom == null || a.h < estimatedFrom) estimatedFrom = a.h;
+  }
+  const info = {
+    billedThrough: store.billedThrough, dataRefreshedAt: store.dataRefreshedAt, billedFrom: store.billedFrom,
+    estFrom: store.estFrom, estTo: store.estTo, estimatedFrom, excluded, days: days.size,
+  };
+  aapiEntriesMemo = { sig, entries, info };
+  return aapiEntriesMemo;
+}
+function anthropicApiEntries() { return anthropicApiData(Date.now()).entries; }
+// The archive seals an API day only once the billed figure covers ALL of it —
+// an estimate (or a half-billed day) is never written to history.
+function anthropicApiBilledThrough() { return anthropicApiEnabled() ? readAapiStore().billedThrough : null; }
+
+function anthropicApiForPayload(background) {
+  const reason = anthropicApiLegacyHomeReason();
+  const enabled = anthropicApiEnabled();
+  const configured = anthropicApiConfiguredKey();
+  const hasKey = !!configured;
+  // A boolean, never the key: does it look like an Admin key (sk-ant-admin…)?
+  const keyLooksAdmin = hasKey ? /^sk-ant-admin/.test(configured) : null;
+  const base = {
+    supported: !reason, enabled, hasKey, keyLooksAdmin, includeClaudeCode: anthropicApiIncludeClaudeCode(),
+    status: 'disabled', fetchedAt: null, lastGoodAt: null, dataRefreshedAt: null, billedThrough: null,
+    estimatedFrom: null, estimatedTo: null, error: null, estimateError: null, excluded: null, days: 0,
+  };
+  if (reason) return { ...base, reason, status: 'unavailable', enabled: false };
+  if (!enabled) return base;
+  if (!hasKey) return { ...base, status: 'missing-key', error: 'No Admin API key stored — add one from the dashboard.' };
+  const now = Date.now();
+  if (anthropicApiOwner && !aapiInFlight) {
+    const due = now >= Math.min(aapiState.nextBilledAt || 0, aapiState.nextEstimateAt || 0);
+    const bgOk = !background || now - (aapiState.fetchedAt || 0) >= BACKGROUND_METERS_MS;
+    if (due && bgOk) refreshAnthropicApi(); // async; the next poll picks it up
+  }
+  const d = anthropicApiData(now).info;
+  const st = aapiState.status;
+  return {
+    ...base,
+    // Before this process's first answer the stored rows are real but unconfirmed.
+    status: st === 'idle' || st === 'disabled' || st === 'unavailable' ? (d.billedThrough != null ? 'stale' : 'idle') : st,
+    fetchedAt: aapiState.fetchedAt, lastGoodAt: aapiState.lastGoodAt,
+    dataRefreshedAt: d.dataRefreshedAt, billedThrough: d.billedThrough,
+    estimatedFrom: d.estimatedFrom, estimatedTo: d.estimatedFrom != null ? d.estTo : null,
+    error: aapiState.error, estimateError: aapiState.estimateError, excluded: d.excluded, days: d.days,
+  };
+}
+function resetAnthropicApiState(status) {
+  aapiState.status = status;
+  aapiState.fetchedAt = null; aapiState.lastGoodAt = null;
+  aapiState.error = null; aapiState.estimateError = null;
+  aapiState.nextBilledAt = 0; aapiState.nextEstimateAt = 0;
+  aapiState.badKeyHash = null;
+  aapi429Streak = 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -11400,6 +12145,7 @@ function startServer(port, host, opts) {
           // `--stop` then start — must find the phone port free too. Not the
           // owner any more, so no payload built meanwhile brings it back.
           phoneOwner = false;
+          anthropicApiOwner = false;
           stopPhoneServer();
           try { server.close(() => process.exit(0)); } catch (_) {}
           setTimeout(() => process.exit(0), 1000);
@@ -11729,6 +12475,68 @@ function startServer(port, host, opts) {
         });
         return;
       }
+      if (route === '/api/anthropic-api/enable' || route === '/api/anthropic-api/disable' || route === '/api/anthropic-api/key') {
+        if (!allowMutation(req, res)) return;
+        const reply = (code, obj) => {
+          res.writeHead(code, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(obj));
+        };
+        const notSavedMsg = () => 'couldn’t save config.json (' + (configWriteError || configReadError || 'unknown') + ')';
+        if (route.endsWith('/disable')) {
+          writeConfig({ anthropicApi: false });
+          if (readConfig().anthropicApi === true) { reply(500, { ok: false, error: notSavedMsg(), anthropicApi: anthropicApiForPayload() }); return; }
+          // Consent withdrawn: no more requests, and the cached rows go (the
+          // key stays until it is removed — re-enabling needn't re-paste it).
+          // Days already sealed into history stay there, like every source.
+          removeAapiStore();
+          resetAnthropicApiState('disabled');
+          console.log('[burnglass] Anthropic API usage disabled from the dashboard');
+          reply(200, { ok: true, anthropicApi: anthropicApiForPayload() });
+          return;
+        }
+        const legacyWhy = anthropicApiLegacyHomeReason();
+        if (legacyWhy) { reply(409, { ok: false, error: legacyWhy, anthropicApi: anthropicApiForPayload() }); return; }
+        // The key arrives in the POST BODY, never a query string (readJsonBody).
+        readJsonBody(req, 8192, (bodyErr, body) => {
+          if (bodyErr) { reply(400, { ok: false, error: bodyErr.message }); return; }
+          const keyRoute = route.endsWith('/key');
+          const patch = keyRoute ? {} : { anthropicApi: true };
+          let keyChanged = false, warning = null;
+          if (body && Object.prototype.hasOwnProperty.call(body, 'key')) {
+            const raw = typeof body.key === 'string' ? body.key.trim() : '';
+            // Rejections never echo the value back.
+            if (raw && !HEADER_SAFE.test(raw)) { reply(400, { ok: false, error: 'the key contains characters that cannot go in an HTTP header' }); return; }
+            if (raw.length > 512) { reply(400, { ok: false, error: 'the key is implausibly long' }); return; }
+            keyChanged = (raw || null) !== anthropicApiConfiguredKey();
+            patch.anthropicAdminKey = raw || null; // empty CLEARS the stored key
+            if (raw && !/^sk-ant-admin/.test(raw)) {
+              warning = 'This doesn’t look like an Admin API key (sk-ant-admin01-…). Only an Admin key of a Console organization can read its usage; Anthropic will refuse other keys.';
+            }
+          } else if (keyRoute) { reply(400, { ok: false, error: 'missing "key" in the request body' }); return; }
+          writeConfig(patch);
+          const c = readConfig();
+          const stuck = (!patch.anthropicApi || c.anthropicApi === true) &&
+            (!Object.prototype.hasOwnProperty.call(patch, 'anthropicAdminKey') ||
+              ((typeof c.anthropicAdminKey === 'string' && c.anthropicAdminKey.trim()) || null) === patch.anthropicAdminKey);
+          if (!stuck) { reply(500, { ok: false, error: notSavedMsg(), anthropicApi: anthropicApiForPayload() }); return; }
+          // Another key may be another organization: its rows start afresh.
+          if (keyChanged) removeAapiStore();
+          // Deliberately logs the ACT, never the key or any part of it.
+          console.log('[burnglass] Anthropic API usage ' + (keyRoute ? 'key ' : 'enabled from the dashboard') +
+            (Object.prototype.hasOwnProperty.call(patch, 'anthropicAdminKey')
+              ? (patch.anthropicAdminKey ? (keyRoute ? 'set from the dashboard' : ' (key set)') : (keyRoute ? 'removed from the dashboard' : ' (key removed)'))
+              : ''));
+          resetAnthropicApiState(anthropicApiEnabled() ? 'idle' : 'disabled');
+          if (!anthropicApiEnabled() || !anthropicApiKey()) { reply(200, { ok: true, warning, anthropicApi: anthropicApiForPayload() }); return; }
+          // A first read (the backfill) can take a while: answer after it, or
+          // after 8 s with whatever is there — the dashboard polls anyway.
+          let sent = false;
+          const send = () => { if (sent) return; sent = true; reply(200, { ok: true, warning, anthropicApi: anthropicApiForPayload() }); };
+          const t = setTimeout(send, 8000);
+          refreshAnthropicApi(() => { clearTimeout(t); send(); }, { force: true });
+        });
+        return;
+      }
       if (route === '/api/startup/enable' || route === '/api/startup/disable') {
         if (!allowMutation(req, res)) return;
         const on = route.endsWith('enable');
@@ -11939,6 +12747,12 @@ function startServer(port, host, opts) {
     // ...and asks chatgpt.com for the Codex plan limits (a short-lived
     // --summary would only start the request and exit).
     codexLimitsOwner = true;
+    // ...and reads the Anthropic API usage + writes anthropic-api.json.
+    anthropicApiOwner = true;
+    if (anthropicApiEnabled()) {
+      const legacyWhy = anthropicApiLegacyHomeReason();
+      if (legacyWhy) console.warn('[burnglass] Anthropic API usage is on in config.json but was not started: ' + legacyWhy);
+    }
     // Packaged exe on Windows: open the dashboard for the user.
     if (seaApi && process.platform === 'win32' && (!opts || opts.open !== false) && LOOPBACK_HOSTS.has(host)) {
       openBrowser(port);
@@ -13065,6 +13879,13 @@ function summaryLines(s) {
   spend('today', s.today);
   spend('7 days', p7 || s.week);
   spend('30 days', p30);
+  // The Anthropic API source's part of those 30 days (opt-in; recent hours are
+  // list-price estimates until the billed figure covers them).
+  const api30 = p30 && p30.bySource && p30.bySource[API_SOURCE];
+  if (api30 && api30.cost) {
+    const est = Array.isArray(s.estimatedSources) && s.estimatedSources.includes(API_SOURCE);
+    row('api', fmtMoney(api30.cost, cur).padStart(9), 'of the 30 days: Anthropic API' + (est ? ' (recent hours estimated)' : ''));
+  }
 
   // Meter percentages, when the (opt-in) account meters are on. Codex's come
   // from the local rollout snapshots, so they can be present on their own.
@@ -13104,7 +13925,8 @@ function summaryLines(s) {
     // from usage credits, not the plan (additive fastCredits30).
     const fastTail = typeof pv.fastCredits30 === 'number' && pv.fastCredits30 > 0
       ? ' (incl. ' + fmtMoney(pv.fastCredits30, cur) + ' Claude fast mode, billed to usage credits)' : '';
-    row('plan', bold(mult), (plabel ? plabel + ' · ' : '') + fmtMoney(pv.cost, cur) + '/mo vs ' + fmtMoney(pv.spend30, cur) + ' in 30 days' + fastTail);
+    const apiTail = typeof pv.apiExcluded30 === 'number' && pv.apiExcluded30 > 0 ? ' (Anthropic API not included)' : '';
+    row('plan', bold(mult), (plabel ? plabel + ' · ' : '') + fmtMoney(pv.cost, cur) + '/mo vs ' + fmtMoney(pv.spend30, cur) + ' in 30 days' + fastTail + apiTail);
   }
 
   const byModel = (p30 && p30.byModel) || {};
@@ -13513,4 +14335,5 @@ module.exports = {
   readConfiguredUltracode, readConfiguredEffort, readModes, formatStatusline, statuslineObservations,
   parseCodexFile, mergeCodexRate, codexMetersFromSnapshot, codexLimitFamily, normalizeCodexLimits,
   normalizeCodexUsage, codexWindowIsWeekly, parseContinueFile,
+  sealHistory, aapiBilledRecords, aapiEstimateRecords, aapiCentsToUsd, aapiEstimateCost, validAapiStore, API_SOURCE,
 };

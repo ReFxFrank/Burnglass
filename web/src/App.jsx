@@ -800,7 +800,7 @@ function Footer({ data }) {
         <p>
           <b>Network:</b> a GitHub version check and public download/star counts (turn both off with{' '}
           <code>--no-update-check</code>). Opt-in only: api.anthropic.com and chatgpt.com meters with the logins those
-          tools already saved, and api.meshy.ai with your key. Discord presence uses the desktop app’s local socket.
+          tools already saved, api.anthropic.com’s organization usage reports with an Admin key you paste, and api.meshy.ai with your key. Discord presence uses the desktop app’s local socket.
         </p>
         <div className="paths">
           reading {data.claudeDir} · {num(sessionFiles)} session file{sessionFiles === 1 ? '' : 's'}

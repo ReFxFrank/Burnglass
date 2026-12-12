@@ -56,6 +56,9 @@ small executable, needs no configuration, and your usage data never leaves your 
   mix of tools.
 - **Honest extras**: what prompt caching saved you *net* of cache-write costs, what fast
   mode cost above standard rates, and **CSV / JSON export** of whatever you're looking at.
+- **Anthropic API usage** (opt-in): your Console organization's billed API spend as its own
+  source, with the last hours estimated at list price and Claude Code usage left out so
+  nothing counts twice.
 - **Meshy 3D credits** (opt-in): your balance and credit use, kept in credits and never
   mixed into dollars.
 
@@ -367,8 +370,8 @@ and history. Records without a `cost` count tokens at $0. Full schema:
   upgrade from Pulse, `~/.pulse` is kept as a backup with a few compatibility writes.
 - **No usage data ever leaves your machine.** The only default network calls are the
   GitHub update check and the public download and star counters, which read public data
-  and send nothing about you. `--no-update-check` turns them off. Account meters, Meshy
-  and Discord are opt-in.
+  and send nothing about you. `--no-update-check` turns them off. Account meters, Anthropic
+  API usage, Meshy and Discord are opt-in.
 
 The full list of files and network calls: [Privacy & security](docs/privacy-security.md).
 

@@ -307,11 +307,41 @@ when it's well below the period total.
 - Account meters are percentages only: Anthropic exposes no token counts for individual
   accounts. Codex's account endpoint does expose real token counts.
 
+## Anthropic API usage
+
+API calls you make with your own Anthropic API keys leave no local log, so Burnglass reads
+them from your Console **organization's** usage and cost reports (opt-in, with an Admin API
+key you paste; see [Privacy & security](privacy-security.md#keys-you-paste-meshy-anthropic-admin-api)).
+An Admin key needs an organization: an individual Console account has to set one up first.
+They become the source *Anthropic API* in the totals, charts, By source, exports and history.
+
+- **Billed figures** come from the cost report (the dollars Anthropic bills, after any
+  discounts) and arrive **4–24 hours late**; the usage report adds token and request counts.
+- **The hours after that** come from the hourly usage report and are priced at **list
+  price**, marked *est*. Each hour is replaced by its billed figure once Anthropic covers
+  it, never counted twice. Estimates count no requests.
+- **No double counting with Claude Code.** Claude Code usage on the organization is
+  already counted from this PC's logs, so billed rows Anthropic labels as Claude Code (or
+  Cowork) are left out, and so are billed rows Anthropic can't attribute to a product. The
+  hourly report has no product, so an estimated hour counts only for a key whose billed
+  history shows API use and no Claude Code; other estimated hours (keys Claude Code used,
+  keyless use, keys not billed yet) wait for the billed figure. The dashboard says how much
+  was left out. `anthropicApiIncludeClaudeCode: true` turns this off for an organization
+  whose Claude Code usage never runs on this PC.
+- It covers the last 90 days, refreshes the billed figures about hourly and the estimates
+  every 15 minutes, backs off on 429 (keeping the last numbers) and doesn't retry a
+  rejected key until you change it. Only the running dashboard server asks; `--summary`
+  only reads what it stored.
+- It isn't part of **plan value** (an API bill isn't paid by a subscription), the 5-hour
+  block, account meters, sessions, the heatmap, the effort / project breakdowns or the
+  cache and fast-mode figures — the reports carry no session, project or effort.
+- The archive seals an API day only once billed figures cover all of it.
+
 ## Meshy credits
 
-[Meshy](https://www.meshy.ai) has no local log, so it's the one source Burnglass reads over
-the network with a key **you** provide (opt-in; see
-[Privacy & security](privacy-security.md#meshy-api-key)).
+[Meshy](https://www.meshy.ai) has no local log, so Burnglass reads it over the network with
+a key **you** provide (opt-in; see
+[Privacy & security](privacy-security.md#keys-you-paste-meshy-anthropic-admin-api)).
 
 - Credits stay credits. There's no published credit-to-dollar rate, so they never enter
   your spend, budget or plan value.

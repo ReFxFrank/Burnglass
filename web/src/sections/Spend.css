@@ -93,6 +93,7 @@
 .sec-spend .spend-tbl .two .t { color: var(--text); }
 .sec-spend .spend-alltime { margin-top: auto; padding-top: var(--sp-4); border-top: 1px solid var(--line); min-width: 0; }
 .sec-spend .spend-alltime-h { margin-top: var(--sp-2); }
+.sec-spend .spend-api { margin-top: var(--sp-2); overflow-wrap: anywhere; }
 .sec-spend .spend-single { margin-bottom: var(--sp-2); }
 .sec-spend .spend-single b { color: var(--text); }
 

@@ -26,7 +26,7 @@ import { SpendChart, Sparkline } from '../charts.jsx';
 import {
   money, tokens, num, srcLabel, shortDate, localDateStr, exportHref, EXPORT_SETS,
   useMedia, BP,
-  displayCurrency,
+  displayCurrency, API_SOURCE, API_EST_TITLE, apiExcluded,
 } from '../lib.js';
 import './Spend.css';
 
@@ -207,6 +207,24 @@ function EconStrip({ period, stats }) {
   return <div className={'spend-econ n' + cells.length}>{cells}</div>;
 }
 
+// The Anthropic API source in one line: billed vs estimated, and what was left
+// out so Claude Code (already counted from this PC's logs) isn't counted twice.
+function ApiNote({ api }) {
+  if (!api) return null;
+  const ex = apiExcluded(api);
+  const left = ex.includeClaudeCode ? 0 : ex.cc + ex.other + ex.withheld;
+  return (
+    <div className="hint spend-api">
+      Anthropic API: billed by Anthropic{api.billedThrough ? <> through {shortDate(localDateStr(new Date(api.billedThrough)))}</> : null}
+      {api.estimatedFrom ? '; later hours are list-price estimates' : ''}.{' '}
+      {ex.includeClaudeCode ? 'Claude Code usage on the organization is included (anthropicApiIncludeClaudeCode).'
+        : left > 0 ? <>{money(left)} of the organization’s usage in the last 30 days is left out: Claude Code usage this PC’s logs already count, and usage that can’t be told apart from it yet.</>
+          : 'Claude Code usage on the organization is left out — this PC’s logs already count it.'}{' '}
+      Not part of plan value.
+    </div>
+  );
+}
+
 // ---- c-4: by source ---------------------------------------------------------------
 function SourcePanel({ data, period, colorMap }) {
   const narrowShell = useMedia(BP.md); // ≤1024: no rail, the filter lives in the top bar
@@ -245,7 +263,7 @@ function SourcePanel({ data, period, colorMap }) {
         <div className="spend-src-body single">
           <div className="spend-src-main">
             <div className="hint spend-single">
-              Single source: <b>{srcLabel(s, meta)}</b>{est.includes(s) ? <> <Est /></> : null} accounts for 100% of this view.
+              Single source: <b>{srcLabel(s, meta)}</b>{est.includes(s) ? <> <Est title={s === API_SOURCE ? API_EST_TITLE : undefined} /></> : null} accounts for 100% of this view.
             </div>
             <Sparkline period={period} color={s ? colorMap.get(s) : undefined} />
           </div>
@@ -281,7 +299,7 @@ function SourcePanel({ data, period, colorMap }) {
                   <span className="two">
                     <span className="t-row">
                       <span className="t">{srcLabel(r.s, meta)}</span>
-                      {est.includes(r.s) ? <Est /> : null}
+                      {est.includes(r.s) ? <Est title={r.s === API_SOURCE ? API_EST_TITLE : undefined} /> : null}
                     </span>
                     <span className="sub">{r.s}</span>
                   </span>
@@ -292,6 +310,7 @@ function SourcePanel({ data, period, colorMap }) {
               </div>
             ))}
           </div> : null}
+          {by[API_SOURCE] ? <ApiNote api={data.anthropicApi} /> : null}
         </div>
         {allTime}
       </div>

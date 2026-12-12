@@ -66,7 +66,10 @@ completely alone.
    Burnglass keeps only the numbers it shows, never the account or user id in those
    replies.
 3. **Meshy credits (opt-in):** `api.meshy.ai`, with the API key you paste.
-4. **Exchange rates (only with a non-USD currency):** the European Central Bank's public
+4. **Anthropic API usage (opt-in):** `api.anthropic.com/v1/organizations/…` (the
+   organization's usage and cost reports), with the Admin API key you paste. Read-only
+   report endpoints; nothing about your local usage is sent.
+5. **Exchange rates (only with a non-USD currency):** the European Central Bank's public
    daily reference rates (`www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml`), about
    twice a day, only while a currency from its list is in use for display, a budget or a
    plan price, and never with a fixed rate you typed. It's a plain download of a public
@@ -98,16 +101,22 @@ analytics, no telemetry and no phone-home.
 - The saved meter reading (`~/.burnglass/meters-cache.json`) holds percentages and reset
   times only, never a token. Turning meters off deletes it.
 
-## Meshy API key
+## Keys you paste (Meshy, Anthropic Admin API)
 
-Meshy is the only service Burnglass authenticates to with a key **you** supply.
+Meshy and the Anthropic Admin API are the only services Burnglass authenticates to with a
+key **you** supply. The same rules hold for both: the Meshy key goes only to
+`api.meshy.ai`, the Admin API key only to `api.anthropic.com` (in the `x-api-key`
+header; redirects are not followed, so it can't be sent on to another host).
 
-- It's stored in `~/.burnglass/config.json` (`meshyApiKey`). The dashboard sends it in a
-  request body, never a URL.
-- It's sent only to `api.meshy.ai`, in a request header.
+- It's stored in `~/.burnglass/config.json` (`meshyApiKey` / `anthropicAdminKey`). The
+  dashboard sends it in a request body, never a URL.
+- It's sent only to its own service, in a request header.
 - It's never logged, never put in a URL, and never included in the dashboard payload or
   exports; the payload only says whether a key is set.
-- A new `config.json` that holds the key is created readable by you only (on Linux and macOS).
+- A new `config.json` that holds a key is created readable by you only (on Linux and macOS).
+- An Admin API key can read (and an admin can manage) the whole organization. Burnglass
+  only calls the usage and cost report endpoints with it; revoke it in the Console if you
+  stop using this feature. Turning the feature off keeps the key until you remove it.
 
 ## The local server
 

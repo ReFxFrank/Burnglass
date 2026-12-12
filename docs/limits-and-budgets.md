@@ -186,7 +186,9 @@ as a multiple of that cost, for example *5.3× your plan's cost*, and shows up t
 calendar months against a 1× break-even line. Click a month's bar to select that month as
 the period.
 
-It always covers **all sources**, because your plan doesn't change with the filter.
+It always covers **all sources**, because your plan doesn't change with the filter, except
+the opt-in *Anthropic API* source: API calls on your own keys are billed separately, never
+by the subscription, so the card leaves them out and says how much that was.
 Every tool is repriced at list prices (Continue's local estimates and Cline's and Roo's
 own recorded costs are folded in as they are), so it's a measure of value, not a bill.
 A month under 1× is shown neutrally, never in red. Setting the amount to 0 clears both

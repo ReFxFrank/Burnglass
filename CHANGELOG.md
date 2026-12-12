@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+- **Anthropic API usage (opt-in).** Calls you make with your own Anthropic API keys now
+  show up as their own source, *Anthropic API*: turn on **System → Integrations →
+  Anthropic API usage** and paste an **Admin API key** (`sk-ant-admin01-…`; an
+  organization admin creates one in the Console under Settings → Admin keys — an
+  individual account needs to set up an organization first). It appears in the totals,
+  the spend chart, By source, the exports and history.
+  - Billed figures come from Anthropic's cost report and arrive 4–24 hours late. The hours
+    after them are estimated from the hourly usage report at list price (marked *est*) and
+    replaced by the billed figure once it arrives, never counted twice.
+  - Claude Code usage on the organization is left out (this PC's logs already count it),
+    and so is usage Anthropic can't attribute or that can't be told apart from Claude Code
+    yet. The dashboard says how much was left out. `"anthropicApiIncludeClaudeCode": true`
+    counts everything, for an organization whose Claude Code runs elsewhere.
+  - Not part of plan value (an API bill isn't paid by your subscription), the 5-hour
+    block, sessions or the effort and project breakdowns.
+  - The key is kept in `config.json`, sent only to `api.anthropic.com`, and never logged
+    or shown back. Turning it off deletes the stored usage; the key stays until you remove
+    it. `--summary` shows the API's share of the 30 days.
+
 ## v2.5.0 — Phone access, and prices, models and limits brought up to date
 
 - **Phone access.** Open the dashboard on your phone over your home Wi-Fi: turn on
