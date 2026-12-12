@@ -7889,7 +7889,7 @@ function onClaudeAccountSwitched(prev, next, now) {
   meterObsSwitchAt = now;
   _meterSamples.clear();
   if (metersEnabled()) persistMetersCache();
-  if (prev !== undefined && accountsState.started) {
+  if (accountsOwner && accountsState.started) {
     console.log('[burnglass] Claude login changed — account meters now follow the signed-in account' +
       (next ? '' : ' (no account signed in)'));
   }

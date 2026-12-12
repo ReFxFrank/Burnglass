@@ -17,6 +17,13 @@ opted in and amounts in US dollars, it makes no network calls at all.
   that exists, and for the optional effort hook, a saved effort level and the `ultracode`
   setting, which it also reads from Claude Code's managed-settings.json policy file) and, with account
   meters on, the login token.
+- Claude Code's global config file (`~/.claude.json`, or `.claude.json` in
+  `CLAUDE_CONFIG_DIR`): only its `oauthAccount` block, to tell which Claude account is
+  signed in. Burnglass keeps an opaque id (a hash), the display name, a **masked** email,
+  the organization name (any email in it masked) and the plan word; everything else in
+  the file is dropped as soon as it is read. Plus the change time of
+  `.credentials.json` (not its contents) to tell a real login change from another app
+  rewriting the account block.
 - `~/.codex` (or `CODEX_HOME`): Codex's rollouts (`sessions/` and `archived_sessions/`,
   compressed `.jsonl.zst` ones included) and, with account meters on, the login token.
 - Claude Desktop's session titles (its `claude-code-sessions` folder in the app's data
@@ -100,6 +107,10 @@ analytics, no telemetry and no phone-home.
 - Burnglass never mints or refreshes a token; it uses the login those tools already saved.
 - The saved meter reading (`~/.burnglass/meters-cache.json`) holds percentages and reset
   times only, never a token. Turning meters off deletes it.
+- `~/.burnglass/accounts.json` (several Claude accounts) holds an opaque account id, the
+  display fields above, your labels, when each account was signed in, and each account's
+  last percentages. Never a token, nothing derived from one, never a raw email or account
+  UUID. Turning meters off deletes the saved percentages; labels stay.
 
 ## Keys you paste (Meshy, Anthropic Admin API)
 

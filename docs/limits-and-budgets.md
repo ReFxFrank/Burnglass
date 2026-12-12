@@ -94,6 +94,55 @@ answers 429, the card's **Why?** shows:
   and why a Burnglass status line may send nothing (not a Pro, Max or Ultra plan, or no
   Claude Code session in use).
 
+### Two or more Claude accounts
+
+If you switch between Claude accounts in one Claude Code (`/logout`, then `/login` with
+the other account), Burnglass keeps them apart:
+
+- **It notices which account is signed in.** It reads, read-only, the account block
+  Claude Code keeps in its own config file (`~/.claude.json`, or `.claude.json` inside
+  `CLAUDE_CONFIG_DIR`) and when `.credentials.json` changed. It keeps only a short
+  opaque id, the display name, a masked email (`a***@example.com`), the organization
+  name, the plan word and your own label. Never a token.
+- **Limits follow the signed-in account**, exactly as before: the Account limits card,
+  the tray, the strip, the status line, `--summary` and the alerts all show the account
+  in use now. A new **Claude accounts** panel (it appears once a second account has been
+  seen) lists every account: the signed-in one live, the others as their **last good
+  reading** with *last seen …*. Those refresh when you switch back. A window that reset
+  since is dimmed; readings older than 8 days are dropped. They never raise alerts.
+- **After a switch** the meters start over for the new account. They show that account's
+  own last good reading (if it is less than 12 hours old) until its first check, never the
+  previous account's numbers. A check that was still running when you switched is
+  dropped. Status-line readings from a session of the old login are ignored until
+  Anthropic answers that session again.
+- **Spend is split by account** in **Breakdown → By account**: each account's Claude Code
+  spend for the period, plus *Unattributed*, *Claude Desktop* (it signs in on its own) and
+  *Other models via Claude Code* (another vendor's model through an Anthropic-compatible
+  endpoint). The rows add up to the period's Claude Code spend; totals are unchanged.
+  Days sealed into the history archive keep their split after Claude Code prunes the logs.
+- **Give each account a name** with **Label** in the Claude accounts panel. **Forget**
+  drops an account's saved reading, label and display fields. Its share of past spend
+  stays, under *Account N*.
+
+Limitations:
+
+- Burnglass learns the split **from the moment it first sees an account**. Earlier usage,
+  and time when Burnglass wasn't running *and* the account changed, is *Unattributed*
+  (never guessed). If the same account is signed in on both sides of such a gap, the gap
+  is that account's.
+- The split is by time. On Windows and Linux Claude Code keeps its login in
+  `.credentials.json`, and running sessions pick up a new login (since Claude Code 2.1.333
+  they stop and ask). On a Mac (Keychain) a session that was already running can keep the
+  old login for a while, and its usage then lands under the new account.
+- The Claude desktop app's Code tab can rewrite the account block with **its** account
+  while Claude Code's own login stays the same. Burnglass counts a change as a switch only
+  when the login file changed too (within two minutes). Otherwise the panel says the files
+  disagree and keeps the current account.
+- Separate config folders (`CLAUDE_CONFIG_DIR`, Anthropic's documented way to stay signed
+  in to two accounts at once) are one account per Burnglass: point `CLAUDE_CONFIG_DIR` at
+  the folder you want to watch.
+- `"accountTracking": false` in `config.json` turns all of this off.
+
 ### Codex account tokens
 
 With a Codex login present (`~/.codex/auth.json`, read-only), the same switch also shows

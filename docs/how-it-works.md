@@ -273,10 +273,27 @@ windows and all-time totals survive log pruning. A live day always wins over its
 archived copy, so nothing is counted twice. History is on by default;
 `{"history": false}` turns it off.
 
+With two or more Claude accounts seen, each Claude Code cell also keeps its split by
+account (`acct`), so **By account** survives pruning too. A version older than 2.7 that
+re-seals a day still in the logs may drop that split for the day; the next 2.7 seal puts
+it back while the logs still hold the day.
+
 The archive keeps only day, source and model totals. By effort, By project, the heatmap,
 the cache savings and the fast-mode figures are computed from entries still in your logs.
 The cards' ⓘ tooltips say so, and the cache and fast-mode figures state their coverage
 when it's well below the period total.
+
+## Several Claude accounts
+
+Claude Code keeps one login per config folder. When you switch accounts with `/logout`
+and `/login`, Burnglass notices it (read-only) from the account block in Claude Code's
+`.claude.json` together with a change of `.credentials.json`, and records the time in
+`~/.burnglass/accounts.json`. Claude Code entries are then given to the account that was
+signed in at their timestamp. Claude Code doesn't write the account into each transcript
+line in a form that tells two personal accounts apart reliably (its per-session
+organization record copies the same shared, last-writer-wins cache), so the time is the
+evidence. See [Limits → Two or more Claude accounts](limits-and-budgets.md#two-or-more-claude-accounts)
+for what that means in practice.
 
 ## What Burnglass can and can't see
 

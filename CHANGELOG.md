@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased (v2.7.0) — Several Claude accounts
+
+- **Two Claude accounts, one Claude Code.** If you switch accounts with `/logout` and
+  `/login`, Burnglass now notices which account is signed in (read-only, from the account
+  block in Claude Code's `.claude.json` and the change time of `.credentials.json`) and
+  keeps them apart. Totals are unchanged.
+  - **Breakdown → By account** splits each period's Claude Code spend by the account that
+    was signed in at the time, plus *Unattributed* (before Burnglass first saw an account,
+    or a switch while it wasn't running), *Claude Desktop* (it signs in on its own) and
+    *Other models via Claude Code*. The rows add up to the Claude Code spend. Sealed days
+    keep the split in the history archive.
+  - **Limits & budget → Claude accounts** lists every account: the signed-in one live, the
+    others with their last good limits reading and *last seen …*. The tray, strip, status
+    line, `--summary` and alerts follow the signed-in account, as before.
+  - After a switch the meters never show the previous account's numbers as the new one's:
+    a check still running is dropped, the saved reading is tagged with its account,
+    status-line readings from the old login's sessions are ignored, and the 429 backoff
+    belongs to the account that earned it.
+  - Give accounts a name (**Label**, up to 32 characters) or **Forget** one's saved reading.
+    The signed-in account's name shows in the top bar.
+  - Stored in `~/.burnglass/accounts.json`: an opaque id, display name, masked email,
+    plan word, labels, the switch times and percentages. Never a token or a raw email.
+    `"accountTracking": false` turns it off.
+  - Limits: the split is learned from now on; on a Mac a session already running can keep
+    the old login for a while after a switch; when the Claude desktop app rewrites the
+    account block without a login change, Burnglass keeps the current account.
+
 ## v2.6.0 — Your Anthropic API usage, from the Admin API
 
 - **Anthropic API usage (opt-in).** Calls you make with your own Anthropic API keys now
