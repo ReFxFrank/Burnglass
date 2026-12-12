@@ -95,3 +95,17 @@
 .bd-tip-n { color: var(--text-3); text-align: right; }
 .bd-tip-p { color: var(--text-2); text-align: right; }
 .bd-tip-path { font-family: var(--font-mono); font-size: var(--fs-2xs); color: var(--text); overflow-wrap: anywhere; margin-bottom: 2px; }
+
+/* ---- By account (2.7) ---- */
+.sec-breakdown .tbl-acct .tr {
+  grid-template-columns: minmax(0, 260px) minmax(120px, 1fr) 52px 64px 60px;
+  min-height: 33px;
+}
+.sec-breakdown .tbl-acct .cell-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.sec-breakdown .tbl-acct .cell-name .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.sec-breakdown .tbl-acct .acc-badge { flex: none; }
+@container (max-width: 619px) {
+  .sec-breakdown .tbl-acct .tr { grid-template-columns: minmax(0, 140px) minmax(80px, 1fr) 48px; }
+  .sec-breakdown .tbl-acct .c-tok,
+  .sec-breakdown .tbl-acct .c-msg { display: none; }
+}

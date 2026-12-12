@@ -20,6 +20,7 @@ import {
 } from './lib.js';
 import { Icon, BrandMark, Wordmark } from './icons.jsx';
 import { Btn, IconBtn, Pill, Sheet, StopButton, WarnBar, Empty, Swatch, Est, Seg, Panel, Section, cx } from './ui.jsx';
+import { signedInLabel } from './accounts.jsx';
 import { MiniOverview } from './mini.jsx';
 import { integrationIssues, INTEGRATION_NAME, INTEGRATION_SETUP_FLAG } from './notices.js';
 
@@ -676,6 +677,9 @@ function TopBar({ data, error, title, period, srcSummary, theme }) {
         </span>
       </div>
       <div className="tb-sp" />
+      {signedInLabel(data) ? (
+        <Pill icon="key" href="#limits" title="The Claude account signed in to Claude Code now — limits, tray, strip and status line follow it">{signedInLabel(data)}</Pill>
+      ) : null}
       <span className="live" title="What your agents are doing right now (latest main-conversation activity)">
         <span className={cx('dot', s.tone === 'warn' && 'warn')} aria-hidden="true" />
         <span className="lt"><LiveText s={s} /></span>

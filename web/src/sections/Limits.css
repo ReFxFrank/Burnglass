@@ -210,3 +210,17 @@
   .sec-limits .gauge { grid-template-columns: 124px minmax(0, 1fr); gap: 10px; }
   .sec-limits .gauge-svg { width: 124px; height: 73px; }
 }
+
+/* ---- Claude accounts (2.7): one row per account, the others' last good reading ---- */
+.sec-limits .lim-accounts .acc-row { padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--line); min-width: 0; }
+.sec-limits .lim-accounts .acc-row:first-of-type { border-top: 0; }
+.sec-limits .lim-accounts .acc-head { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; min-width: 0; }
+.sec-limits .lim-accounts .acc-head .sp { flex: 1; }
+.sec-limits .lim-accounts .acc-name { font-size: var(--fs-sm); font-weight: var(--fw-semi); overflow-wrap: anywhere; }
+.sec-limits .lim-accounts .acc-seen,
+.sec-limits .lim-accounts .acc-sub { font-size: var(--fs-xs); }
+.sec-limits .lim-accounts .acc-note { margin: 6px 0 0; }
+.sec-limits .lim-accounts .acc-row .mgrid-wrap { margin-top: var(--sp-2); border-bottom: 0; }
+.sec-limits .lim-accounts .acc-edit { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; min-width: 0; }
+.sec-limits .lim-accounts .acc-edit .input { width: 220px; max-width: 100%; height: 28px; }
+.sec-limits .lim-accounts .acc-err { color: var(--crit); font-size: var(--fs-xs); }

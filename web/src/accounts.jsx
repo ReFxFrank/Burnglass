@@ -1,0 +1,214 @@
+// =============================================================================
+// accounts.jsx — Claude accounts (2.7.0). Several Claude logins taking turns in
+// one Claude Code folder (/logout + /login): the server keeps a timeline of
+// which one was signed in (payload.accounts) and splits Claude Code spend by
+// it (period.byAccount / totals.byAccount). Nothing here shows unless at least
+// two accounts were seen.
+//
+//   <ClaudeAccounts data thresholds viewOnly onSaved />  Limits: every account,
+//     the signed-in one live (its limits are the Account limits panel), the
+//     others as their last good reading; inline label edit + forget.
+//   <AccountSplit period accounts />                      Breakdown: "By account".
+//   accountName(accounts, key) / signedInLabel(data)
+// Colour only from tokens; styles in sections/Limits.css + Breakdown.css.
+// =============================================================================
+import { useState } from 'react';
+import { MeterCell } from './meters.jsx';
+import { Badge, Btn, MBar, Panel, cx } from './ui.jsx';
+import { BRAND, ago, money, num, postJson, tokens } from './lib.js';
+
+const SPECIAL = {
+  _u: 'Unattributed',
+  _desktop: 'Claude Desktop',
+  _other: 'Other models via Claude Code',
+};
+const SPECIAL_TIP = {
+  _u: `Before ${BRAND} first saw which account was signed in, or while it was not running and the account changed — never guessed.`,
+  _desktop: 'Claude Desktop and Cowork sessions sign in on their own, separately from Claude Code’s login, so they are not split by account.',
+  _other: 'Another vendor’s model run through Claude Code (an Anthropic-compatible endpoint) — no Claude login involved.',
+};
+
+export function multiAccount(data) {
+  const a = data && data.accounts;
+  return !!(a && a.enabled && Array.isArray(a.list) && a.list.length >= 2);
+}
+export function accountName(accounts, key) {
+  if (Object.prototype.hasOwnProperty.call(SPECIAL, key)) return SPECIAL[key];
+  const a = accounts && Array.isArray(accounts.list) ? accounts.list.find((x) => x.key === key) : null;
+  return a ? String(a.label || a.defaultLabel || 'Account') : 'Removed account';
+}
+// The signed-in account's label for the top bar / limits header (≥ 2 accounts).
+export function signedInLabel(data) {
+  if (!multiAccount(data)) return null;
+  const cur = data.accounts.list.find((a) => a.current);
+  return cur ? String(cur.label) : null;
+}
+
+function LabelEdit({ acct, onSaved, onCancel }) {
+  const [text, setText] = useState(acct.labelSet ? acct.label : '');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  async function save(e) {
+    e.preventDefault();
+    setBusy(true); setErr(null);
+    try { await postJson('/api/accounts/label', { key: acct.key, label: text }); await onSaved(); onCancel(); }
+    catch (x) { setErr(x && x.message ? x.message : String(x)); }
+    setBusy(false);
+  }
+  return (
+    <form className="acc-edit" onSubmit={save}>
+      <input
+        className="input"
+        value={text}
+        maxLength={32}
+        placeholder={acct.defaultLabel}
+        aria-label="Account label"
+        autoFocus
+        disabled={busy}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Escape') onCancel(); }}
+      />
+      <Btn size="sm" variant="primary" type="submit" disabled={busy}>Save</Btn>
+      <Btn size="sm" variant="ghost" onClick={onCancel} disabled={busy}>Cancel</Btn>
+      {err ? <span className="acc-err">{err}</span> : null}
+    </form>
+  );
+}
+
+function AccountRow({ acct, thresholds, viewOnly, onSaved, metersOn }) {
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  async function forget() {
+    if (!window.confirm(`Forget the saved limits reading and label of “${acct.label}”? Its share of past spend stays.`)) return;
+    setBusy(true);
+    try { await postJson('/api/accounts/forget', { key: acct.key }); await onSaved(); } catch (_) { /* next poll */ }
+    setBusy(false);
+  }
+  const m = acct.meters;
+  const rows = !acct.current && m && Array.isArray(m.buckets) ? m.buckets : [];
+  const sub = [];
+  if (acct.plan) sub.push(acct.plan);
+  if (acct.email && acct.email !== acct.label) sub.push(acct.email);
+  return (
+    <div className={cx('acc-row', acct.current && 'current')}>
+      <div className="acc-head">
+        {editing ? (
+          <LabelEdit acct={acct} onSaved={onSaved} onCancel={() => setEditing(false)} />
+        ) : (
+          <>
+            <b className="acc-name">{acct.label}</b>
+            {acct.current
+              ? <Badge tone="accent">Signed in</Badge>
+              : <span className="muted acc-seen">{acct.lastSeen ? `last seen ${ago(acct.lastSeen)}` : 'not seen yet'} · not signed in</span>}
+            {sub.length ? <span className="muted acc-sub">{sub.join(' · ')}</span> : null}
+            <span className="sp" />
+            {viewOnly ? null : (
+              <>
+                <Btn size="sm" variant="ghost" icon="edit" onClick={() => setEditing(true)} disabled={busy}>Label</Btn>
+                <Btn size="sm" variant="ghost" onClick={forget} disabled={busy}>Forget</Btn>
+              </>
+            )}
+          </>
+        )}
+      </div>
+      {acct.current ? (
+        <p className="hint acc-note">Live — its limits are in Account limits{metersOn ? '' : ' once Account meters are on'}.</p>
+      ) : !metersOn ? null : rows.length ? (
+        <>
+          <p className="hint acc-note">
+            Last good reading from {ago(m.fetchedAt)}. These refresh when you switch back to this account in Claude Code.
+            {m.noFiveHour ? ' No 5-hour limit on this account.' : ''}
+          </p>
+          <div className="mgrid-wrap">
+            <div className="mgrid" style={{ '--mc-cols': Math.min(4, Math.max(1, rows.length)), '--mc-cols-sm': Math.min(2, rows.length) }}>
+              {rows.map((b) => <MeterCell key={b.key} b={b} provider="claude" thresholds={thresholds} staleText="window reset since this reading" />)}
+            </div>
+          </div>
+        </>
+      ) : (
+        <p className="hint acc-note">No saved limits reading yet — {BRAND} reads it the next time this account is signed in.</p>
+      )}
+    </div>
+  );
+}
+
+export function ClaudeAccounts({ data, thresholds, viewOnly, onSaved, className }) {
+  if (!multiAccount(data)) return null;
+  const a = data.accounts;
+  const metersOn = !!(data.meters && data.meters.enabled);
+  const since = a.timelineSince ? ` since ${new Date(a.timelineSince).toLocaleDateString()}` : '';
+  return (
+    <Panel
+      title="Claude accounts"
+      className={cx('lim-accounts', className)}
+      ctx={`${a.list.length} accounts on this machine`}
+      info={`${BRAND} notices which Claude account is signed in to Claude Code (read-only, from Claude Code’s own files) and splits Claude Code spend by it from then on${since}; earlier usage is Unattributed. The tray, strip, status line and alerts follow the signed-in account. Another account’s limits are its last good reading and refresh when you switch back.`}
+      flush
+    >
+      {a.pending ? (
+        <div className="lim-note warn">
+          <span className="ln-t">Claude Code’s account file names another account than the login in use (the Claude desktop app can do this). {BRAND} keeps the signed-in one until the login itself changes.</span>
+        </div>
+      ) : null}
+      {a.list.map((acct) => (
+        <AccountRow key={acct.key} acct={acct} thresholds={thresholds} viewOnly={viewOnly} onSaved={onSaved} metersOn={metersOn} />
+      ))}
+    </Panel>
+  );
+}
+
+// ---- Breakdown: By account ------------------------------------------------------------
+export function AccountSplit({ period, accounts }) {
+  const split = period && period.byAccount;
+  if (!split) return null;
+  const order = (accounts && Array.isArray(accounts.list) ? accounts.list.map((x) => x.key) : []);
+  const keys = Object.keys(split).filter((k) => split[k] && (split[k].messages > 0 || split[k].cost > 0));
+  keys.sort((x, y) => {
+    const sx = x.startsWith('_') ? 1 : 0, sy = y.startsWith('_') ? 1 : 0;
+    if (sx !== sy) return sx - sy;
+    const ix = order.indexOf(x), iy = order.indexOf(y);
+    return (ix < 0 ? 99 : ix) - (iy < 0 ? 99 : iy) || split[y].cost - split[x].cost;
+  });
+  const total = keys.reduce((s, k) => s + split[k].cost, 0);
+  const max = keys.length ? Math.max(...keys.map((k) => split[k].cost)) : 0;
+  if (!keys.length) return <p className="hint">No Claude Code activity in this window.</p>;
+  const cur = accounts && accounts.current;
+  return (
+    <>
+      <div className="bd-cq">
+        <div className="tbl tbl-acct" role="table" aria-label="Claude Code spend by account">
+          <div className="tr th" role="row">
+            <span role="columnheader">Account</span>
+            <span role="columnheader">Spend</span>
+            <span role="columnheader" className="r">Share</span>
+            <span role="columnheader" className="r c-tok">Tokens</span>
+            <span role="columnheader" className="r c-msg">Msgs</span>
+          </div>
+          {keys.map((k) => {
+            const r = split[k];
+            const special = k.startsWith('_');
+            return (
+              <div className="tr" role="row" key={k}>
+                <span className="cell-name" role="cell" title={special ? SPECIAL_TIP[k] : undefined}>
+                  <span className={cx('t', special && 'italic')}>{accountName(accounts, k)}</span>
+                  {k === cur ? <Badge tone="accent" className="acc-badge">Signed in</Badge> : null}
+                </span>
+                <span className="barcell" role="cell">
+                  <MBar value={r.cost} max={max} />
+                  <span className="v">{money(r.cost)}</span>
+                </span>
+                <span className="r muted" role="cell">{total > 0 ? ((r.cost / total) * 100).toFixed(r.cost / total < 0.01 ? 2 : 1) + '%' : '0%'}</span>
+                <span className="r muted c-tok" role="cell">{tokens(r.tokens)}</span>
+                <span className="r muted c-msg" role="cell">{num(r.messages)}</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <p className="hint bd-cov">
+        Adds up to this period’s {money(total)} of Claude Code spend. {BRAND} learns the split from the moment it first sees an account
+        signed in; earlier usage stays Unattributed.
+      </p>
+    </>
+  );
+}

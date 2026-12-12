@@ -42,7 +42,8 @@
 // =============================================================================
 import { useEffect, useRef, useState } from 'react';
 import { Section, Panel, Btn, Seg, InputGroup, Input, Tip, cx } from '../ui.jsx';
-import { AccountLimits } from '../meters.jsx';
+import { AccountLimits } from '../meters.jsx';
+import { ClaudeAccounts, signedInLabel } from '../accounts.jsx';
 import { BRAND, MONTHS, curPrefix, displayCurrency, dur, launchInfo, money, postJson, toDisplay } from '../lib.js';
 import './Limits.css';
 
@@ -490,6 +491,7 @@ export default function Limits({ id, data, period, thresholds, srcFilter, onPeri
       <AccountLimits
         className={side ? 'c-8' : 'c-12'}
         meters={src.meters}
+        accountLabel={signedInLabel(src)}
         codexMeters={src.codexMeters}
         codexUsage={src.codexUsage}
         thresholds={th}
@@ -509,6 +511,7 @@ export default function Limits({ id, data, period, thresholds, srcFilter, onPeri
           viewOnly={viewOnly}
         />
       </div> : null}
+      <ClaudeAccounts className="c-12" data={src} thresholds={th} viewOnly={viewOnly} onSaved={refresh} />
     </Section>
   );
 }

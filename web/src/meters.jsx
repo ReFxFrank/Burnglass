@@ -70,7 +70,7 @@ export function Countdown({ ts, prefix = 'resets in' }) {
 }
 
 // ---- one bucket -------------------------------------------------------------------
-export function MeterCell({ b, provider, thresholds }) {
+export function MeterCell({ b, provider, thresholds, staleText }) {
   const stale = !!b.stale;
   const pct = isFinite(b.pct) ? Number(b.pct) : 0;
   const tone = stale ? '' : meterTone(pct, thresholds);
@@ -110,7 +110,7 @@ export function MeterCell({ b, provider, thresholds }) {
       />
       <div className="mc-foot">
         {stale
-          ? <span>{staleNote(provider)}</span>
+          ? <span>{staleText || staleNote(provider)}</span>
           : b.resetsAt ? <Countdown ts={b.resetsAt} /> : null}
       </div>
     </div>
@@ -360,7 +360,7 @@ export function MeterChecks({ meters, statuslineCmd, hasStatusline, viewOnly }) 
   );
 }
 
-export function AccountLimits({ meters, codexMeters, codexUsage, thresholds, onRecheck, className, statuslineCmd, hasStatusline, viewOnly }) {
+export function AccountLimits({ meters, accountLabel, codexMeters, codexUsage, thresholds, onRecheck, className, statuslineCmd, hasStatusline, viewOnly }) {
   const ro = !!viewOnly || !onRecheck;
   const [checking, setChecking] = useState(false);
   const [err, setErr] = useState(null);
@@ -434,6 +434,7 @@ export function AccountLimits({ meters, codexMeters, codexUsage, thresholds, onR
   if (cells.length) ctx.push('% used');
   if (showClaude) {
     const t = anth.status === 'ok' ? anth.fetchedAt : anth.lastGoodAt;
+    if (accountLabel) ctx.push('Claude account: ' + accountLabel);
     if (t) ctx.push(`Claude ${anth.status === 'ok' ? 'refreshed' : 'as of'} ${ago(t)}`);
     if (anth.observed && anth.observed.fresh) ctx.push(liveWindows(anth.observed, anth.noFiveHour).label + ' live from Claude Code');
     // A verified Ultra account: say why there is no 5-hour row.

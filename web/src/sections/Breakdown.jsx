@@ -34,6 +34,7 @@ import {
   money, tokens, num, prettyModel, projectBase, effortLabel,
   EFFORT_LEVELS, EFFORT_RAMP, useMedia, BP,
 } from '../lib.js';
+import { AccountSplit, multiAccount } from '../accounts.jsx';
 import './Breakdown.css';
 
 // Effort buckets in display order. Unknown recorded levels (a future level the
@@ -340,6 +341,16 @@ export default function Breakdown({ id, data, period }) {
       >
         <ProjectTable period={period} />
       </Panel>
+      {multiAccount(data) && period.byAccount ? (
+        <Panel
+          span={12}
+          title="By account"
+          ctx={`${period.label} · Claude Code`}
+          info="Claude Code spend split by the Claude account that was signed in at the time (one Claude Code folder, accounts switched with /login). Claude Desktop sessions sign in on their own and stay apart; time before the first sighting, or a switch while the dashboard server was not running, is Unattributed. Archived days keep the split they were sealed with."
+        >
+          <AccountSplit period={period} accounts={data.accounts} />
+        </Panel>
+      ) : null}
     </Section>
   );
 }
