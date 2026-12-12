@@ -22,8 +22,10 @@ opted in and amounts in US dollars, it makes no network calls at all.
   signed in. Burnglass keeps an opaque id (a hash), the display name, a **masked** email,
   the organization name (any email in it masked) and the plan word; everything else in
   the file is dropped as soon as it is read. Plus the change time of
-  `.credentials.json` (not its contents) to tell a real login change from another app
-  rewriting the account block.
+  `.credentials.json` to tell a real login change from another app rewriting the account
+  block, and, with account meters on, the plan word (`subscriptionType`, e.g. `max`) from
+  that same credentials file, which the account meters already read. The token in it is
+  never stored.
 - `~/.codex` (or `CODEX_HOME`): Codex's rollouts (`sessions/` and `archived_sessions/`,
   compressed `.jsonl.zst` ones included) and, with account meters on, the login token.
 - Claude Desktop's session titles (its `claude-code-sessions` folder in the app's data

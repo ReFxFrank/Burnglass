@@ -218,7 +218,7 @@ suites; they are listed in `CLAUDE.md`.
 | `burnglass.log` | The server log, written when Burnglass runs in the background (the Windows exe) or restarts after an update; from a terminal it prints to the console instead. **System** shows the latest lines either way. |
 | `server.json` | The running server's port and pid, so `--statusline` and `--summary` can find it. |
 | `meters-cache.json` | The last good account-meter reading (percentages and reset times, never a token), tagged with the Claude account it belongs to. Deleted when you turn meters off. |
-| `accounts.json` | The Claude accounts seen on this machine: opaque ids, display name, masked email, plan word, your labels, when each was signed in, and each account's last good limits reading. Never a token. |
+| `accounts.json` | The Claude accounts seen on this machine: opaque ids, display name, masked email, plan word (from Claude Code's account block, or `subscriptionType` in its credentials file), your labels, when each was signed in, and each account's last good limits reading. Never a token. |
 | `fx-rates.json` | The last ECB exchange rates, written only while a non-USD currency uses them. |
 | `meshy.json` | Meshy task history (credits and task types, never your prompts). |
 | `anthropic-api.json` | Anthropic API usage by hour, model and key id (billed rows and recent estimates, never the key). Kept under 16 MB: past that, rows older than a week merge across keys, then the oldest days go (days already sealed into `history/` stay). Deleted when you turn it off or change the key. |

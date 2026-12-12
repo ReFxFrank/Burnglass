@@ -21,11 +21,13 @@ const SPECIAL = {
   _u: 'Unattributed',
   _desktop: 'Claude Desktop',
   _other: 'Other models via Claude Code',
+  _cloud: 'Claude via a cloud provider',
 };
 const SPECIAL_TIP = {
   _u: `Before ${BRAND} first saw which account was signed in, or while it was not running and the account changed — never guessed.`,
   _desktop: 'Claude Desktop and Cowork sessions sign in on their own, separately from Claude Code’s login, so they are not split by account.',
   _other: 'Another vendor’s model run through Claude Code (an Anthropic-compatible endpoint) — no Claude login involved.',
+  _cloud: 'A Claude model logged under an Amazon Bedrock, Google Vertex AI or Microsoft Foundry id — billed by that cloud, not by a Claude login. Cloud or API-key runs logged under the plain model name can’t be told apart and stay with the signed-in account.',
 };
 
 export function multiAccount(data) {
@@ -75,11 +77,11 @@ function LabelEdit({ acct, onSaved, onCancel }) {
   );
 }
 
-function AccountRow({ acct, thresholds, viewOnly, onSaved, metersOn }) {
+function AccountRow({ acct, index, thresholds, viewOnly, onSaved, metersOn }) {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   async function forget() {
-    if (!window.confirm(`Forget the saved limits reading and label of “${acct.label}”? Its share of past spend stays.`)) return;
+    if (!window.confirm(`Forget “${acct.label}”: its saved limits reading, label and name? It will show as “Account ${index + 1}” until it is signed in again; its share of past spend stays.`)) return;
     setBusy(true);
     try { await postJson('/api/accounts/forget', { key: acct.key }); await onSaved(); } catch (_) { /* next poll */ }
     setBusy(false);
@@ -150,8 +152,8 @@ export function ClaudeAccounts({ data, thresholds, viewOnly, onSaved, className 
           <span className="ln-t">Claude Code’s account file names another account than the login in use (the Claude desktop app can do this). {BRAND} keeps the signed-in one until the login itself changes.</span>
         </div>
       ) : null}
-      {a.list.map((acct) => (
-        <AccountRow key={acct.key} acct={acct} thresholds={thresholds} viewOnly={viewOnly} onSaved={onSaved} metersOn={metersOn} />
+      {a.list.map((acct, i) => (
+        <AccountRow key={acct.key} acct={acct} index={i} thresholds={thresholds} viewOnly={viewOnly} onSaved={onSaved} metersOn={metersOn} />
       ))}
     </Panel>
   );

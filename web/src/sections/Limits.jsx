@@ -42,7 +42,7 @@
 // =============================================================================
 import { useEffect, useRef, useState } from 'react';
 import { Section, Panel, Btn, Seg, InputGroup, Input, Tip, cx } from '../ui.jsx';
-import { AccountLimits } from '../meters.jsx';
+import { AccountLimits } from '../meters.jsx';
 import { ClaudeAccounts, signedInLabel } from '../accounts.jsx';
 import { BRAND, MONTHS, curPrefix, displayCurrency, dur, launchInfo, money, postJson, toDisplay } from '../lib.js';
 import './Limits.css';

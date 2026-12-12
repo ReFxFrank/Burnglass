@@ -116,9 +116,10 @@ the other account), Burnglass keeps them apart:
   dropped. Status-line readings from a session of the old login are ignored until
   Anthropic answers that session again.
 - **Spend is split by account** in **Breakdown → By account**: each account's Claude Code
-  spend for the period, plus *Unattributed*, *Claude Desktop* (it signs in on its own) and
+  spend for the period, plus *Unattributed*, *Claude Desktop* (it signs in on its own),
   *Other models via Claude Code* (another vendor's model through an Anthropic-compatible
-  endpoint). The rows add up to the period's Claude Code spend; totals are unchanged.
+  endpoint) and *Claude via a cloud provider* (a Claude model logged under an Amazon
+  Bedrock, Google Vertex AI or Microsoft Foundry id, billed by that cloud). The rows add up to the period's Claude Code spend; totals are unchanged.
   Days sealed into the history archive keep their split after Claude Code prunes the logs.
 - **Give each account a name** with **Label** in the Claude accounts panel. **Forget**
   drops an account's saved reading, label and display fields. Its share of past spend
@@ -136,8 +137,12 @@ Limitations:
   old login for a while, and its usage then lands under the new account.
 - The Claude desktop app's Code tab can rewrite the account block with **its** account
   while Claude Code's own login stays the same. Burnglass counts a change as a switch only
-  when the login file changed too (within two minutes). Otherwise the panel says the files
-  disagree and keeps the current account.
+  when the login file changed too (within two minutes), or when a later login rewrites
+  both files together. Otherwise the panel says the files disagree and keeps the current
+  account.
+- Claude Code usually logs a Bedrock or Vertex call under the plain model name, and a run
+  with an API key looks like any other: such usage can't be told apart from the
+  subscription's and lands under the signed-in account.
 - Separate config folders (`CLAUDE_CONFIG_DIR`, Anthropic's documented way to stay signed
   in to two accounts at once) are one account per Burnglass: point `CLAUDE_CONFIG_DIR` at
   the folder you want to watch.

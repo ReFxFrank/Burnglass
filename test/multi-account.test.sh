@@ -20,7 +20,15 @@
 #   6  labels (sanitised, <= 32, unknown key 400, X-Pulse required) + forget
 #   7  attribution A/B/Unattributed/Desktop/other-vendor adds up to the Claude
 #      Code total; archive cells carry the split after the logs are pruned
-#   8  nothing written under the Claude folder; no token in any file or log
+#   9  a /login to an account that was ALREADY pending (the desktop app's
+#      overwrite minutes earlier) is accepted; a token refresh alone is not
+#  10  meters-cache.json keeps the current account's tag while pending
+#  11  a saved 429 backoff of the old account survives a start under another
+#      account (filed under the old one)
+#  12  a signed-out start never restores the previous account's reading; a
+#      timeline entry whose account record is missing becomes Unattributed
+#   8  (runs last) nothing written under the Claude folder or Claude Code's
+#      .claude.json; no token in any file, log, payload or /api/accounts reply
 # Ports: mock 5171, server 5172 (fails fast if busy).
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -70,7 +78,7 @@ done
 # Mock usage endpoint: a DIFFERENT reading per fake token; /delay?ms= slows it.
 node -e '
 const http = require("http");
-let delay = 0, hits = { A: 0, B: 0 };
+let delay = 0, hits = { A: 0, B: 0 }, fail429 = new Set();
 const body = (a, b) => JSON.stringify({
   five_hour: { utilization: a, resets_at: new Date(Date.now() + 2.4 * 3600e3).toISOString() },
   seven_day: { utilization: b, resets_at: new Date(Date.now() + 3 * 86400e3).toISOString() },
@@ -79,10 +87,12 @@ http.createServer((q, s) => {
   const u = new URL(q.url, "http://x");
   if (u.pathname === "/delay") { delay = +u.searchParams.get("ms") || 0; s.end("ok"); return; }
   if (u.pathname === "/hits") { s.end(JSON.stringify(hits)); return; }
+  if (u.pathname === "/fail429") { const w = u.searchParams.get("who"); if (u.searchParams.get("on") === "1") fail429.add(w); else fail429.delete(w); s.end("ok"); return; }
   const auth = q.headers.authorization || "";
   const who = auth === "Bearer sk-test-acct-AAAA" ? "A" : auth === "Bearer sk-test-acct-BBBB" ? "B" : null;
   setTimeout(() => {
     if (!who) { s.writeHead(401); s.end("{}"); return; }
+    if (fail429.has(who)) { s.writeHead(429, { "Retry-After": "600" }); s.end("{}"); return; }
     hits[who]++;
     s.writeHead(200, { "Content-Type": "application/json" });
     s.end(who === "A" ? body(11, 22) : body(77, 88));
@@ -154,6 +164,9 @@ const waitFor = async (fn, ms = 8000) => { const t0 = Date.now(); let s; while (
 const acct = (s, k) => s.accounts.list.find((a) => a.key === k);
 const split = (s, period = 'last7') => (s.periods.find((p) => p.key === period) || {}).byAccount || {};
 const tok = (s, k, period) => (split(s, period)[k] || { tokens: 0 }).tokens;
+const noTok = (o, m) => ok(!/sk-test/.test(JSON.stringify(o)), m + ': no token in it');
+const mock = (p) => new Promise((r) => http.get('http://127.0.0.1:5171' + p, (res) => { res.resume(); res.on('end', r); }));
+const readJ = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (_) { return null; } };
 
 (async () => {
   try {
@@ -164,12 +177,13 @@ const tok = (s, k, period) => (split(s, period)[k] || { tokens: 0 }).tokens;
     const credsMtime = fs.statSync(path.join(CL, '.credentials.json')).mtimeMs;
     fs.writeFileSync(path.join(HOME, 'accounts.json'), JSON.stringify({ v: 1, checkedAt: now - 5000, credsMtime,
       accounts: { [KEY.A]: { firstSeen: now - 3 * 86400e3, lastSeen: now - 5000 } }, timeline: [{ at: now - 3 * 86400e3, key: KEY.A }] }));
-    const exp = { u: 0, A: 0, B: 0, desk: 0, other: 0 };
+    const exp = { u: 0, A: 0, B: 0, desk: 0, other: 0, cloud: 0 };
     exp.u += lines('pre', now - 4 * 86400e3, 2, 1000);         // before the timeline → Unattributed
     exp.A += lines('hist', now - 2 * 86400e3, 1, 2000);        // A, sealed then pruned (part 7)
     exp.A += lines('a1', now - 60e3, 3, 100);                  // A today
     exp.desk += lines('desk', now - 50e3, 1, 7, 'claude-sonnet-5', 'claude-desktop');             // Claude Desktop: its own login
     exp.other += lines('glm', now - 40e3, 1, 9, 'glm-5.4');     // another vendor via Claude Code
+    exp.cloud += lines('bedrock', now - 30e3, 1, 11, 'us.anthropic.claude-sonnet-5-5-v1:0'); // partner cloud: not the claude.ai login
 
     // ---- 1: single account -------------------------------------------------
     await start();
@@ -180,6 +194,8 @@ const tok = (s, k, period) => (split(s, period)[k] || { tokens: 0 }).tokens;
     ok(acct(s, KEY.A).plan === 'Max', '1  plan word from the login (subscriptionType)');
     ok(!JSON.stringify(s).includes(EMAIL.A) && !JSON.stringify(s).includes('alice@'), '1  no raw email anywhere in the payload (org name masked too)');
     ok(s.meters.buckets.every((b) => !('account' in b)) && s.meters.enabled === true, '1  payload.meters keeps its shape');
+    ok(acct(s, KEY.A).meters === null, '1  the signed-in account carries no list meters (its live reading is payload.meters)');
+    noTok(s, '1  summary');
     const tot1 = s.totals.byAccount;
     ok(tot1 && Math.abs(Object.values(tot1).reduce((a, v) => a + v.tokens, 0) - s.totals.tokens) < 1e-6, '1  totals.byAccount adds up to the Claude Code total');
     await sleep(300);
@@ -198,6 +214,7 @@ const tok = (s, k, period) => (split(s, period)[k] || { tokens: 0 }).tokens;
     ok(a2 && !a2.current && a2.meters && a2.meters.buckets.find((b) => b.key === 'five_hour').pct === 11, '2  A keeps its last good reading (11), not current');
     ok(a2.lastSeen && a2.lastSeen <= Date.now(), '2  A has a last-seen time');
     ok(acct(s, KEY.B).label === 'Bob' && acct(s, KEY.B).plan === 'Pro', '2  B labelled by display name, plan Pro');
+    noTok(s, '2  summary after the switch');
     exp.B += lines('b1', Date.now() + 5, 2, 200);
     await sleep(50);
 
@@ -238,6 +255,7 @@ const tok = (s, k, period) => (split(s, period)[k] || { tokens: 0 }).tokens;
     await start();
     s = await summary();
     ok(s.accounts.current === KEY.B, '4  start after a switch while down: B current');
+    noTok(s, '4  summary');
     ok(pct(s) !== 11 && pct(s) !== 15, '4  A\'s saved meters-cache.json not restored as B\'s (got ' + pct(s) + ')');
     exp.B += lines('b2', Date.now() + 5, 1, 50);
     await sleep(50);
@@ -260,6 +278,7 @@ const tok = (s, k, period) => (split(s, period)[k] || { tokens: 0 }).tokens;
     // ---- 6: labels + forget ---------------------------------------------------
     let r = await post('/api/accounts/label', { key: KEY.A, label: '  Work\u0007 account with a very long name indeed  ' });
     ok(r.status === 200 && acct(r.body, KEY.A).label === 'Work account with a very long na' && acct(r.body, KEY.A).labelSet, '6  label set, control char stripped, capped at 32');
+    noTok(r.body, '6  label reply');
     r = await post('/api/accounts/label', { key: 'ffffffffffffffff', label: 'x' });
     ok(r.status === 400, '6  unknown key -> 400');
     r = await req('POST', '/api/accounts/label', { key: KEY.A, label: 'x' });
@@ -269,6 +288,7 @@ const tok = (s, k, period) => (split(s, period)[k] || { tokens: 0 }).tokens;
     await post('/api/accounts/label', { key: KEY.A, label: 'Work' });
     r = await post('/api/accounts/forget', { key: KEY.A });
     const fa = acct(r.body, KEY.A);
+    noTok(r.body, '6  forget reply');
     ok(r.status === 200 && fa && !fa.labelSet && fa.meters === null && fa.email === null && /^Account \d$/.test(fa.label), '6  forget: reading, label and display fields gone');
 
     // ---- 7: attribution ------------------------------------------------------
@@ -281,6 +301,7 @@ const tok = (s, k, period) => (split(s, period)[k] || { tokens: 0 }).tokens;
     ok(tok(s, KEY.B) === exp.B, '7  B tokens ' + tok(s, KEY.B) + ' = ' + exp.B);
     ok(tok(s, '_u') === exp.u, '7  Unattributed ' + tok(s, '_u') + ' = ' + exp.u + ' (before the timeline + the changed downtime)');
     ok(tok(s, '_desktop') === exp.desk && tok(s, '_other') === exp.other, '7  Desktop and other-vendor rows kept apart');
+    ok(tok(s, '_cloud') === exp.cloud, '7  partner-cloud id (Bedrock) kept apart from the accounts (' + tok(s, '_cloud') + ')');
     const cost = Object.values(sp).reduce((a, v) => a + v.cost, 0);
     ok(Math.abs(cost - l7.cost) < 1e-9, '7  costs add up too');
     // archive: the sealed past day keeps its split after the log is pruned
@@ -298,10 +319,84 @@ const tok = (s, k, period) => (split(s, period)[k] || { tokens: 0 }).tokens;
     ok(tok(s, KEY.A) === exp.A && tok(s, '_u') === exp.u, '7  after pruning, the archive keeps the split (A ' + tok(s, KEY.A) + ', _u ' + tok(s, '_u') + ')');
     await stop();
 
+    // ---- 9: a /login to the account that was already pending ---------------------
+    process.env.PULSE_ACCOUNT_SWITCH_WINDOW_MS = '1000';
+    await start();
+    s = await summary();
+    ok(s.accounts.current === KEY.B, '9  start: B current');
+    login('A', false);                                          // desktop app overwrites oauthAccount
+    s = await summary();
+    ok(s.accounts.current === KEY.B && s.accounts.pending, '9  oauthAccount names A, credentials unchanged: pending');
+    await sleep(1600);                                          // longer than the switch window
+    fs.writeFileSync(path.join(CL, '.credentials.json'), JSON.stringify({ claudeAiOauth:
+      { accessToken: 'sk-test-acct-BBBB', refreshToken: 'sk-test-refresh-B2', expiresAt: 9999999999998, subscriptionType: 'pro' } }));
+    await summary();
+    s = await summary();
+    ok(s.accounts.current === KEY.B && s.accounts.pending, '9  a token refresh alone (no account-file rewrite) does not confirm A');
+    await sleep(1600);
+    login('A');                                                 // the real /login A
+    s = await summary();
+    ok(s.accounts.current === KEY.A && !s.accounts.pending, '9  the real /login A is accepted although A was pending for longer than the window');
+    s = await waitFor((x) => pct(x) === 11);
+    ok(pct(s) === 11, '9  A\'s own reading (11)');
+    noTok(s, '9  summary');
+
+    // ---- 10: meters-cache.json keeps the current account's tag while pending ----------
+    await sleep(1600);                                          // the /login above is outside the window now
+    login('B', false);
+    s = await summary();
+    ok(s.accounts.current === KEY.A && s.accounts.pending, '10 pending B (A\'s token still in use)');
+    await post('/api/meters/recheck');
+    await sleep(300);
+    let mc = readJ(path.join(HOME, 'meters-cache.json'));
+    ok(mc && mc.account === KEY.A && mc.buckets.find((b) => b.key === 'five_hour').pct === 11, '10 cache tagged with A while pending (got ' + (mc && mc.account) + ')');
+    login('A', false);
+    s = await summary();
+    ok(s.accounts.current === KEY.A && !s.accounts.pending, '10 back to A: pending cleared');
+
+    // ---- 11: A's 429 backoff survives a start under B ----------------------------------
+    await mock('/fail429?who=A&on=1');
+    await post('/api/meters/recheck');
+    s = await waitFor((x) => x.meters.status === 'rate-limited');
+    ok(s.meters.status === 'rate-limited', '11 A rate-limited');
+    await sleep(200);
+    mc = readJ(path.join(HOME, 'meters-cache.json'));
+    ok(mc && mc.account === KEY.A && mc.nextAttemptAt > Date.now(), '11 cache holds A\'s backoff');
+    await stop();
+    login('B');
+    await start();
+    s = await summary();
+    ok(s.accounts.current === KEY.B && pct(s) !== 11, '11 start as B: A\'s reading not shown (got ' + pct(s) + ')');
+    const a11 = acct(s, KEY.A);
+    ok(a11 && a11.meters && a11.meters.rateLimitedUntil > Date.now(), '11 A keeps its backoff (filed under A)');
+    await mock('/fail429?who=A&on=0');
+
+    // ---- 12: signed-out start; a timeline key without a record ----------------------
+    s = await waitFor((x) => pct(x) === 77);
+    ok(pct(s) === 77, '12 B live (77)');
+    await stop();
+    fs.unlinkSync(path.join(CL, '.credentials.json'));
+    fs.writeFileSync(CJ, JSON.stringify({ numStartups: 4, projects: { '/x': { allowedTools: [] } } }));
+    const ajx = readJ(path.join(HOME, 'accounts.json'));
+    ajx.timeline.push({ at: now - 70e3, key: 'ffffffffffffffff' }); // before a1; no record for this key
+    ajx.timeline.sort((x, y) => x.at - y.at);
+    fs.writeFileSync(path.join(HOME, 'accounts.json'), JSON.stringify(ajx));
+    await start();
+    s = await summary();
+    ok(s.accounts.current === null, '12 signed out: no current account');
+    ok(pct(s) === null && pct(s, 'seven_day') === null, '12 the previous account\'s saved reading is not restored (got ' + pct(s) + '/' + pct(s, 'seven_day') + ')');
+    ok(tok(s, '_u') === exp.u + 300 && tok(s, KEY.A) === exp.A - 300,
+      '12 recordless timeline key -> Unattributed, not the previous account (_u ' + tok(s, '_u') + ', A ' + tok(s, KEY.A) + ')');
+    noTok(s, '12 summary');
+    await stop();
+    const cjSnap = fs.readFileSync(CJ, 'utf8'), cjM = fs.statSync(CJ).mtimeMs;
+
     // ---- 8: containment ------------------------------------------------------
     const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]);
     const clFiles = walk(CL).map((f) => path.relative(CL, f).replace(/\\/g, '/')).sort();
     ok(clFiles.every((f) => f === '.credentials.json' || /^projects\/p\/[a-z0-9]+\.jsonl$/.test(f)), '8  nothing written under the Claude folder (' + clFiles.length + ' files)');
+    ok(fs.readFileSync(CJ, 'utf8') === cjSnap && fs.statSync(CJ).mtimeMs === cjM, '8  .claude.json untouched');
+    ok(JSON.stringify(fs.readdirSync(path.join(T, 'cfg')).sort()) === JSON.stringify(['.claude.json', 'claude']), '8  nothing new beside the Claude folder');
     const homeText = walk(HOME).map((f) => fs.readFileSync(f, 'utf8')).join('\n');
     ok(!/sk-test/.test(homeText) && !/sk-test/.test(logs), '8  no token in any Burnglass file or log');
     ok(!logs.includes(EMAIL.A) && !logs.includes(EMAIL.B), '8  no email in the logs');

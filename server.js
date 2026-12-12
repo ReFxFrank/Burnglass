@@ -6935,7 +6935,7 @@ function refreshAccountMeters(done, trigger) {
     metersState.lastGoodAt = Date.now();
     metersState.error = buckets.length ? null : 'no usage buckets in response';
     console.log(`[burnglass] account meters refreshed (${buckets.length} bucket(s))`);
-    persistMetersCache();
+    persistMetersCache(!!acctTrack && claudeCredsMtime() !== acctTrack.creds);
     // This account's last good reading, kept for when another one is signed in.
     fileClaudeAccountReading(acctTrack, buckets, metersState.noFiveHour, cred.plan);
     done && done(metersState);
@@ -7270,7 +7270,7 @@ function removeMetersCache() {
   try { fs.unlinkSync(f); console.log('[burnglass] account meters off — removed ' + homeLabel(METERS_CACHE_FILE)); } catch (_) { /* none */ }
 }
 
-function persistMetersCache() {
+function persistMetersCache(unowned) {
   if (!metersCacheOwner || !metersEnabled()) return;
   const f = metersCachePath();
   if (!f) return;
@@ -7293,7 +7293,13 @@ function persistMetersCache() {
   // Additive (2.7): which Claude account (the opaque accounts.json key, never
   // anything from the token) the reading belongs to, so a restart after a
   // /login never shows it as the new account's. Older readers ignore it.
-  if (accountsState.current && !accountsState.pending) snap.account = accountsState.current;
+  // A pending identity does not change the owner: pending means the
+  // credentials did NOT move, so the token behind the reading is still the
+  // current account's. When the credentials moved while the fetch ran
+  // (`unowned`), the reading has no known owner: '-' (never restored while
+  // account tracking is on).
+  if (unowned) snap.account = '-';
+  else if (accountsState.current) snap.account = accountsState.current;
   // Per-process temp name: an old process finishing a fetch while its
   // successor starts must not interleave into one temp file.
   const tmp = f + '.' + process.pid + '.tmp';
@@ -7361,9 +7367,27 @@ function restoreMetersCache() {
   // Another Claude account is signed in now than the one this reading (and
   // its backoff) belongs to: it stays that account's (accounts.json keeps its
   // snapshot) and is not shown as this one's.
+  // Signed out counts too (current null after the first observation), and a
+  // reading tagged with no known owner ('-') is never shown as anyone's. An
+  // untagged file is a pre-2.7 cache and is restored as before.
   const cacheAcct = typeof j.account === 'string' && ACCOUNT_KEY_RE.test(j.account) ? j.account : null;
-  if (cacheAcct && accountsState.current && cacheAcct !== accountsState.current) {
-    console.log('[burnglass] account meters: the saved reading belongs to another Claude account — waiting for this login\'s first check');
+  const foreign = j.account !== undefined && (cacheAcct
+    ? (accountsState.started || accountsState.current) && cacheAcct !== accountsState.current
+    : accountTrackingEnabled());
+  if (foreign) {
+    // Its 429 backoff stays that account's, so switching back to it later
+    // does not ask again inside Anthropic's backoff.
+    const na0 = j.nextAttemptAt;
+    const r = cacheAcct && accountsState.accounts[cacheAcct];
+    if (r && typeof na0 === 'number' && isFinite(na0) && na0 > now) {
+      if (!r.meters) r.meters = { fetchedAt: now, buckets: [], noFiveHour: false };
+      r.meters.backoffUntil = Math.min(na0, now + METERS_429_MAX_MS);
+      r.meters.streak = Number.isInteger(j.streak) && j.streak > 0 ? Math.min(j.streak, 16) : 1;
+      accountsState.dirty = true;
+      persistAccounts(true);
+    }
+    console.log('[burnglass] account meters: the saved reading belongs to ' +
+      (cacheAcct ? 'another Claude account' : 'no known Claude account') + ' — waiting for this login\'s first check');
     return;
   }
 
@@ -7490,6 +7514,7 @@ const accountsState = {
   gen: 0,                          // bumps on every accepted switch
   identSig: null,
   ident: null,
+  identWrite: null,                // {key, at}: the last REWRITE of Claude Code's account file seen (its mtime) and who it named
   dirty: false,
   lastWriteAt: 0,
 };
@@ -7595,7 +7620,12 @@ function readClaudeIdentity() {
         ? { state: 'unreadable' } // mid-write or foreign: not a sign-out
         : identityFromOauthAccount(j.oauthAccount);
     }
-    if (res.state !== 'unreadable') { accountsState.identSig = sig; accountsState.ident = res; }
+    if (res.state !== 'unreadable') {
+      accountsState.identSig = sig; accountsState.ident = res;
+      // When the file was last written and which account it named: a /login
+      // rewrites it together with .credentials.json, a token refresh does not.
+      if (res.state === 'signed-in') accountsState.identWrite = { key: res.key, at: Math.min(st.mtimeMs, Date.now()) };
+    }
     return res;
   }
   return { state: 'none' };
@@ -7696,10 +7726,14 @@ function loadAccountsIfNeeded() {
     let last = 0;
     for (const t of j.timeline.slice(-ACCOUNTS_TIMELINE_MAX)) {
       if (!t || typeof t !== 'object' || !validTime(t.at, now) || t.at <= last) continue;
-      if (t.key !== null && !(typeof t.key === 'string' && accountsState.accounts[t.key])) continue;
+      // A key with no account record (hand edit, a record that failed
+      // validation) becomes "no known account" — dropping the entry would let
+      // the previous account's segment silently take that period's spend
+      // (same rule as the live eviction in touchClaudeAccount).
+      const key = typeof t.key === 'string' && accountsState.accounts[t.key] ? t.key : null;
       const prev = accountsState.timeline[accountsState.timeline.length - 1];
-      if (prev && prev.key === t.key) continue;
-      accountsState.timeline.push({ at: t.at, key: t.key });
+      if (prev && prev.key === key) continue;
+      accountsState.timeline.push({ at: t.at, key });
       last = t.at;
     }
   }
@@ -7846,10 +7880,19 @@ function pollClaudeAccount(force) {
   } else {
     if (!accountsState.pending || accountsState.pending.key !== key) accountsState.pending = { key, since: now };
     const p = accountsState.pending;
-    const credsNear = accountsState.credsChangedAt && Math.abs(accountsState.credsChangedAt - p.since) <= ACCOUNT_SWITCH_WINDOW_MS;
-    if (cm == null || key == null || accountsState.current == null || credsNear) {
+    const cc = accountsState.credsChangedAt;
+    const credsNear = cc && Math.abs(cc - p.since) <= ACCOUNT_SWITCH_WINDOW_MS;
+    // A /login to the account that was ALREADY pending (e.g. the desktop app
+    // rewrote oauthAccount minutes earlier): `since` is stale, but the login
+    // rewrites the account file again next to the credentials. A token
+    // refresh rewrites only the credentials, so it never confirms.
+    const iw = accountsState.identWrite;
+    const loginNear = !credsNear && cc && cc > p.since && iw && iw.key === key && iw.at >= p.since - ACCOUNT_SWITCH_WINDOW_MS
+      && Math.abs(cc - iw.at) <= ACCOUNT_SWITCH_WINDOW_MS;
+    if (cm == null || key == null || accountsState.current == null || credsNear || loginNear) {
       let at = p.since;
-      if (credsNear) at = Math.min(at, accountsState.credsChangedAt);
+      if (credsNear) at = Math.min(at, cc);
+      if (loginNear) at = Math.max(p.since, Math.min(cc, iw.at));
       if (prevPoll) at = Math.max(at, prevPoll + 1);
       acceptClaudeAccount(key, at, now);
     }
@@ -7972,11 +8015,16 @@ function claudeAccountsKnown() {
 // usage on a Claude model, split by account; '_desktop' = Claude Desktop /
 // Cowork (its own sign-in, not the CLI's — never attributed); '_other' =
 // another vendor's model through Claude Code (an Anthropic-compatible proxy:
-// no Claude login involved); null = not Claude Code usage at all.
+// no Claude login involved); '_cloud' = a Claude model under a partner-cloud
+// id (Bedrock `[geo.]anthropic.…`, Vertex `…@YYYYMMDD`, Foundry `-fast`):
+// billed by that cloud, not the claude.ai login. Bedrock / Vertex runs logged
+// under the CANONICAL id, and API-key runs, can't be told apart and stay in
+// 'acct'; null = not Claude Code usage at all.
 function accountSplitBucket(source, model, custom) {
   if (custom || AGENT_SOURCES.has(source) || source === API_SOURCE) return null;
   if (source === 'claude-desktop') return '_desktop';
   if (!HIDDEN_MODELS.has(model) && !/claude/i.test(model)) return '_other';
+  if (typeof model === 'string' && (CLAUDE_PARTNER_PREFIX_RE.test(model) || /@\d{8}$/.test(model) || CLAUDE_FAST_IDS.has(model))) return '_cloud';
   return 'acct';
 }
 // Live entry → its cell's per-account map (cells are tiny; `acct` is set once).
@@ -8040,7 +8088,7 @@ function claudeAccountsForPayload() {
     const current = k === accountsState.current;
     const defaultLabel = claudeAccountDefaultLabel(r, i);
     let m = null;
-    if (meters && r.meters && now - r.meters.fetchedAt <= ACCOUNT_SNAPSHOT_MAX_AGE_MS) {
+    if (!current && meters && r.meters && now - r.meters.fetchedAt <= ACCOUNT_SNAPSHOT_MAX_AGE_MS) {
       m = {
         fetchedAt: r.meters.fetchedAt,
         noFiveHour: !!r.meters.noFiveHour,
