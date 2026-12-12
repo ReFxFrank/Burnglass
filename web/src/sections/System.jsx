@@ -571,7 +571,7 @@ function Integrations({ data, notify, thresholds, ovr }) {
     setBusy('aapi-key'); setNote(null);
     try {
       await postJson('/api/anthropic-api/key', { key: '' }); // body, never a URL
-      setNote({ at: 'anthropic-api', text: 'Key removed, and the stored API rows with it. Add a key to read the usage again.', tone: '' });
+      setNote({ at: 'anthropic-api', text: 'Key removed, and the stored hourly API rows with it (days already sealed into history stay in your totals, like every source). Add a key to read the usage again.', tone: '' });
     } catch (e) { setNote({ at: 'anthropic-api', text: 'Couldn’t remove the key: ' + e.message, tone: 'crit' }); }
     setBusy(null);
   }
@@ -599,7 +599,8 @@ function Integrations({ data, notify, thresholds, ovr }) {
   const aapiStat = !aapi ? null
     : aapi.supported === false ? <Stat tone="warn" title={aapi.reason || undefined}>Unavailable</Stat>
     : !on('anthropic-api') ? <Stat>Off</Stat>
-    : (!aapi.hasKey || aapi.status === 'missing-key') ? <Stat tone="warn">No key yet</Stat>
+    : !aapi.hasKey ? <Stat tone="warn">No key yet</Stat>
+    : aapi.status === 'missing-key' ? <Stat tone="warn" title={aapi.error || undefined}>Key unusable</Stat>
     : aapi.status === 'expired' ? <Stat tone="crit" title={aapi.error || undefined}>Key rejected</Stat>
     : aapi.status === 'error' ? <Stat tone="crit" title={aapi.error || undefined}>Error</Stat>
     : aapi.status === 'stale' ? <Stat tone="warn" title={aapi.error || undefined}>Stale</Stat>
@@ -613,18 +614,21 @@ function Integrations({ data, notify, thresholds, ovr }) {
       {aapi.billedThrough
         ? <>Billed by Anthropic through <b>{formatReset(aapi.billedThrough)}</b> ({ago(aapi.billedThrough)}){aapi.estimatedFrom
           ? '; the hours after that are list-price estimates (marked est) until the billed figure arrives' : ''}. </>
-        : aapi.status === 'ok' ? <>No billed usage reported yet. </> : null}
+        : aapi.billedUnavailable ? null : aapi.status === 'ok' ? <>No billed usage reported yet. </> : null}
+      {aapi.gap ? <>No figures yet for <b>{formatReset(aapi.gap.from)}</b> – <b>{formatReset(aapi.gap.to)}</b>: the hourly estimates reach back a week at most, and the billed read hasn’t caught up. </> : null}
+      {aapi.billedUnavailable ? <>Anthropic doesn’t offer billed usage for this organization (the Usage and Cost Analytics API answered 400, e.g. with HIPAA readiness), so no billed figures will come; only recent list-price estimates are shown, and the ones that can’t be told apart from Claude Code are never shown. </> : null}
       {aapiEx.includeClaudeCode
         ? <>Counting everything the organization reports, Claude Code included (anthropicApiIncludeClaudeCode). </>
         : aapiEx.any ? (
           <>Left out over the last 30 days so nothing is counted twice:{' '}
             {[aapiEx.cc > 0 ? <span key="cc"><b>{money(aapiEx.cc)}</b> of Claude Code usage (this PC’s logs already count it)</span> : null,
               aapiEx.other > 0 ? <span key="o"><b>{money(aapiEx.other)}</b> Anthropic couldn’t attribute to a product</span> : null,
-              aapiEx.withheld > 0 ? <span key="w"><b>{money(aapiEx.withheld)}</b> of recent hours from keys Claude Code may use, shown once billed</span> : null]
+              aapiEx.withheld > 0 ? <span key="w"><b>{money(aapiEx.withheld)}</b> of recent hours that can’t be told apart from Claude Code yet (keyless use, keys Claude Code used, keys not billed yet or with usage Anthropic couldn’t attribute){aapi.billedUnavailable ? '' : '; the part that isn’t Claude Code appears once billed'}</span> : null]
               .filter(Boolean).reduce((a, x, i) => (i ? [...a, '; ', x] : [x]), [])}.{' '}
           </>
         ) : null}
-      {(aapi.status === 'expired' || aapi.status === 'error' || aapi.status === 'stale') && aapi.error ? <><b>{aapi.error}</b> </> : null}
+      {aapiEx.keys > 0 ? <><b>{money(aapiEx.keys)}</b> of usage by the {aapiEx.keyCount === 1 ? 'key' : aapiEx.keyCount + ' keys'} in anthropicApiExcludeKeys is left out (another source counts it). </> : null}
+      {(aapi.status === 'expired' || aapi.status === 'error' || aapi.status === 'stale' || aapi.status === 'missing-key') && aapi.error ? <><b>{aapi.error}</b> </> : null}
       {aapi.estimateError ? <>Estimates: {aapi.estimateError}. </> : null}
     </span>
   ) : null;
@@ -799,7 +803,7 @@ function Integrations({ data, notify, thresholds, ovr }) {
                 ? (aapi.hasKey
                   ? 'Anthropic API usage on. The first read can take a minute; it then appears as its own source.'
                   : 'On. Add an Admin API key and ' + BRAND + ' starts reading the organization’s usage.')
-                : 'Off. ' + BRAND + ' stops calling the Admin API and deletes its stored API rows; your key stays in ' + homePath(data, 'config.json') + ' until you remove it.'),
+                : 'Off. ' + BRAND + ' stops calling the Admin API and deletes its stored hourly API rows (days already sealed into history stay in your totals, like every source); your key stays in ' + homePath(data, 'config.json') + ' until you remove it.'),
               'Anthropic API toggle failed: ');
             }}
             extra={on('anthropic-api') ? (
@@ -836,12 +840,18 @@ function Integrations({ data, notify, thresholds, ovr }) {
                   ? <span className="hint sys-aapi">The stored key doesn’t look like an Admin API key (sk-ant-admin01-…).</span> : null}
                 {aapiDetails}
               </>
+            ) : aapi.hasKey ? (
+              // Off with a stored key: removable without turning the source back on
+              // (which would send the key to Anthropic once more).
+              <Btn size="sm" variant="ghost" onClick={removeApiKey} disabled={busy === 'aapi-key'}>
+                {busy === 'aapi-key' ? 'Removing…' : 'Remove key'}
+              </Btn>
             ) : null}
           >
             Your Console organization’s API usage as its own spend source, with an Admin API key you paste (an org admin
             creates one under Settings → Admin keys; an individual Console account must set up an organization first).
             Billed figures arrive 4–24 h late; the hours after them are list-price estimates. Claude Code usage on the
-            org is left out, because this PC’s logs already count it. The key is kept in {homePath(data, 'config.json')},
+            org is left out, because this PC’s logs already count it; calls Cline, Roo Code, Continue or a custom source make with the org’s keys are in their own source too (list such keys in anthropicApiExcludeKeys). The key is kept in {homePath(data, 'config.json')},
             sent only to api.anthropic.com and never logged or shown back.
           </ToggleRow>
         ) : null}

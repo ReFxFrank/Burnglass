@@ -11,8 +11,14 @@
 // key or any "sk-ant" in a URL), badAuth, missing beta / version headers, the
 // User-Agent seen, paging violations (a page request whose other params
 // changed), group_by sets seen, and every requested range.
-// Control: /__reset, /__mode?set=ok|401|429|500, /__refreshed?hoursAgo=N
-// (data_refreshed_at), /__pid. Never prints the key.
+// Control: /__reset, /__mode?set=ok|401|429|500|report403|nocursor|a400|endless|endlessRecent[&delay=ms],
+// /__refreshed?hoursAgo=N|null (data_refreshed_at; null = no export yet: empty
+// data), /__pid. Never prints the key.
+//   report403      only the legacy hourly report answers 403
+//   nocursor       analytics pages say has_more without a next_page
+//   a400           analytics answers 400 (e.g. HIPAA readiness)
+//   endless        analytics usage pages never end (fresh cursor each time)
+//   endlessRecent  the same, only for ranges starting within the last 40 days
 const http = require('http');
 const url = require('url');
 
@@ -21,8 +27,9 @@ const KEY = process.env.AAPI_KEY || 'sk-ant-admin01-fake-DO-NOT-LOG-0123';
 const H = 3600 * 1000;
 const T0 = Math.floor(Date.now() / H) * H;
 const A = T0 - 30 * H, C = T0 - 10 * H, B = T0 - 3 * H;
-let refreshedHoursAgo = 20; // data_refreshed_at = T0 - this
+let refreshedHoursAgo = 20; // data_refreshed_at = T0 - this (null: no export yet)
 let mode = 'ok';
+let delayMs = 0;
 const zero = () => ({ total: 0, usage: 0, cost: 0, report: 0, other: 0, keyInUrl: 0, badAuth: 0, missingBeta: 0,
   missingVersion: 0, pageViolations: 0, ua: '', groups: {}, ranges: [] });
 let stats = zero();
@@ -87,8 +94,8 @@ http.createServer((q, s) => {
   const p = String(u.pathname || '');
   if (p === '/__stats') return json(s, 200, Object.assign({ mode, pid: process.pid, T0, A, B, C, refreshedHoursAgo }, stats));
   if (p === '/__reset') { stats = zero(); return json(s, 200, { ok: true }); }
-  if (p === '/__mode') { mode = String(u.query.set || 'ok'); return json(s, 200, { ok: true, mode }); }
-  if (p === '/__refreshed') { refreshedHoursAgo = Number(u.query.hoursAgo); return json(s, 200, { ok: true, refreshedHoursAgo }); }
+  if (p === '/__mode') { mode = String(u.query.set || 'ok'); delayMs = Number(u.query.delay) || 0; return json(s, 200, { ok: true, mode }); }
+  if (p === '/__refreshed') { refreshedHoursAgo = u.query.hoursAgo === 'null' ? null : Number(u.query.hoursAgo); return json(s, 200, { ok: true, refreshedHoursAgo }); }
   stats.total++;
   if (/sk-ant/i.test(q.url) || q.url.includes(KEY)) stats.keyInUrl++;
   stats.ua = String(q.headers['user-agent'] || '');
@@ -106,6 +113,8 @@ http.createServer((q, s) => {
   if (mode === '401') return err(s, 401, 'authentication_error', 'revoked');
   if (mode === '429') return err(s, 429, 'rate_limit_error', 'slow down', { 'retry-after': '120' });
   if (mode === '500') return err(s, 500, 'api_error', 'boom');
+  if (mode === 'report403' && p.endsWith('/messages')) return err(s, 403, 'permission_error', 'not allowed for this key');
+  if (mode === 'a400' && analytics) return err(s, 400, 'invalid_request_error', 'not available for this organization');
 
   const qq = u.query;
   const start = Date.parse(qq.starting_at), end = qq.ending_at ? Date.parse(qq.ending_at) : start + 31 * 24 * H;
@@ -128,6 +137,13 @@ http.createServer((q, s) => {
     if (more) { next = 'cur_' + Math.random().toString(36).slice(2); cursors.set(next, { sig: sigOf(qq), offset: offset + size }); }
     json(s, 200, Object.assign({ data, has_more: more, next_page: next }, extra || {}));
   };
+  const refreshedIso = refreshedHoursAgo == null ? null : iso(T0 - refreshedHoursAgo * H);
+  if (analytics && (mode === 'endless' || (mode === 'endlessRecent' && start >= T0 - 40 * 24 * H)) && p.endsWith('/usage')) {
+    const next = 'cur_' + Math.random().toString(36).slice(2);
+    cursors.set(next, { sig: sigOf(qq), offset: 0 });
+    return setTimeout(() => json(s, 200, { data: [], has_more: true, next_page: next, data_refreshed_at: refreshedIso }), delayMs);
+  }
+  if (analytics && refreshedHoursAgo == null) return json(s, 200, { data: [], has_more: false, next_page: null, data_refreshed_at: null });
   if (analytics) {
     const isCost = p.endsWith('/cost');
     const rows = (isCost ? costRows() : usageRows()).filter((r) => r.h >= start && r.h < end).sort((a, b) => a.h - b.h)
@@ -137,8 +153,9 @@ http.createServer((q, s) => {
         else row.usage = U(r.u);
         return row;
       });
+    if (mode === 'nocursor') return json(s, 200, { data: rows.slice(0, 2), has_more: true, next_page: null, data_refreshed_at: refreshedIso });
     // Page size 2 regardless of `limit`, so every refresh pages.
-    return page(rows, 2, { data_refreshed_at: iso(T0 - refreshedHoursAgo * H) });
+    return page(rows, 2, { data_refreshed_at: refreshedIso });
   }
   // legacy: one bucket per hour, empty ones included, oldest first; 5 per page
   const buckets = [];

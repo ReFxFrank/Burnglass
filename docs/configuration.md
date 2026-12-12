@@ -111,6 +111,7 @@ Your Console organization's API usage as its own source, *Anthropic API* (see
 | `anthropicApi` | off | Read the organization's usage and cost reports. Needs `anthropicAdminKey`. |
 | `anthropicAdminKey` | unset | An **Admin API key** (`sk-ant-admin01-…`, created by an organization admin under Settings → Admin keys). Best set from the dashboard (**System → Integrations → Anthropic API usage**), which sends it in a request body; the dashboard never shows it back. |
 | `anthropicApiIncludeClaudeCode` | off | `true` counts everything the organization reports, Claude Code included. Only for an organization whose Claude Code usage never runs on this PC; otherwise it is counted twice. |
+| `anthropicApiExcludeKeys` | unset | An array of API key ids (`apikey_…`, shown in the Console) to leave out, billed and estimated. For keys another local agent uses — Cline, Roo Code, Continue or a custom source already counts their calls — so they aren't counted twice. At most 100. |
 
 ### Windows companions
 
@@ -218,7 +219,7 @@ suites; they are listed in `CLAUDE.md`.
 | `meters-cache.json` | The last good account-meter reading (percentages and reset times, never a token). Deleted when you turn meters off. |
 | `fx-rates.json` | The last ECB exchange rates, written only while a non-USD currency uses them. |
 | `meshy.json` | Meshy task history (credits and task types, never your prompts). |
-| `anthropic-api.json` | Anthropic API usage by hour, model and key id (billed rows and recent estimates, never the key). Deleted when you turn it off or change the key. |
+| `anthropic-api.json` | Anthropic API usage by hour, model and key id (billed rows and recent estimates, never the key). Kept under 16 MB: past that, rows older than a week merge across keys, then the oldest days go (days already sealed into `history/` stay). Deleted when you turn it off or change the key. |
 | `modes.jsonl` | Effort levels logged by the optional hook. |
 | `discord-presence.json` | The Discord elapsed-timer start, so updates and quick restarts don't reset it. |
 | `tray.ps1` · `tray-error.log` | The tray icon's script and its own output (Windows). |

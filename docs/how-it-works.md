@@ -324,18 +324,30 @@ They become the source *Anthropic API* in the totals, charts, By source, exports
   already counted from this PC's logs, so billed rows Anthropic labels as Claude Code (or
   Cowork) are left out, and so are billed rows Anthropic can't attribute to a product. The
   hourly report has no product, so an estimated hour counts only for a key whose billed
-  history shows API use and no Claude Code; other estimated hours (keys Claude Code used,
-  keyless use, keys not billed yet) wait for the billed figure. The dashboard says how much
-  was left out. `anthropicApiIncludeClaudeCode: true` turns this off for an organization
-  whose Claude Code usage never runs on this PC.
+  history shows API use and neither Claude Code nor usage Anthropic couldn't attribute;
+  other estimated hours (keys Claude Code used, keyless use, keys not billed yet) wait for
+  the billed figure. The dashboard says how much was left out. `anthropicApiIncludeClaudeCode:
+  true` turns this off for an organization whose Claude Code usage never runs on this PC.
+  Claude Security's own work (`cc_security_autopatch`) is in no local log, so it counts.
+- **Other local agents.** Cline, Roo Code, Continue and custom sources already count their
+  own calls, so a key they use is counted twice unless you list its id in
+  `anthropicApiExcludeKeys` (left out, billed and estimated, and reported).
+- Estimates are at list price: Batch at half, Priority Tier at no token cost (its capacity
+  is committed spend, billed apart), Flex at full list price. Hours the estimates can't
+  reach (they go back a week) while the billed figures lag are shown as a gap.
 - It covers the last 90 days, refreshes the billed figures about hourly and the estimates
-  every 15 minutes, backs off on 429 (keeping the last numbers) and doesn't retry a
-  rejected key until you change it. Only the running dashboard server asks; `--summary`
-  only reads what it stored.
+  every 15 minutes, backs off on 429 and on errors (keeping the last numbers and every
+  fully read month) and won't retry a rejected key on its own until you change it (or turn
+  the source off and on). Only the running dashboard server asks; `--summary` only reads
+  what it stored.
 - It isn't part of **plan value** (an API bill isn't paid by a subscription), the 5-hour
   block, account meters, sessions, the heatmap, the effort / project breakdowns or the
   cache and fast-mode figures — the reports carry no session, project or effort.
-- The archive seals an API day only once billed figures cover all of it.
+- The archive seals an API day only once billed figures cover all of it. For a day the
+  stored billed rows cover completely, those rows decide the day — a revised figure, the
+  Claude Code switch or a changed excluded key replace what was sealed before. Turning the
+  source off, or a new key, deletes only the stored hourly rows: days already sealed stay
+  in your totals, like every other source's.
 
 ## Meshy credits
 

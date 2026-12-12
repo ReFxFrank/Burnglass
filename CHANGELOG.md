@@ -20,6 +20,21 @@
   - The key is kept in `config.json`, sent only to `api.anthropic.com`, and never logged
     or shown back. Turning it off deletes the stored usage; the key stays until you remove
     it. `--summary` shows the API's share of the 30 days.
+  - Calls Cline, Roo Code, Continue or a custom source make with the organization's keys
+    are already counted by that source: list those key ids in `anthropicApiExcludeKeys`
+    to leave them out (the dashboard shows how much).
+  - Review fixes before release: a sealed day follows the stored billed rows (a revised
+    figure or the Claude Code switch no longer leaves the old amount in history), turning
+    it off or a new key keeps sealed days, and the key can be removed while it's off. If
+    `config.json` can't be saved, off and Remove key say so (and stop for the session)
+    instead of reporting success. A read cut short keeps the months it finished, stops at
+    once when you turn it off, and never takes billed figures past this PC's clock. The
+    hourly report refusing the key no longer locks out the billed read. Priority Tier
+    estimates no longer count tokens at list price; Claude Security's own work counts;
+    hours neither billed nor estimated are shown as a gap; an oversized store is
+    compacted instead of failing to save; `config.json` is tightened to user-only on
+    Linux and macOS when a key is saved. The *est* badge only appears for periods that
+    reach the estimated hours.
 
 ## v2.5.0 — Phone access, and prices, models and limits brought up to date
 

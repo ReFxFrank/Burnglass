@@ -228,17 +228,46 @@ export const API_EST_TITLE = 'Recent hours priced at list price until Anthropic 
 // What payload.anthropicApi.excluded left out over its window (last 30 days):
 //   cc       Claude Code usage on the org (this PC's logs already count it)
 //   other    billed usage that can't be attributed (no product label…)
-//   withheld hourly estimates waiting for the billed figure (keys Claude Code
-//            used, keyless use, keys not billed yet)
+//   withheld hourly estimates that can't be told apart from Claude Code yet
+//            (keys Claude Code used, keyless use, keys not billed yet or
+//            with unattributed usage)
+//   keys     billed + estimated usage of keys listed in anthropicApiExcludeKeys
+//            (another local agent's source counts them)
 export function apiExcluded(api) {
   const ex = api && api.excluded;
   const c = (o) => (o && typeof o.cost === 'number' ? o.cost : 0);
-  if (!ex) return { cc: 0, other: 0, withheld: 0, any: false };
+  if (!ex) return { cc: 0, other: 0, withheld: 0, keys: 0, keyCount: 0, any: false };
   const cc = c(ex.billed && ex.billed.claudeCode);
   const other = c(ex.billed && ex.billed.unattributed);
   const e = ex.estimate || {};
   const withheld = c(e.claudeCodeKey) + c(e.noKey) + c(e.unknownKey);
-  return { cc, other, withheld, any: cc > 0 || other > 0 || withheld > 0, includeClaudeCode: !!ex.includeClaudeCode };
+  const keys = c(ex.billed && ex.billed.excludedKeys) + c(e.excludedKeys);
+  return {
+    cc, other, withheld, keys, keyCount: +ex.excludedKeyCount || 0,
+    any: cc > 0 || other > 0 || withheld > 0 || keys > 0, includeClaudeCode: !!ex.includeClaudeCode,
+  };
+}
+// The local day estimates of the API source start on (payload.anthropicApi
+// .estimatedFrom), or null: before it every API figure is billed.
+export function apiEstDate(data) {
+  const t = data && data.anthropicApi && data.anthropicApi.estimatedFrom;
+  return t ? localDateStr(new Date(t)) : null;
+}
+// Is source `s` estimated within `period`? payload.estimatedSources is global;
+// for the API source only a window that reaches its estimated hours is.
+export function estimatedIn(s, data, period) {
+  if (!data || !(data.estimatedSources || []).includes(s)) return false;
+  if (s !== API_SOURCE) return true;
+  const from = apiEstDate(data);
+  if (!from) return false;
+  const daily = period && period.daily;
+  if (!daily || !daily.length) return true;
+  return daily.some((d) => d.date >= from);
+}
+// The source → first-estimated-day map SpendChart's tooltip uses per day.
+export function estSinceMap(data) {
+  const from = apiEstDate(data);
+  return { [API_SOURCE]: from || '9999-12-31' };
 }
 // Live-state provider → the word the status line uses.
 export function providerWord(p) {

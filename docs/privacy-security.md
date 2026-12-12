@@ -113,10 +113,12 @@ header; redirects are not followed, so it can't be sent on to another host).
 - It's sent only to its own service, in a request header.
 - It's never logged, never put in a URL, and never included in the dashboard payload or
   exports; the payload only says whether a key is set.
-- A new `config.json` that holds a key is created readable by you only (on Linux and macOS).
+- A `config.json` that holds a key is readable by you only on Linux and macOS: a new one
+  is created that way, an existing one is tightened to 0600 when the key is saved.
 - An Admin API key can read (and an admin can manage) the whole organization. Burnglass
   only calls the usage and cost report endpoints with it; revoke it in the Console if you
-  stop using this feature. Turning the feature off keeps the key until you remove it.
+  stop using this feature. Turning the feature off keeps the key until you remove it;
+  **Remove key** works while it's off too, with no request to Anthropic.
 
 ## The local server
 

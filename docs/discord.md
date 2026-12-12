@@ -15,6 +15,10 @@ The activity rotates through three pages, one every 45 seconds (`discordRotateSe
 - **Past 7 days:** 500M tokens · $980
 - **All-time:** 2.69B tokens · $2,581
 
+The totals are the dashboard's, every source included — also *Anthropic API* when
+[Anthropic API usage](how-it-works.md#anthropic-api-usage) is on, so your status shows
+your API spend too.
+
 While you're working, a second line shows your model, effort and live session count,
 for example **Opus 5.5 · Extra High · 3 sessions**, or for Codex **GPT-6 Sol · High ·
 1 session**. The model and effort come from your main conversation, so subagents and

@@ -125,7 +125,9 @@ const LABEL_CH = 6.3; // px per character (11 px Inter) — x-label edge clampin
 //   avg        daily-average reference value ($/day) or null
 //   height     plot height in px (232 desktop, 180 phone)
 //   estimated  payload.estimatedSources (tooltip "est" marks)
-export function SpendChart({ period, colorMap, meta, avg = null, height = 232, estimated = [] }) {
+//   estSince   {source: 'YYYY-MM-DD'} — a source listed here is marked est only
+//              on days from that date (the Anthropic API: billed before it)
+export function SpendChart({ period, colorMap, meta, avg = null, height = 232, estimated = [], estSince = {} }) {
   const [plotRef, W] = useMeasure();
   const wrapRef = useRef(null);
   const lastPointer = useRef('mouse');
@@ -373,7 +375,7 @@ export function SpendChart({ period, colorMap, meta, avg = null, height = 232, e
               <div className="sc-tip-r" key={r.s}>
                 <i className="sw" style={{ background: colorMap.get(r.s) }} />
                 <span className="sc-tip-n">{srcLabel(r.s, meta)}</span>
-                {estimated.includes(r.s) ? <span className="est">est</span> : null}
+                {estimated.includes(r.s) && !(estSince[r.s] && d.date < estSince[r.s]) ? <span className="est">est</span> : null}
                 <b>{money(r.v)}</b>
               </div>
             )) : <div className="sc-tip-r sc-tip-none">No spend</div>}

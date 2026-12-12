@@ -72,6 +72,8 @@
 .meshy-kf-row .input { flex: 1 1 180px; min-width: 0; height: 30px; }
 .meshy-kf-row .btn { flex: none; }
 .meshy-kf-err { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--crit); overflow-wrap: anywhere; }
+/* an advisory check ("doesn't look like an Admin key") — a warning, not an error */
+.meshy-kf-err.meshy-kf-warn { color: var(--warn); }
 
 @media (max-width: 1024px) {
   .sec-meshy .meshy { grid-template-columns: minmax(180px, max-content) minmax(0, 1fr); }

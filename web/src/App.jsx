@@ -16,7 +16,7 @@ import {
   alertThresholds, readGraphicsMode, effectiveLite, applyGraphicsMode, useTheme, motionReduced,
   readSourceFilter, writeSourceFilter, readPeriod, writePeriod,
   fireAlertNotifications, requestAlertPermission, notifyPermission,
-  providerWord,
+  providerWord, estimatedIn, API_SOURCE, API_EST_TITLE,
 } from './lib.js';
 import { Icon, BrandMark, Wordmark } from './icons.jsx';
 import { Btn, IconBtn, Pill, Sheet, StopButton, WarnBar, Empty, Swatch, Est, Seg, Panel, Section, cx } from './ui.jsx';
@@ -577,7 +577,6 @@ function PeriodList({ periods, value, onChange, labelledBy }) {
 function SourceList({ all, filter, onChange, colorMap, period, data, labelledBy, noOnly }) {
   const set = new Set(filter);
   const allOn = set.size === 0;
-  const est = new Set(data.estimatedSources || []);
   const isOn = (s) => allOn || set.has(s);
   const inOrder = (xs) => all.filter((s) => xs.has(s));
   function toggle(s) {
@@ -611,7 +610,7 @@ function SourceList({ all, filter, onChange, colorMap, period, data, labelledBy,
               <span className={cx('cbox', on && 'on')} aria-hidden="true"><Icon name="check" size={12} /></span>
               <Swatch color={colorMap.get(s)} />
               <span className="lbl">{label}</span>
-              {est.has(s) && <Est />}
+              {estimatedIn(s, data, period) && <Est title={s === API_SOURCE ? API_EST_TITLE : undefined} />}
               <span className="amt">{amt}</span>
             </button>
             {!noOnly && (

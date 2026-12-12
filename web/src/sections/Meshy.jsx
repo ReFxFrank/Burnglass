@@ -143,7 +143,7 @@ export function MeshyKeyForm({ hasKey, onDone, onCancel, allowRemove = true, aut
         {onCancel ? <Btn variant="ghost" size="sm" disabled={!!busy} onClick={onCancel}>Cancel</Btn> : null}
       </div>
       {!err && check && key.trim() && check(key.trim())
-        ? <div className="meshy-kf-err" role="status"><Icon name="alert" size={12} />{check(key.trim())}</div> : null}
+        ? <div className="meshy-kf-err meshy-kf-warn" role="status"><Icon name="alert" size={12} />{check(key.trim())}</div> : null}
       {err ? <div className="meshy-kf-err" role="alert"><Icon name="alert" size={12} />Couldn’t save the key: {err}</div> : null}
     </div>
   );
