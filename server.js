@@ -7502,7 +7502,13 @@ let accountsTimer = null;
 let meterObsSwitchSids = new Map();
 let meterObsSwitchAt = 0;
 
-function accountTrackingEnabled() { return readConfig().accountTracking !== false; }
+// Memoized for a second: buildPeriod asks once per period, dozens per payload.
+let accountTrackingMemo = { at: 0, on: true };
+function accountTrackingEnabled() {
+  const now = Date.now();
+  if (now - accountTrackingMemo.at > 1000) accountTrackingMemo = { at: now, on: readConfig().accountTracking !== false };
+  return accountTrackingMemo.on;
+}
 
 // Where Claude Code keeps its global config (read-only). CLAUDE_DIR is
 // Burnglass's own override: the file is looked for inside it (a
@@ -7759,7 +7765,9 @@ function touchClaudeAccount(id, now) {
     accountsState.dirty = true;
   }
   for (const fld of ['name', 'email', 'org', 'plan']) {
-    if (id[fld] && r[fld] !== id[fld] && !(fld === 'plan' && r.planFromLogin)) { r[fld] = id[fld]; accountsState.dirty = true; }
+    // The plan word from the login (subscriptionType, filed with a reading)
+    // is the better one: organizationType only fills an empty plan.
+    if (id[fld] && r[fld] !== id[fld] && !(fld === 'plan' && r.plan)) { r[fld] = id[fld]; accountsState.dirty = true; }
   }
   return r;
 }
@@ -7921,7 +7929,7 @@ function fileClaudeAccountReading(t, buckets, noFiveHour, plan) {
   if (!r) return;
   r.meters = { fetchedAt: now, buckets: buckets.map((b) => ({ key: b.key, label: b.label, pct: b.pct, resetsAt: b.resetsAt })), noFiveHour: !!noFiveHour };
   const pw = planWord(plan);
-  if (pw) { r.plan = pw; r.planFromLogin = true; }
+  if (pw) r.plan = pw;
   r.lastSeen = now;
   accountsState.dirty = true;
   persistAccounts(true);
@@ -13183,7 +13191,7 @@ function startServer(port, host, opts) {
             const label = cleanAccountLabel(body.label || '');
             if (label) r.label = label; else delete r.label;
           } else {
-            for (const fld of ['label', 'meters', 'name', 'email', 'org', 'plan', 'planFromLogin']) delete r[fld];
+            for (const fld of ['label', 'meters', 'name', 'email', 'org', 'plan']) delete r[fld];
             // The signed-in account's display fields come back with the next
             // look at Claude Code's config; let that happen at once.
             accountsState.identSig = null;
