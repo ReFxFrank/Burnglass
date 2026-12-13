@@ -224,3 +224,10 @@
 .sec-limits .lim-accounts .acc-edit { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; min-width: 0; }
 .sec-limits .lim-accounts .acc-edit .input { width: 220px; max-width: 100%; height: 28px; }
 .sec-limits .lim-accounts .acc-err { color: var(--crit); font-size: var(--fs-xs); }
+/* per-account plan value (2.7.1) */
+.sec-limits .lim-accounts .acc-plan { display: flex; align-items: baseline; gap: var(--sp-2); flex-wrap: wrap; margin-top: 6px; min-width: 0; }
+.sec-limits .lim-accounts .acc-plan .sp { flex: 1; }
+.sec-limits .lim-accounts .acc-plan-v { font-size: var(--fs-lg); font-weight: var(--fw-semi); font-variant-numeric: tabular-nums; }
+.sec-limits .lim-accounts .acc-plan-edit { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; margin-top: 6px; min-width: 0; }
+.sec-limits .lim-accounts .acc-plan-amt { width: 160px; max-width: 100%; }
+.sec-limits .lim-accounts .acc-plan-desk { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--text-2); cursor: pointer; }

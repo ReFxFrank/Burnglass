@@ -18,6 +18,8 @@
 #   5  oauthAccount rewritten with no credentials change (the desktop app's
 #      overwrite) -> pending, no switch
 #   6  labels (sanitised, <= 32, unknown key 400, X-Pulse required) + forget
+#   6b per-account plan value: own cost vs its share, Claude Desktop counted for
+#      the ONE account the user picks, validation, accounts.json, clear
 #   7  attribution A/B/Unattributed/Desktop/other-vendor adds up to the Claude
 #      Code total; archive cells carry the split after the logs are pruned
 #   9  a /login to an account that was ALREADY pending (the desktop app's
@@ -290,6 +292,38 @@ const readJ = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } ca
     const fa = acct(r.body, KEY.A);
     noTok(r.body, '6  forget reply');
     ok(r.status === 200 && fa && !fa.labelSet && fa.meters === null && fa.email === null && /^Account \d$/.test(fa.label), '6  forget: reading, label and display fields gone');
+
+    // ---- 6b: per-account plan value (2.7.1) ------------------------------------
+    s = await summary();
+    const pvA = (x) => ((x.planValue && x.planValue.accounts) || []).find((r) => r.key === KEY.A);
+    const pvB = (x) => ((x.planValue && x.planValue.accounts) || []).find((r) => r.key === KEY.B);
+    const l30 = s.periods.find((p) => p.key === 'last30').byAccount;
+    const c30 = (k) => (l30[k] ? l30[k].cost : 0);
+    ok(pvA(s) && pvA(s).configured === false && pvA(s).multiplier === null && Math.abs(pvA(s).spend30 - c30(KEY.A)) < 1e-9, '6b unset: row per account, spend30 = its 30-day share, no multiple');
+    r = await post('/api/accounts/plan', { key: KEY.A, amount: 200, currency: 'USD' });
+    ok(r.status === 200 && pvA(r.body).cost === 200 && acct(r.body, KEY.A).planCost === 200, '6b set A $200: echoed in planValue + accounts');
+    ok(Math.abs(pvA(r.body).multiplier - c30(KEY.A) / 200) < 1e-9, '6b A multiple = its share / 200');
+    ok(r.body.planValue.cost === s.planValue.cost, '6b the global plan is untouched');
+    r = await post('/api/accounts/plan', { key: KEY.A, desktop: true });
+    ok(r.status === 200 && pvA(r.body).desktop && r.body.accounts.desktopAccount === KEY.A && pvA(r.body).cost === 200, '6b desktop on: A holds it, cost kept (amount absent = unchanged)');
+    ok(Math.abs(pvA(r.body).spend30 - (c30(KEY.A) + c30('_desktop'))) < 1e-9 && c30('_desktop') > 0, '6b A spend30 now includes Claude Desktop');
+    r = await post('/api/accounts/plan', { key: KEY.B, amount: 100, desktop: true });
+    ok(r.body.accounts.desktopAccount === KEY.B && !pvA(r.body).desktop && pvB(r.body).desktop, '6b only one account holds Claude Desktop');
+    ok(Math.abs(pvA(r.body).spend30 - c30(KEY.A)) < 1e-9, '6b A loses the Desktop part again');
+    for (const bad of [{ key: KEY.A, amount: 'x' }, { key: KEY.A, amount: 5e-324 }, { key: KEY.A, amount: 2e6 }, { key: KEY.A, amount: 5, currency: 'XX1' }, { key: KEY.A, desktop: 'yes' }, { key: 'ffffffffffffffff', amount: 5 }]) {
+      r = await post('/api/accounts/plan', bad);
+      ok(r.status === 400, '6b bad body -> 400 ' + JSON.stringify(bad));
+    }
+    r = await req('POST', '/api/accounts/plan', { key: KEY.A, amount: 5 });
+    ok(r.status === 403, '6b no X-Pulse -> 403');
+    const ajp = readJ(path.join(HOME, 'accounts.json'));
+    ok(ajp && ajp.accounts[KEY.A].planCost === 200 && ajp.desktopAccount === KEY.B, '6b persisted in accounts.json (planCost, desktopAccount)');
+    r = await post('/api/accounts/plan', { key: KEY.A, amount: 0 });
+    ok(pvA(r.body).configured === false && acct(r.body, KEY.A).planCost === null, '6b amount 0 clears');
+    await post('/api/accounts/plan', { key: KEY.A, amount: 50 });
+    r = await post('/api/accounts/plan', { key: KEY.B, amount: 0 });
+    ok(r.body.accounts.desktopAccount === KEY.B, '6b clearing the cost alone keeps the Desktop choice');
+    await post('/api/accounts/plan', { key: KEY.B, desktop: false });
 
     // ---- 7: attribution ------------------------------------------------------
     s = await summary();

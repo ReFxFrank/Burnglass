@@ -44,41 +44,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Section, Panel, Btn, Seg, InputGroup, Input, Tip, cx } from '../ui.jsx';
 import { AccountLimits } from '../meters.jsx';
 import { ClaudeAccounts, signedInLabel } from '../accounts.jsx';
-import { BRAND, MONTHS, curPrefix, displayCurrency, dur, launchInfo, money, postJson, toDisplay } from '../lib.js';
+import { BRAND, MONTHS, amountText, curPrefix, displayCurrency, dur, launchInfo, money, moneyTarget, multFmt, parseAmount, postJson } from '../lib.js';
 import './Limits.css';
 
-// A user-entered round target reads as "$1,200", not "$1,200.00" (as in the
-// mockup); anything with cents falls back to money(). `v` is USD, shown in
-// the display currency (a €1,200 budget converts back to exactly €1,200).
-function moneyTarget(v) {
-  if (v == null || !isFinite(v)) return '—';
-  const x = Math.round(toDisplay(v) * 1e6) / 1e6;
-  return Number.isInteger(x) ? curPrefix() + x.toLocaleString('en-US') : money(v);
-}
-// A stored target / price → the input's starting text, in the display
-// currency: the amount exactly as entered when it was entered in this
-// currency, else today's conversion rounded to the currency's decimals.
-function amountText(usd, entered, enteredIn) {
-  const cur = displayCurrency();
-  if (enteredIn === cur.code && entered > 0) return String(entered);
-  if (!(usd > 0)) return '';
-  const d = cur.digits;
-  return String(Math.round(toDisplay(usd) * 10 ** d) / 10 ** d);
-}
-// "$1,200" / "1200" / " 1,200.50 " / "€12,50" → number (NaN when
-// unparseable). Symbols and spaces go; a lone comma followed by one or two
-// digits is a decimal comma ("12,50"), any other comma groups thousands.
-function parseAmount(s) {
-  let t = String(s == null ? '' : s).replace(/[^\d.,-]/g, '');
-  t = /^-?\d+,\d{1,2}$/.test(t) ? t.replace(',', '.') : t.replace(/,/g, '');
-  return parseFloat(t);
-}
-// 13.6× / 2.4× / 0.62× — enough precision to move month to month without
-// implying more accuracy than list-price estimates have.
-function multFmt(m) {
-  if (m == null || !isFinite(m)) return '—';
-  return (m >= 10 ? m.toFixed(1) : m.toFixed(m < 1 ? 2 : 1)) + '×';
-}
 function monthLong(key) {
   const y = String(key).slice(0, 4), m = parseInt(String(key).slice(5, 7), 10);
   return (MONTHS[m - 1] || key) + ' ' + y;

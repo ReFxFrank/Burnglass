@@ -5810,7 +5810,53 @@ function computePlanValue(periods, now) {
     // Additive: the price as the user entered it (cost stays USD).
     currency: cost ? currency : null,
     amount: cost ? amount : null,
+    // Additive (2.7.1): one row per known Claude account (see accountPlanValues).
+    accounts: accountPlanValues(last30, list, curKey, elapsedFraction),
   };
+}
+// Per-account plan value (2.7.1). An account's spend = its share of the
+// Claude Code split (period.byAccount, list prices) plus, for the ONE account
+// the user says Claude Desktop signs in with, the whole Claude Desktop part
+// (byAccount._desktop — Desktop signs in on its own, so Burnglass can't tell
+// its account; the user's setting applies to every day shown, not from when it
+// was set). Unattributed / cloud / other-model rows count toward no account.
+// Account-level like the global plan: computed from the unfiltered periods.
+function accountPlanOf(r) {
+  return storedUsd(r || {}, 'planCost', 'planCurrency', 'planAmount');
+}
+function accountPlanValues(last30, list, curKey, elapsedFraction) {
+  if (!accountTrackingEnabled()) return [];
+  const desk = accountsState.desktopAccount;
+  const spendOf = (p, k) => {
+    const b = p && p.byAccount;
+    if (!b) return 0;
+    return (b[k] ? b[k].cost : 0) + (k === desk && b._desktop ? b._desktop.cost : 0);
+  };
+  const monthPeriods = list
+    .filter((p) => /^\d{4}-\d{2}$/.test(p.key))
+    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+    .slice(-PLAN_MONTHS);
+  return Object.keys(accountsState.accounts).map((k) => {
+    const p = accountPlanOf(accountsState.accounts[k]);
+    const cost = p.usd;
+    const spend30 = spendOf(last30, k);
+    return {
+      key: k,
+      configured: !!cost,
+      cost,
+      currency: cost ? p.currency : null,
+      amount: cost ? p.amount : null,
+      desktop: k === desk,
+      spend30,
+      multiplier: cost ? spend30 / cost : null,
+      months: monthPeriods.map((mp) => {
+        const spend = spendOf(mp, k);
+        const m = { key: mp.key, spend, multiplier: cost ? spend / cost : null };
+        if (mp.key === curKey) { m.partial = true; m.elapsedFraction = elapsedFraction; }
+        return m;
+      }),
+    };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -7515,6 +7561,7 @@ const accountsState = {
   identSig: null,
   ident: null,
   identWrite: null,                // {key, at}: the last REWRITE of Claude Code's account file seen (its mtime) and who it named
+  desktopAccount: null,            // key the user says Claude Desktop signs in with (plan value only; persisted)
   dirty: false,
   lastWriteAt: 0,
 };
@@ -7675,6 +7722,16 @@ function cleanAccountRecord(r, now) {
   const o = cleanAccountText(r.org, 40); if (o) out.org = o;
   const p = typeof r.plan === 'string' ? planWord(r.plan) : null; if (p) out.plan = p;
   const m = cleanAccountSnapshot(r.meters, now); if (m) out.meters = m;
+  // Per-account plan cost (2.7.1): same storage as the global plan — USD
+  // snapshot + the amount as entered (storedUsd re-converts it).
+  if (typeof r.planCost === 'number' && isFinite(r.planCost) && r.planCost >= PLAN_COST_MIN && r.planCost <= PLAN_COST_MAX * 10) {
+    out.planCost = r.planCost;
+    const code = currencyCode(r.planCurrency);
+    if (code && code !== 'USD' && typeof r.planAmount === 'number' && isFinite(r.planAmount)
+      && r.planAmount >= PLAN_COST_MIN && r.planAmount <= PLAN_COST_MAX * 1e4) {
+      out.planCurrency = code; out.planAmount = r.planAmount;
+    }
+  }
   return out;
 }
 function cleanAccountLabel(s) {
@@ -7698,6 +7755,7 @@ function loadAccountsIfNeeded() {
   accountsState.lastPollAt = 0;
   accountsState.credsSig = undefined;
   accountsState.credsChangedAt = 0;
+  accountsState.desktopAccount = null;
   accountsState.dirty = false;
   const f = accountsFilePath();
   if (!f) return;
@@ -7739,6 +7797,7 @@ function loadAccountsIfNeeded() {
   }
   if (validTime(j.checkedAt, now)) accountsState.checkedAt = j.checkedAt;
   if (typeof j.credsMtime === 'number' && isFinite(j.credsMtime)) accountsState.credsMtime = j.credsMtime;
+  if (typeof j.desktopAccount === 'string' && accountsState.accounts[j.desktopAccount]) accountsState.desktopAccount = j.desktopAccount;
 }
 
 function persistAccounts(force) {
@@ -7752,7 +7811,7 @@ function persistAccounts(force) {
   for (const k of Object.keys(accountsState.accounts)) {
     const r = accountsState.accounts[k];
     const o = { firstSeen: r.firstSeen, lastSeen: r.lastSeen };
-    for (const fld of ['label', 'name', 'email', 'org', 'plan']) if (r[fld]) o[fld] = r[fld];
+    for (const fld of ['label', 'name', 'email', 'org', 'plan', 'planCost', 'planCurrency', 'planAmount']) if (r[fld]) o[fld] = r[fld];
     if (r.meters) {
       o.meters = {
         fetchedAt: r.meters.fetchedAt,
@@ -7764,6 +7823,7 @@ function persistAccounts(force) {
     accounts[k] = o;
   }
   const snap = { v: 1, checkedAt: accountsState.checkedAt, credsMtime: accountsState.credsMtime, accounts, timeline: accountsState.timeline };
+  if (accountsState.desktopAccount && accounts[accountsState.desktopAccount]) snap.desktopAccount = accountsState.desktopAccount;
   const tmp = f + '.' + process.pid + '.tmp';
   try {
     fs.mkdirSync(path.dirname(f), { recursive: true });
@@ -7793,6 +7853,7 @@ function touchClaudeAccount(id, now) {
         const drop = keys[0];
         delete accountsState.accounts[drop];
         for (const t of accountsState.timeline) if (t.key === drop) t.key = null;
+        if (accountsState.desktopAccount === drop) accountsState.desktopAccount = null;
       }
     }
     r = accountsState.accounts[id.key] = { firstSeen: now, lastSeen: now };
@@ -8108,6 +8169,9 @@ function claudeAccountsForPayload() {
       key: k, label: r.label || defaultLabel, defaultLabel, labelSet: !!r.label,
       name: r.name || null, email: r.email || null, org: r.org || null, plan: r.plan || null,
       current, firstSeen: r.firstSeen, lastSeen: current ? now : (signedOutAt || r.lastSeen), meters: m,
+      // Additive (2.7.1): the plan cost set for this account (USD, null = unset)
+      // and whether Claude Desktop's spend counts toward it.
+      planCost: accountPlanOf(r).usd, desktop: accountsState.desktopAccount === k,
     };
   });
   return {
@@ -8115,6 +8179,7 @@ function claudeAccountsForPayload() {
     current: accountsState.current,
     pending: accountsState.pending ? { since: accountsState.pending.since } : null,
     timelineSince: accountsState.timeline.length ? accountsState.timeline[0].at : null,
+    desktopAccount: accountsState.desktopAccount,
     count: list.length,
     list,
   };
@@ -13219,6 +13284,54 @@ function startServer(port, host, opts) {
         });
         return;
       }
+      if (route === '/api/accounts/plan') {
+        // Per-account plan (2.7.1): JSON {key, amount?, currency?, desktop?}.
+        // amount ≤ 0 / null clears the cost; absent leaves it. desktop: true
+        // makes this the account Claude Desktop signs in with (only one can
+        // be), false clears it if it was this one. Answers with planValue +
+        // accounts so the card redraws without a second round trip.
+        if (!allowMutation(req, res)) return;
+        readJsonBody(req, 2048, (err, body) => {
+          const send = (code, obj) => {
+            res.writeHead(code, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(obj));
+          };
+          if (err || !body || typeof body !== 'object') return send(400, { ok: false, error: 'bad body' });
+          loadAccountsIfNeeded();
+          const key = body.key;
+          const r = typeof key === 'string' && ACCOUNT_KEY_RE.test(key) ? accountsState.accounts[key] : null;
+          if (!r) return send(400, { ok: false, error: 'unknown account' });
+          if (body.desktop != null && typeof body.desktop !== 'boolean') return send(400, { ok: false, error: 'desktop must be true or false' });
+          let patch = null;
+          if (body.amount !== undefined) {
+            const amount = body.amount == null || body.amount === '' ? 0 : Number(body.amount);
+            if (!isFinite(amount)) return send(400, { ok: false, error: 'amount must be a number' });
+            const clearing = !(amount > 0);
+            if (!clearing && (amount < PLAN_COST_MIN || amount > PLAN_COST_MAX)) {
+              return send(400, { ok: false, error: 'amount must be between ' + PLAN_COST_MIN + ' and ' + PLAN_COST_MAX });
+            }
+            const code = body.currency == null || body.currency === '' ? 'USD' : currencyCode(String(body.currency));
+            if (!code) return send(400, { ok: false, error: 'bad currency code' });
+            const pp = amountPatch(clearing ? null : amount, code, 'planCost', 'planCurrency', 'planAmount');
+            if (pp.error) return send(400, { ok: false, error: pp.error });
+            patch = pp.patch;
+          }
+          if (patch) {
+            for (const fld of Object.keys(patch)) { if (patch[fld] == null) delete r[fld]; else r[fld] = patch[fld]; }
+          }
+          if (body.desktop === true) accountsState.desktopAccount = key;
+          else if (body.desktop === false && accountsState.desktopAccount === key) accountsState.desktopAccount = null;
+          accountsState.dirty = true;
+          persistAccounts(true);
+          summaryMemo.at = 0;
+          console.log('[burnglass] account plan ' + (patch ? (r.planCost ? 'set' : 'cleared') : 'unchanged')
+            + (body.desktop != null ? ', Claude Desktop ' + (accountsState.desktopAccount === key ? 'on' : 'off') : '') + ' from the dashboard');
+          let planValue = null;
+          try { planValue = buildSummary(null).planValue; } catch (_) { /* the next poll brings it */ }
+          send(200, { ok: true, planValue, accounts: claudeAccountsForPayload() });
+        });
+        return;
+      }
       if (route === '/api/accounts/label' || route === '/api/accounts/forget') {
         // Claude accounts (2.7): a user label for an account, or forget its
         // saved reading + label + display fields. The timeline (what the spend
@@ -13239,7 +13352,8 @@ function startServer(port, host, opts) {
             const label = cleanAccountLabel(body.label || '');
             if (label) r.label = label; else delete r.label;
           } else {
-            for (const fld of ['label', 'meters', 'name', 'email', 'org', 'plan']) delete r[fld];
+            for (const fld of ['label', 'meters', 'name', 'email', 'org', 'plan', 'planCost', 'planCurrency', 'planAmount']) delete r[fld];
+            if (accountsState.desktopAccount === key) accountsState.desktopAccount = null;
             // The signed-in account's display fields come back with the next
             // look at Claude Code's config; let that happen at once.
             accountsState.identSig = null;

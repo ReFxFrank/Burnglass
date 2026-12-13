@@ -122,8 +122,17 @@ the other account), Burnglass keeps them apart:
   Bedrock, Google Vertex AI or Microsoft Foundry id, billed by that cloud). The rows add up to the period's Claude Code spend; totals are unchanged.
   Days sealed into the history archive keep their split after Claude Code prunes the logs.
 - **Give each account a name** with **Label** in the Claude accounts panel. **Forget**
-  drops an account's saved reading, label and display fields. Its share of past spend
-  stays, under *Account N*.
+  drops an account's saved reading, label, display fields and plan cost. Its share of
+  past spend stays, under *Account N*.
+- **Plan value per account.** **Set plan cost** (or **Plan**) on an account's row: enter
+  what that account's subscription costs, and the row shows its last 30 days of
+  list-priced usage as a multiple of it, plus this month so far. An account's usage is its
+  share of the Claude Code split above. Claude Desktop signs in on its own, so Burnglass
+  can't tell which account it uses: turn on **Claude Desktop signs in with this account**
+  on one account and the Claude Desktop spend counts toward that account too (for every
+  day shown, not only from when you set it; only one account can have it). The
+  **Plan value** card beside the budget is unchanged: one plan cost against all your
+  sources. See [Plan value](#plan-value).
 
 Limitations:
 
@@ -248,6 +257,11 @@ own recorded costs are folded in as they are), so it's a measure of value, not a
 A month under 1× is shown neutrally, never in red. Setting the amount to 0 clears both
 the cost and the label. Enter the price in your display currency, the way your plan bills
 you; the multiple doesn't depend on the currency.
+
+With two or more Claude accounts, each one can also have its own plan cost in the
+**Claude accounts** panel (see [Two or more Claude accounts](#two-or-more-claude-accounts)).
+Those multiples cover only that account's Claude Code usage, plus Claude Desktop for the
+account you say Desktop uses; *Unattributed* usage counts toward none of them.
 
 Claude Code **fast mode** is in those figures too, but a Claude subscription pays for it
 from usage credits, never the plan. The card says how much of the 30 days it was. That

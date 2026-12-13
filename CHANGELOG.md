@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **Plan value per Claude account.** In **Limits & budget → Claude accounts**, each
+  account can have its own plan cost (**Set plan cost**, in your display currency). The
+  row then shows that account's last 30 days of list-priced usage as a multiple of its
+  plan, plus this month so far.
+  - Claude Desktop signs in on its own, so Burnglass can't tell its account: switch on
+    **Claude Desktop signs in with this account** on one account and Desktop's spend counts
+    toward that account's plan value. Without it, a note says how much Desktop spend
+    counts toward no account.
+  - The **Plan value** card (one plan cost against every source) is unchanged.
+  - New route POST `/api/accounts/plan`; additive `planValue.accounts[]`,
+    `accounts.desktopAccount`, `accounts.list[].planCost` / `desktop`. Stored in
+    `accounts.json`. **Forget** clears an account's plan cost too.
+
 ## v2.7.0 — Several Claude accounts
 
 - **Two Claude accounts, one Claude Code.** If you switch accounts with `/logout` and

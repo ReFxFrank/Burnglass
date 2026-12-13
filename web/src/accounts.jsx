@@ -7,15 +7,111 @@
 //
 //   <ClaudeAccounts data thresholds viewOnly onSaved />  Limits: every account,
 //     the signed-in one live (its limits are the Account limits panel), the
-//     others as their last good reading; inline label edit + forget.
+//     others as their last good reading; inline label edit + forget; per-account
+//     plan value (planValue.accounts[]: its plan cost vs its Claude Code share,
+//     plus Claude Desktop for the account the user says Desktop signs in with —
+//     POST /api/accounts/plan {key, amount?, currency?, desktop?}).
 //   <AccountSplit period accounts />                      Breakdown: "By account".
 //   accountName(accounts, key) / signedInLabel(data)
 // Colour only from tokens; styles in sections/Limits.css + Breakdown.css.
 // =============================================================================
 import { useState } from 'react';
 import { MeterCell } from './meters.jsx';
-import { Badge, Btn, MBar, Panel, cx } from './ui.jsx';
-import { BRAND, ago, money, num, postJson, tokens } from './lib.js';
+import { Badge, Btn, InputGroup, MBar, Panel, Switch, cx } from './ui.jsx';
+import { BRAND, ago, amountText, curPrefix, displayCurrency, money, moneyTarget, multFmt, num, parseAmount, postJson, tokens } from './lib.js';
+
+// What each Claude plan costs on the web per month — only a placeholder for
+// the input, never stored or assumed.
+const PLAN_HINT = { pro: '20', max: '100', ultra: '200' };
+
+function planRowFor(data, key) {
+  const list = data && data.planValue && Array.isArray(data.planValue.accounts) ? data.planValue.accounts : null;
+  return list ? list.find((r) => r && r.key === key) || null : null;
+}
+function desktopSpend30(data) {
+  const p = data && Array.isArray(data.periods) ? data.periods.find((x) => x.key === 'last30') : null;
+  return p && p.byAccount && p.byAccount._desktop ? p.byAccount._desktop.cost : 0;
+}
+
+function AccountPlanEdit({ acct, row, onSaved, onCancel }) {
+  const [amount, setAmount] = useState(row && row.cost ? amountText(row.cost, row.amount, row.currency) : '');
+  const [desktop, setDesktop] = useState(!!(row ? row.desktop : acct.desktop));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  const valid = parseAmount(amount) > 0;
+  async function save(clear) {
+    const amt = clear ? 0 : parseAmount(amount);
+    if (!clear && !(amt > 0)) return;
+    setBusy(true); setErr(null);
+    try {
+      await postJson('/api/accounts/plan', { key: acct.key, amount: amt, currency: displayCurrency().code, desktop: clear ? false : desktop });
+      try { await onSaved(); } catch (_) { /* next poll */ }
+      onCancel();
+    } catch (x) { setErr(x && x.message ? x.message : String(x)); }
+    setBusy(false);
+  }
+  return (
+    <div className="acc-plan-edit" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onCancel(); } }}>
+      <InputGroup
+        prefix={curPrefix().trim()}
+        suffix="/mo"
+        className="acc-plan-amt"
+        type="text"
+        inputMode="decimal"
+        autoComplete="off"
+        placeholder={PLAN_HINT[String(acct.plan || '').toLowerCase()] || '200'}
+        aria-label={`Plan cost per month for ${acct.label} in ${displayCurrency().code}`}
+        value={amount}
+        autoFocus
+        readOnly={busy}
+        onChange={(e) => setAmount(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); save(false); } }}
+      />
+      <label className="acc-plan-desk">
+        <Switch checked={desktop} onChange={setDesktop} disabled={busy} label="Claude Desktop signs in with this account" />
+        <span>Claude Desktop signs in with this account</span>
+      </label>
+      <Btn size="sm" variant="primary" disabled={busy || !valid} onClick={() => save(false)}>{busy ? 'Saving…' : 'Save'}</Btn>
+      {row && row.configured ? <Btn size="sm" variant="ghost" disabled={busy} onClick={() => save(true)}>Clear</Btn> : null}
+      <Btn size="sm" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Btn>
+      {err ? <span className="acc-err" role="alert">{err}</span> : null}
+    </div>
+  );
+}
+
+// One account's plan value: its own plan cost against what it ran in 30 days.
+function AccountPlan({ acct, row, viewOnly, onSaved }) {
+  const [editing, setEditing] = useState(false);
+  if (!row) return null; // a server without planValue.accounts
+  if (editing) return <AccountPlanEdit acct={acct} row={row} onSaved={onSaved} onCancel={() => setEditing(false)} />;
+  const cur = Array.isArray(row.months) ? row.months.find((m) => m && m.partial) : null;
+  const what = row.desktop ? 'Claude Code + Claude Desktop' : 'Claude Code';
+  if (!row.configured) {
+    if (viewOnly) return null;
+    return (
+      <div className="acc-plan">
+        <span className="hint">
+          {row.spend30 > 0 ? <><b>{money(row.spend30)}</b> of list-priced {what} usage in 30 days. </> : null}
+          Set what this account’s plan costs to see its own plan value.
+        </span>
+        <span className="sp" />
+        <Btn size="sm" variant="ghost" icon="edit" onClick={() => setEditing(true)}>Set plan cost</Btn>
+      </div>
+    );
+  }
+  const under = row.multiplier != null && row.multiplier < 1;
+  return (
+    <div className="acc-plan">
+      <span className="acc-plan-v" title={under ? 'of its plan’s cost' : 'its plan’s cost'}>{multFmt(row.multiplier)}</span>
+      <span className="hint">
+        plan value · <b>{money(row.spend30)}</b> of list-priced {what} usage in 30 days against <b>{moneyTarget(row.cost)}/mo</b>
+        {cur && cur.multiplier != null ? <> · this month so far {multFmt(cur.multiplier)}</> : null}
+      </span>
+      <span className="sp" />
+      {viewOnly ? null : <Btn size="sm" variant="ghost" icon="edit" aria-label={`Edit plan cost for ${acct.label}`} onClick={() => setEditing(true)}>Plan</Btn>}
+    </div>
+  );
+}
 
 const SPECIAL = {
   _u: 'Unattributed',
@@ -77,11 +173,11 @@ function LabelEdit({ acct, onSaved, onCancel }) {
   );
 }
 
-function AccountRow({ acct, index, thresholds, viewOnly, onSaved, metersOn }) {
+function AccountRow({ acct, index, thresholds, viewOnly, onSaved, metersOn, planRow }) {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   async function forget() {
-    if (!window.confirm(`Forget “${acct.label}”: its saved limits reading, label and name? It will show as “Account ${index + 1}” until it is signed in again; its share of past spend stays.`)) return;
+    if (!window.confirm(`Forget “${acct.label}”: its saved limits reading, label, name and plan cost? It will show as “Account ${index + 1}” until it is signed in again; its share of past spend stays.`)) return;
     setBusy(true);
     try { await postJson('/api/accounts/forget', { key: acct.key }); await onSaved(); } catch (_) { /* next poll */ }
     setBusy(false);
@@ -103,6 +199,7 @@ function AccountRow({ acct, index, thresholds, viewOnly, onSaved, metersOn }) {
               ? <Badge tone="accent">Signed in</Badge>
               : <span className="muted acc-seen">{acct.lastSeen ? `last seen ${ago(acct.lastSeen)}` : 'not seen yet'} · not signed in</span>}
             {sub.length ? <span className="muted acc-sub">{sub.join(' · ')}</span> : null}
+            {acct.desktop ? <Badge className="acc-badge" title="Claude Desktop’s spend counts toward this account’s plan value">+ Claude Desktop</Badge> : null}
             <span className="sp" />
             {viewOnly ? null : (
               <>
@@ -113,6 +210,7 @@ function AccountRow({ acct, index, thresholds, viewOnly, onSaved, metersOn }) {
           </>
         )}
       </div>
+      <AccountPlan acct={acct} row={planRow} viewOnly={viewOnly} onSaved={onSaved} />
       {acct.current ? (
         <p className="hint acc-note">Live — its limits are in Account limits{metersOn ? '' : ' once Account meters are on'}.</p>
       ) : !metersOn ? null : rows.length ? (
@@ -139,12 +237,14 @@ export function ClaudeAccounts({ data, thresholds, viewOnly, onSaved, className 
   const a = data.accounts;
   const metersOn = !!(data.meters && data.meters.enabled);
   const since = a.timelineSince ? ` since ${new Date(a.timelineSince).toLocaleDateString()}` : '';
+  const anyPlan = a.list.some((x) => x.planCost);
+  const deskOrphan = a.desktopAccount ? 0 : desktopSpend30(data);
   return (
     <Panel
       title="Claude accounts"
       className={cx('lim-accounts', className)}
       ctx={`${a.list.length} accounts on this machine`}
-      info={`${BRAND} notices which Claude account is signed in to Claude Code (read-only, from Claude Code’s own files) and splits Claude Code spend by it from then on${since}; earlier usage is Unattributed. The tray, strip, status line and alerts follow the signed-in account. Another account’s limits are its last good reading and refresh when you switch back.`}
+      info={`${BRAND} notices which Claude account is signed in to Claude Code (read-only, from Claude Code’s own files) and splits Claude Code spend by it from then on${since}; earlier usage is Unattributed. Give each account its plan cost to see its own plan value. Claude Desktop signs in on its own: say which account it uses and its spend counts toward that account’s plan value too (for every day shown). The tray, strip, status line and alerts follow the signed-in account. Another account’s limits are its last good reading and refresh when you switch back.`}
       flush
     >
       {a.pending ? (
@@ -152,8 +252,16 @@ export function ClaudeAccounts({ data, thresholds, viewOnly, onSaved, className 
           <span className="ln-t">Claude Code’s account file names another account than the login in use (the Claude desktop app can do this). {BRAND} keeps the signed-in one until the login itself changes.</span>
         </div>
       ) : null}
+      {deskOrphan > 0 && anyPlan && !viewOnly ? (
+        <div className="lim-note">
+          <span className="ln-t">
+            {money(deskOrphan)} of Claude Desktop usage in 30 days counts toward no account’s plan value: Desktop signs in on its own, so {BRAND} can’t tell which account it uses.
+            Turn on “Claude Desktop signs in with this account” in that account’s plan settings.
+          </span>
+        </div>
+      ) : null}
       {a.list.map((acct, i) => (
-        <AccountRow key={acct.key} acct={acct} index={i} thresholds={thresholds} viewOnly={viewOnly} onSaved={onSaved} metersOn={metersOn} />
+        <AccountRow key={acct.key} acct={acct} index={i} thresholds={thresholds} viewOnly={viewOnly} onSaved={onSaved} metersOn={metersOn} planRow={planRowFor(data, acct.key)} />
       ))}
     </Panel>
   );
