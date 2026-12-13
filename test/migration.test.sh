@@ -222,7 +222,10 @@ const fs = require("fs"); const [LP, SECRET, OUT] = process.argv.slice(1);
 const now = Date.now(), dayMs = 86400e3;
 const ds = (ms) => { const d = new Date(ms); const p = (n) => String(n).padStart(2, "0");
   return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()); };
-const D1 = ds(now - 40 * dayMs), D2 = ds(now - 41 * dayMs), D3 = ds(now - 42 * dayMs);
+// whole CALENDAR days back from local noon: "now - N*24h" can land two N on one
+// date late in the evening across a DST change (seen 2026-12-12 23:38 EST)
+const back = (n) => { const d = new Date(now); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - n); return ds(d.getTime()); };
+const D1 = back(40), D2 = back(41), D3 = back(42);
 const months = {};
 const put = (d, rec) => { (months[d.slice(0, 7)] = months[d.slice(0, 7)] || {})[d] = rec; };
 put(D1, { rows: [{ source: "cli", model: "claude-fable-5", cost: 1, tokens: 1000, messages: 5 }], sessions: 1 });
@@ -549,7 +552,8 @@ const fs = require("fs"); const [HH, OUT] = process.argv.slice(1);
 const now = Date.now(), dayMs = 86400e3;
 const ds = (ms) => { const d = new Date(ms); const p = (n) => String(n).padStart(2, "0");
   return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()); };
-const D = ds(now - 40 * dayMs), E = ds(now - 41 * dayMs), F = ds(now - 42 * dayMs);
+const back = (n) => { const d = new Date(now); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - n); return ds(d.getTime()); }; // calendar days (DST-safe)
+const D = back(40), E = back(41), F = back(42);
 const nh = {}, lh = {};
 const put = (o, d, rows) => { const m = d.slice(0, 7); (o[m] = o[m] || {})[d] = { rows, sessions: 1 }; };
 const cli = { source: "cli", model: "claude-fable-5", cost: 1, tokens: 100, messages: 1 };

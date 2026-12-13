@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.7.1 — Plan value per Claude account
 
 - **Plan value per Claude account.** In **Limits & budget → Claude accounts**, each
   account can have its own plan cost (**Set plan cost**, in your display currency). The
@@ -14,6 +14,8 @@
   - New route POST `/api/accounts/plan`; additive `planValue.accounts[]`,
     `accounts.desktopAccount`, `accounts.list[].planCost` / `desktop`. Stored in
     `accounts.json`. **Forget** clears an account's plan cost too.
+- Tests: the migration suite's fixture dates no longer collide on a DST-change day late
+  in the evening (it stepped back in 24-hour blocks instead of calendar days).
 
 ## v2.7.0 — Several Claude accounts
 
