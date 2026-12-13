@@ -251,6 +251,12 @@ for (const [m, want, why] of [
 // ...and the written tokens DO count toward the >272K test: 300K written on 6.2 Sol = 0.3 x 2.5 x 2 = 1.5
 eq(c("gpt-6.2-sol", "2026-12-05T12:00:00Z", { cacheWrite5m: 3e5 }), 1.5, "6.2 Sol 300K cache-written crosses 272K: long-context write rate");
 eq(c("gpt-5.5-cyber", "2026-12-05T12:00:00Z", { inputTokens: 1e5, outputTokens: 1e6 }), 76.25, "the bare gpt-5.5-cyber key prices like the preview id");
+// Healthcare configs of 2026-12-11 + the Rosalind research/discovery rows (verified 2026-12-13)
+eq(c("gpt-6.3-astra-healthcare", "2026-12-12T12:00:00Z", { inputTokens: 1e5, outputTokens: 1e6, speed: "fast", serviceTier: "priority" }), 81.6, "6.3 Astra Healthcare Fast 2x: 2 x (0.8 + 40)");
+eq(c("gpt-6.1-terra-healthcare", "2026-12-12T12:00:00Z", { inputTokens: 3e5, outputTokens: 1e5 }), 1.35, "6.1 Terra Healthcare >272K: 0.3 x 2 + 0.1 x 7.5");
+eq(c("gpt-6-luna-healthcare", "2026-12-12T12:00:00Z", { cacheWrite5m: 1e5 }), 0.0125, "6 Luna Healthcare 100K cache-written: 1.25 x $0.10");
+eq(c("gpt-rosalind-research", "2026-12-12T12:00:00Z", { inputTokens: 3e5, outputTokens: 1e5, speed: "fast", serviceTier: "priority" }), 4, "Rosalind Research: no long-context tier, no Fast -> 0.3 x 5 + 0.1 x 25");
+eq(c("gpt-rosalind-discovery", "2026-12-12T12:00:00Z", { inputTokens: 1e5, cacheRead: 1e6 }), 1, "Rosalind Discovery cached $0.50: 0.5 + 0.5");
 // C: GPT-5.6 Sol steps on entry-local dates (TZ=UTC here).
 const SOL = { inputTokens: 1e5, outputTokens: 1e6 };
 eq(c("gpt-5.6-sol", "2026-08-20T23:59:00Z", SOL), 30.5, "Sol on 2026-08-20 (before the promo): $5/$30");

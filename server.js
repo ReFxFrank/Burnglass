@@ -59,7 +59,7 @@ const zlib = require('zlib'); // zstdDecompressSync (Node >= 22.15 / 23.8) for c
 
 // Version — keep in sync with package.json (build/make-exe.mjs enforces this).
 // The constant keeps its v1 NAME: make-exe's drift check greps for it.
-const PULSE_VERSION = '2.7.2';
+const PULSE_VERSION = '2.7.3';
 const BRAND = 'Burnglass';
 
 // BURNGLASS_<NAME> wins; PULSE_<NAME> (the v1 spelling) stays a permanent,
@@ -1372,10 +1372,12 @@ const PRICING_OPENAI = {
   // these rates until OpenAI publishes one — re-check 2027-01-01 and add a
   // dated step if they rise. Healthcare (Responses API, 2026-11-24) has a Fast
   // table at 2×; Law ("Standard mode only") and Rosalind have none. Only the
-  // GPT-6.2 configs and Rosalind publish a cache-write price (30 min = 1.25×);
-  // the GPT-6 Astra and GPT-6.1 Sol configs list none, so their writes bill as
-  // plain input. None has Ultrafast. FedRAMP (+10% on Rosalind) is not
-  // modelled, like the regional uplift. Deliberately NOT sharing the base
+  // GPT-6.2 / GPT-6.3 Astra / GPT-6.1 Terra / GPT-6 Luna configs and Rosalind
+  // publish a cache-write price (30 min = 1.25×); the GPT-6 Astra and GPT-6.1
+  // Sol configs list none, so their writes bill as plain input. The GPT-6.3
+  // Astra, 6.1 Terra and 6 Luna configs arrived 2026-12-11 at their base
+  // models' rates, in the same promo group. None has Ultrafast. FedRAMP
+  // (+10% on Rosalind) is not modelled, like the regional uplift. Deliberately NOT sharing the base
   // rows' objects: those carry Ultrafast / write multipliers these lack.
   'gpt-6.2-astra-law':        { input: 8,  output: 40, cachedInput: 0.4, longContext: true, cacheWriteMult: 1.25 },
   'gpt-6.2-astra-healthcare': { input: 8,  output: 40, cachedInput: 0.4, longContext: true, fastMult: 2, cacheWriteMult: 1.25 },
@@ -1384,6 +1386,14 @@ const PRICING_OPENAI = {
   'gpt-6-astra-healthcare':   { input: 10, output: 50, cachedInput: 1,   longContext: true, fastMult: 2 },
   'gpt-6.1-sol-healthcare':   { input: 2,  output: 10, cachedInput: 0.1, longContext: true, fastMult: 2 },
   'gpt-6-rosalind':           { input: 10, output: 50, cachedInput: 1,   longContext: true, cacheWriteMult: 1.25 },
+  'gpt-6.3-astra-healthcare': { input: 8,  output: 40, cachedInput: 0.4,  longContext: true, fastMult: 2, cacheWriteMult: 1.25 },
+  'gpt-6.1-terra-healthcare': { input: 1,  output: 5,  cachedInput: 0.05, longContext: true, fastMult: 2, cacheWriteMult: 1.25 },
+  'gpt-6-luna-healthcare':    { input: 0.1, output: 0.5, cachedInput: 0.01, longContext: true, fastMult: 2, cacheWriteMult: 1.25 },
+  // GPT-Rosalind Research (GA 2026-09-08, billed from 2026-10-05) and
+  // Discovery (trusted access): $5/$25, cached $0.50 — NOT in the promo note,
+  // no long-context tier, no Fast, no write price.
+  'gpt-rosalind-research':    { input: 5,  output: 25, cachedInput: 0.5 },
+  'gpt-rosalind-discovery':   { input: 5,  output: 25, cachedInput: 0.5 },
   // Pro rows: the pricing page lists a >272K tier for 5.5-pro and 5.4-pro
   // ($60/$270, no cached discount at either length — cached bills at input,
   // ×2 there too); 5.2-pro and 5-pro have none.

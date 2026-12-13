@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.7.3 — Prices re-checked, missing OpenAI models added
+
+- **Prices re-checked (2026-12-13).** No published rate moved at OpenAI, Anthropic,
+  Google, DeepSeek, Z.ai or Kimi. Added the OpenAI models that were missing (they used
+  to price at the logged default): the GPT-6.3 Astra, GPT-6.1 Terra and GPT-6 Luna
+  Healthcare configurations (2026-12-11, at their base models' rates, Fast 2×, 30-minute
+  cache write 1.25×) and GPT-Rosalind Research / Discovery ($5/$25, $0.50 cached).
+
 ## v2.7.2 — Edit from your phone, plan value follows the signed-in account
 
 - **Edit from your phone (opt-in, per phone).** Phone access is still view only by
