@@ -165,9 +165,19 @@ on `127.0.0.1`, so the tray icon, the strip and every setting keep working exact
   page says so and asks you to allow cookies for that address.
 - **Limits.** The listener takes at most 256 connections and drops a client that hasn't
   sent its request within 10–15 seconds.
-- **View only.** A paired phone can read the dashboard and download exports. Every other
+- **View only by default.** A paired phone can read the dashboard and download exports. Every other
   route, including every setting, Stop, Update and the server log, answers 403 before
   it reaches the server, and the phone's dashboard hides those controls.
+- **Edit rights, per phone, opt-in.** **Pair a phone that can edit** on the PC shows a
+  second QR code that works ONCE, for one phone, for 10 minutes (a phone already paired
+  view only can scan it too). That phone gets a second cookie and may then change the
+  budget, the plan cost, per-account plan costs, labels and Forget, and the display
+  currency, and check for and install updates — nothing else: Stop, API keys,
+  integrations, the meters and phone access itself stay on the PC (403). Each such
+  request also needs the `X-Burnglass` header, so another web page can't send it.
+  `config.json` keeps only a hash of the edit code (`phoneEditors`). **Revoke editing**
+  takes one phone back to view only; **New code** and turning phone access off revoke
+  every phone's edit rights.
 - **Home network only.** The listener answers private addresses (`10.x`, `172.16–31.x`,
   `192.168.x`), link-local addresses and `100.64.0.0/10` (Tailscale); anything else gets 403.
 - **Revoking.** **New code** unpairs every phone at once; turning phone access off does

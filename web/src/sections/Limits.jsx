@@ -43,7 +43,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Section, Panel, Btn, Seg, InputGroup, Input, Tip, cx } from '../ui.jsx';
 import { AccountLimits } from '../meters.jsx';
-import { ClaudeAccounts, signedInLabel } from '../accounts.jsx';
+import { AccountPlanEdit, ClaudeAccounts, signedInLabel } from '../accounts.jsx';
 import { BRAND, MONTHS, amountText, curPrefix, displayCurrency, dur, launchInfo, money, moneyTarget, multFmt, parseAmount, postJson } from '../lib.js';
 import './Limits.css';
 
@@ -305,7 +305,75 @@ function PlanMonths({ months, cost, selectable, current, onPeriod }) {
   );
 }
 
-function PlanPanel({ plan, onSaved, periodKeys, current, onPeriod, viewOnly }) {
+// The signed-in Claude account's own plan value (2.7.2): when that account has
+// a plan cost (set on its Claude accounts row), the main card follows it — a
+// /logout + /login to another account switches the card with it. Without one
+// the card shows the plan set here, as before.
+function signedInPlan(src) {
+  const a = src && src.accounts;
+  const pv = src && src.planValue;
+  if (!a || !a.enabled || !a.current || !pv || !Array.isArray(pv.accounts)) return null;
+  const row = pv.accounts.find((r) => r && r.key === a.current);
+  const acct = (a.list || []).find((x) => x && x.key === a.current);
+  return row && row.configured && acct ? { row, acct } : null;
+}
+
+function AccountPlanPanel({ active, plan, onSaved, periodKeys, current, onPeriod, viewOnly }) {
+  const [editing, setEditing] = useState(false);
+  const { row, acct } = active;
+  const months = Array.isArray(row.months) ? row.months.filter((m) => m && m.key) : [];
+  const under = row.multiplier != null && row.multiplier < 1;
+  const what = row.desktop ? 'Claude Code + Claude Desktop' : 'Claude Code';
+  return (
+    <Panel
+      title={'Plan value · ' + acct.label}
+      ctx="signed-in account"
+      info={`Follows the Claude account signed in to Claude Code: its ${what} usage over the last 30 days, repriced at API list prices, divided by the plan cost set for that account under Claude accounts. Switch accounts and this card switches with them. An account with no plan cost of its own shows the plan set for everything instead.`}
+      actions={viewOnly ? null : <Btn size="sm" variant="ghost" icon="edit" aria-label={`Edit plan cost for ${acct.label}`} onClick={() => setEditing(true)}>Edit</Btn>}
+      className="lim-plan"
+      bodyClassName="lim-plan-b"
+    >
+      {editing ? (
+        <div className="lim-form">
+          <AccountPlanEdit acct={acct} row={row} onSaved={onSaved} onCancel={() => setEditing(false)} />
+        </div>
+      ) : (
+        <div className={cx('plan', !months.length && 'solo', months.length > 4 && 'many')}>
+          <div className="plan-l">
+            <div className="plan-v">
+              {multFmt(row.multiplier)}
+              <small>{under ? 'of this plan’s cost' : 'this plan’s cost'}</small>
+            </div>
+            <p className="hint plan-h">
+              <b>{money(row.spend30)}</b> of list-priced {what} usage in 30 days against <b>{moneyTarget(row.cost)}/mo</b>.
+            </p>
+            {plan && plan.configured && plan.multiplier != null ? (
+              <p className="hint plan-h">
+                Everything {BRAND} tracks: {multFmt(plan.multiplier)} against {moneyTarget(plan.cost)}/mo{plan.label ? ` (${plan.label})` : ''}.
+              </p>
+            ) : null}
+          </div>
+          {months.length ? (
+            <PlanMonths
+              months={months}
+              cost={row.cost}
+              current={current}
+              selectable={(k) => typeof onPeriod === 'function' && periodKeys.has(k)}
+              onPeriod={onPeriod}
+            />
+          ) : null}
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+function PlanPanel({ plan, active, onSaved, periodKeys, current, onPeriod, viewOnly }) {
+  if (active) return <AccountPlanPanel active={active} plan={plan} onSaved={onSaved} periodKeys={periodKeys} current={current} onPeriod={onPeriod} viewOnly={viewOnly} />;
+  return <GlobalPlanPanel plan={plan} onSaved={onSaved} periodKeys={periodKeys} current={current} onPeriod={onPeriod} viewOnly={viewOnly} />;
+}
+
+function GlobalPlanPanel({ plan, onSaved, periodKeys, current, onPeriod, viewOnly }) {
   const [editing, setEditing] = useState(false);
   const [amount, setAmount] = useState('');
   const [label, setLabel] = useState('');
@@ -437,7 +505,7 @@ function PlanPanel({ plan, onSaved, periodKeys, current, onPeriod, viewOnly }) {
 }
 
 // ---- section ------------------------------------------------------------------------
-export default function Limits({ id, data, period, thresholds, srcFilter, onPeriod, viewOnly }) {
+export default function Limits({ id, data, period, thresholds, srcFilter, onPeriod, viewOnly, phone }) {
   const [fresh, refresh] = useFreshAfterSave(data, srcFilter);
   const src = fresh || data;
   const th = thresholds && thresholds.length ? thresholds : [80, 95];
@@ -449,7 +517,8 @@ export default function Limits({ id, data, period, thresholds, srcFilter, onPeri
   // View-only (a paired phone) hides an unset budget / plan (both are only a
   // form), so with neither configured the side column would be an empty box:
   // drop it and let Account limits take the row.
-  const side = !viewOnly || !!src.budget || !!(src.planValue && src.planValue.configured);
+  const active = signedInPlan(src);
+  const side = !viewOnly || !!src.budget || !!(src.planValue && src.planValue.configured) || !!active;
   return (
     <Section
       id={id}
@@ -463,8 +532,8 @@ export default function Limits({ id, data, period, thresholds, srcFilter, onPeri
         codexMeters={src.codexMeters}
         codexUsage={src.codexUsage}
         thresholds={th}
-        onRecheck={viewOnly ? null : recheck}
-        viewOnly={viewOnly}
+        onRecheck={viewOnly || phone ? null : recheck}
+        viewOnly={viewOnly || phone}
         statuslineCmd={launchInfo(data).cmd + ' --statusline-setup'}
         hasStatusline={(data.integrations || []).some((i) => i.kind === 'statusline')}
       />
@@ -472,6 +541,7 @@ export default function Limits({ id, data, period, thresholds, srcFilter, onPeri
         <BudgetPanel budget={src.budget || null} filtered={filtered} onSaved={refresh} viewOnly={viewOnly} />
         <PlanPanel
           plan={src.planValue}
+          active={active}
           onSaved={refresh}
           periodKeys={new Set((data.periods || []).map((p) => p.key))}
           current={period ? period.key : null}

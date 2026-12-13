@@ -57,8 +57,8 @@ Among the top-level fields of `/api/summary`:
 | `allSources`, `sourceMeta`, `sourceFilter` | Every source seen, custom-source labels, and the applied filter. |
 | `meshy`, `discord`, `tray`, `strip`, `startup` | Integration state (`meshy.hasKey`, never the key). |
 | `anthropicApi` | Anthropic API usage: `supported` (false, with a `reason`, while the data folder is the old `~/.pulse`), `enabled`, `hasKey`, `keyLooksAdmin`, `includeClaudeCode`, `status` (`disabled`, `missing-key`, `idle`, `ok`, `stale`, `error`, `expired` or `unavailable`), `fetchedAt`, `lastGoodAt`, `dataRefreshedAt`, `billedThrough` (billed figures cover hours before this), `estimatedFrom` / `estimatedTo` (the estimated hours), `error`, `estimateError`, `excluded` (what was left out over the last 30 days, `{cost, tokens, requests}` each: `billed.claudeCode`, `billed.unattributed`, `billed.excludedKeys`, `estimate.claudeCodeKey`, `estimate.noKey`, `estimate.unknownKey`, `estimate.excludedKeys`; plus `excludedKeyCount`, the number of keys in `anthropicApiExcludeKeys`), `gap` (`{from, to}`: hours neither billed nor estimated yet, or null), `billedUnavailable` (the analytics API answered 400 — e.g. an organization with HIPAA readiness — so no billed figures will come) and `days`. Never the key. The usage itself is the source `anthropic-api` in `periods`, `totals` and the exports; `planValue.apiExcluded30` is its 30-day spend, which plan value leaves out. |
-| `phone` | Phone access: `supported` (false, with a `reason`, while the data folder is the old `~/.pulse`), `enabled`, `status` (`off`, `starting`, `listening` or `error`), `port` (the port in use while listening), `error`, `lastSeen`, `codeId` (the first 8 hex characters of the code's SHA-256, null while off) and `addresses` (`{address, iface, url}`). Never the pairing code. |
-| `access` | Who is looking: `{mode: "local", readOnly: false}` on the PC, `{mode: "phone", readOnly: true}` through phone access. |
+| `phone` | Phone access: `supported` (false, with a `reason`, while the data folder is the old `~/.pulse`), `enabled`, `status` (`off`, `starting`, `listening` or `error`), `port` (the port in use while listening), `error`, `lastSeen`, `codeId` (the first 8 hex characters of the code's SHA-256, null while off), `addresses` (`{address, iface, url}`), `editors` (phones with edit rights: `{id, pairedAt, lastSeen}`) and `editPending` (`{id, expiresAt}` while an edit code waits to be scanned, else null). Never the pairing code, an edit code or its hash. |
+| `access` | Who is looking: `{mode: "local", readOnly: false}` on the PC, `{mode: "phone", readOnly: true}` through phone access, `{mode: "phone", readOnly: false, edit: true, allow: [routes]}` on a phone with edit rights. |
 | `version`, `update`, `reach`, `history`, `memory` | Server facts. |
 | `brand`, `home`, `exeName`, `homeMigration`, `integrations` | The product name, the data folder in use, the running exe's file name, the Pulse migration result and the Claude Code status line / effort hook check. |
 
@@ -97,7 +97,8 @@ header (a DNS-rebinding guard).
 | `/api/strip/enable` · `/api/strip/disable` | Turn Burnglass Strip on or off (Windows). |
 | `/api/startup/enable` · `/api/startup/disable` | Turn start with Windows on or off. |
 | `/api/phone/enable` · `/api/phone/disable` | Turn phone access on or off. On keeps the pairing code only while `config.json` already has phone access on (a retry after a port error); otherwise it makes a new one, so a code left by a hand-edited `"phoneAccess": false` doesn't let earlier phones back in. Off deletes the code, unpairing every phone. Enable answers with `pairing`. |
-| `/api/phone/pairing` | `pairing` = `{code, codeId, urls: [{address, url}]}` for the dashboard's QR code (409 while off). The only route that returns the code. It also starts the listener if needed: it makes a missing code, moves to an edited `phonePort` and retries a failed start. |
+| `/api/phone/pairing` | `pairing` = `{code, codeId, urls: [{address, url}]}` for the dashboard's QR code (409 while off). The only route that returns the code. It also starts the listener if needed: it makes a missing code, moves to an edited `phonePort` and retries a failed start. `?edit=1` also makes a one-time edit code (one phone, 10 minutes; replaces an unscanned one; 409 with 8 edit phones already): `pairing.edit` = `{id, secret, expiresAt}` and the URLs become `…/pair#pair=<code>&edit=<secret>`. |
+| `/api/phone/editors/revoke?id=` | Take one phone's edit rights away (it stays paired, view only). 400 for an unknown id. |
 | `/api/phone/reset` | Replace the pairing code (unpairs every phone) and answer with the new `pairing`. |
 
 The phone routes answer 409 with the reason while the data folder is the old `~/.pulse`
@@ -115,10 +116,15 @@ parsed (for example `GET http://[::1/api`) answers a JSON 400.
 
 The opt-in phone listener (main port + 1) serves the same dashboard to paired devices. It
 answers only private / link-local / Tailscale source addresses (anything else gets 403
-first). Unpaired, everything is 401 except `/pair`: `POST /pair` (JSON `{ "code": "…" }`
-plus the `X-Burnglass: 1` header) sets the pairing cookie, and any other method on `/pair`
-answers 405. Paired, it allows `GET`/`HEAD` of the web app,
-`/api/health`, `/api/summary` and `/api/export`; everything else is 403. After pairing the
+first). Unpaired, everything is 401 except `/pair`: `GET /pair` is the pairing page (also for a
+paired phone, so an edit code can be scanned), `POST /pair` (JSON `{ "code": "…" }`, or
+`{ "code": "…", "edit": "…" }` with an edit code, plus the `X-Burnglass: 1` header) sets
+the pairing cookie (and, for a valid unused edit code, the `burnglass_phone_edit` cookie),
+and any other method on `/pair` answers 405. Paired, it allows `GET`/`HEAD` of the web
+app, `/api/health`, `/api/summary` and `/api/export`; a phone with edit rights may also
+`POST` (with `X-Burnglass: 1`) `/api/budget/set`, `/api/plan/set`, `/api/accounts/plan`,
+`/api/accounts/label`, `/api/accounts/forget`, `/api/currency/set`, `/api/update/check`
+and `/api/update/install`; everything else is 403. After pairing the
 page opens `/?paired=1`; if that request arrives without the cookie, the page explains that
 the browser didn't keep it. With `phoneAccess` off in `config.json`, the API answers 401,
 everything else 403, and the listener closes.

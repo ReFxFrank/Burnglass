@@ -221,7 +221,9 @@ function CurrencySetting({ currency }) {
 // =============================================================================
 // Server column: facts, actions, restart hint, appearance
 // =============================================================================
-function ServerColumn({ data, gfx, theme, onStopped }) {
+// Update check / one-click install — shared by the PC's Server column and an
+// edit-enabled phone (PhoneSettings).
+export function useUpdater(data) {
   const [busy, setBusy] = useState(null); // 'check' | 'install'
   const [note, setNote] = useState(null); // { text, tone }
   const upd = data.update || {};
@@ -282,6 +284,11 @@ function ServerColumn({ data, gfx, theme, onStopped }) {
     }
   }
 
+  return { busy, note, upd, available, updText, onCheck, onInstall };
+}
+
+function ServerColumn({ data, gfx, theme, onStopped }) {
+  const { busy, note, upd, available, updText, onCheck, onInstall } = useUpdater(data);
   const uptime = data.generatedAt && data.serverStartTs ? dur(data.generatedAt - data.serverStartTs) : '—';
   // One row per integration + file: the documented effort hook is registered
   // under two hook events, which the payload lists separately.
@@ -489,14 +496,25 @@ function Integrations({ data, notify, thresholds, ovr }) {
   // A code replaced elsewhere (another tab's New code, a server restart) or
   // phone access turned off must not leave a dead QR on screen. codeId is a
   // non-secret id of the current code, in the payload and in every reply.
+  // An EDIT code (one phone, ~10 min) is also done once it was scanned or ran
+  // out: the payload's editPending then names another id or none.
+  const editDone = !!(pairing && pairing.edit && phone && Array.isArray(phone.editors)
+    && !(phone.editPending && phone.editPending.id === pairing.edit.id)
+    && (phone.editors.some((e) => e.id === pairing.edit.id) || Date.now() >= pairing.edit.expiresAt || data.generatedAt >= pairing.edit.at + 2000));
   const pairingOk = !!(pairing && phone && phone.enabled && !phoneUnsupported
-    && !(phone.codeId && pairing.codeId !== phone.codeId));
+    && !(phone.codeId && pairing.codeId !== phone.codeId) && !editDone);
   useEffect(() => {
     if (!pairing || pairingOk) return;
     setPairing(null);
     // The row's note ("Scan the code below…") must not outlive the QR. A code
     // replaced elsewhere says so; off / unavailable just clears it.
     const replaced = !!(phone && phone.enabled && phone.codeId && pairing.codeId !== phone.codeId);
+    if (pairing.edit && !replaced && phone && phone.enabled) {
+      const claimed = (phone.editors || []).some((e) => e.id === pairing.edit.id);
+      setNote({ at: 'phone', text: claimed ? 'Paired: that phone can now change settings and install updates.'
+        : 'The edit code was not scanned in time. Press Pair a phone that can edit for a new one.', tone: claimed ? 'good' : '' });
+      return;
+    }
     setNote((n) => (n && n.at === 'phone'
       ? (replaced ? { at: 'phone', text: 'The pairing code changed. Press Pair a phone for the current one.', tone: '' } : null)
       : n));
@@ -540,13 +558,22 @@ function Integrations({ data, notify, thresholds, ovr }) {
   function takePhoneReply(r) {
     if (r && r.phone) setPhoneReply({ phone: r.phone, at: Date.now() });
     const p = r && r.pairing;
-    setPairing(p ? { ...p, codeId: p.codeId || (r.phone && r.phone.codeId) || undefined } : null);
+    setPairing(p ? { ...p, codeId: p.codeId || (r.phone && r.phone.codeId) || undefined,
+      ...(p.edit ? { edit: { ...p.edit, at: Date.now() } } : {}) } : null);
   }
-  async function showPairing() {
-    setBusy('phone-code'); setNote(null);
+  async function showPairing(withEdit) {
+    setBusy(withEdit === true ? 'phone-edit' : 'phone-code'); setNote(null);
     try {
-      takePhoneReply(await postJson('/api/phone/pairing'));
+      takePhoneReply(await postJson('/api/phone/pairing' + (withEdit === true ? '?edit=1' : '')));
     } catch (e) { setNote({ at: 'phone', text: 'Couldn’t get the pairing code: ' + e.message, tone: 'crit' }); }
+    setBusy(null);
+  }
+  async function revokeEditor(id) {
+    setBusy('phone-revoke'); setNote(null);
+    try {
+      takePhoneReply(await postJson('/api/phone/editors/revoke?id=' + encodeURIComponent(id)));
+      setNote({ at: 'phone', text: 'That phone can no longer change anything. It stays paired, view only.', tone: '' });
+    } catch (e) { setNote({ at: 'phone', text: 'Couldn’t revoke it: ' + e.message, tone: 'crit' }); }
     setBusy(null);
   }
   async function newPhoneCode() {
@@ -947,15 +974,31 @@ function Integrations({ data, notify, thresholds, ovr }) {
                   {(phone.addresses || []).length ? (
                     <span className="hint">Paired phones open <span className="mono nowrap">{phone.addresses[0].url}</span></span>
                   ) : null}
-                  <Btn size="sm" icon="mini" disabled={busy === 'phone-code'} onClick={showPairing}>
+                  <Btn size="sm" icon="mini" disabled={busy === 'phone-code'} onClick={() => showPairing(false)}>
                     {busy === 'phone-code' ? 'Loading…' : 'Pair a phone'}
+                  </Btn>
+                  <Btn size="sm" variant="ghost" icon="edit" disabled={busy === 'phone-edit'} onClick={() => showPairing(true)}
+                    title="A one-time code for ONE phone, valid 10 minutes: that phone can change budgets, plan costs, Claude accounts and the display currency, and install updates.">
+                    {busy === 'phone-edit' ? 'Loading…' : 'Pair a phone that can edit'}
                   </Btn>
                 </>
               )
             ) : null}
           >
-            Open this dashboard on your phone over your home Wi-Fi. View only: settings stay on this PC. Each phone pairs
-            once with a QR code; other devices on the network get nothing.
+            Open this dashboard on your phone over your home Wi-Fi. View only by default: settings stay on this PC. Each
+            phone pairs once with a QR code; other devices on the network get nothing.
+            {on('phone') && Array.isArray(phone.editors) && phone.editors.length ? (
+              <span className="phone-editors">
+                {phone.editors.map((e, i) => (
+                  <span key={e.id} className="phone-editor">
+                    <span className="hint">
+                      Phone {i + 1} can edit · paired {ago(e.pairedAt)}{e.lastSeen ? ' · last used ' + ago(e.lastSeen) : ''}
+                    </span>
+                    <Btn size="sm" variant="ghost" disabled={busy === 'phone-revoke'} onClick={() => revokeEditor(e.id)}>Revoke editing</Btn>
+                  </span>
+                ))}
+              </span>
+            ) : null}
           </ToggleRow>
         ) : null}
 
@@ -977,7 +1020,7 @@ function Integrations({ data, notify, thresholds, ovr }) {
           left an empty grey cell beside the row before it. */}
       {pairingShown ? (
         <div className="phone-box" role="region" aria-labelledby="sys-pair-h">
-          <h3 id="sys-pair-h">Pair a phone</h3>
+          <h3 id="sys-pair-h">{pairingShown.edit ? 'Pair a phone that can edit' : 'Pair a phone'}</h3>
           <PhonePairing
             data={data}
             phone={phone}
@@ -1194,6 +1237,47 @@ export function SystemPanel({ data, gfx, theme, notify, thresholds, onStopped })
       {discordOn ? <div className="sys-row2"><DiscordImages discord={discord} configPath={homePath(data, 'config.json')} /></div> : null}
       <LogTail />
     </Panel>
+  );
+}
+
+// A paired phone with edit rights (payload.access.edit): only what the server
+// lets a phone change — updates and the display currency. Everything else in
+// System stays on the PC.
+export function PhoneSettings({ id, data }) {
+  const { busy, note, upd, available, updText, onCheck, onInstall } = useUpdater(data);
+  return (
+    <Section id={id} title="Settings">
+      <Panel span={12} title="From this phone" ctx="updates and display currency · everything else stays on your PC">
+        <div className="sys-col sys-server">
+          <dl className="kv">
+            <dt>Version</dt>
+            <dd>
+              <span className="mono">v{data.version || '?'}</span>
+              {available ? <Badge tone="accent" className="sys-upd">v{upd.latest} available</Badge> : null}
+            </dd>
+            <dt>Updates</dt>
+            <dd className={cx('muted', upd.status === 'error' && 'sys-err')}>{updText}</dd>
+          </dl>
+          <div className="acts">
+            {available && upd.installSupported ? (
+              <Btn variant="primary" size="sm" icon="download" onClick={() => { if (!busy) onInstall(); }} aria-disabled={!!busy || undefined}>
+                {busy === 'install' ? 'Updating…' : `Update to v${upd.latest}`}
+              </Btn>
+            ) : null}
+            <Btn size="sm" icon="refresh" onClick={() => { if (!busy) onCheck(); }} aria-disabled={!!busy || undefined}>
+              {busy === 'check' ? 'Checking…' : 'Check now'}
+            </Btn>
+          </div>
+          <p className={cx('sys-note', note && note.tone)} role="status" aria-live="polite">{note ? note.text : ''}</p>
+          {available && !upd.installSupported ? (
+            <p className="hint">This copy of {BRAND} can’t update itself (it runs from source or a folder it can’t write to); update it on the PC.</p>
+          ) : null}
+          <div className="appearance">
+            <CurrencySetting currency={data.currency} />
+          </div>
+        </div>
+      </Panel>
+    </Section>
   );
 }
 

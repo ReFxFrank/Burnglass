@@ -23,6 +23,12 @@ import { BRAND, ago, amountText, curPrefix, displayCurrency, money, moneyTarget,
 // What each Claude plan costs on the web per month — only a placeholder for
 // the input, never stored or assumed.
 const PLAN_HINT = { pro: '20', max: '100', ultra: '200' };
+// Claude Code's plan word (organizationType / subscriptionType) for display:
+// "max" → "Max", "claude_max" → "Max", "team" → "Team".
+export function planName(p) {
+  const s = String(p || '').replace(/^claude[_-]?/i, '').replace(/[_-]+/g, ' ').trim();
+  return s ? s.replace(/\b\w/g, (c) => c.toUpperCase()) : '';
+}
 
 function planRowFor(data, key) {
   const list = data && data.planValue && Array.isArray(data.planValue.accounts) ? data.planValue.accounts : null;
@@ -33,7 +39,7 @@ function desktopSpend30(data) {
   return p && p.byAccount && p.byAccount._desktop ? p.byAccount._desktop.cost : 0;
 }
 
-function AccountPlanEdit({ acct, row, onSaved, onCancel }) {
+export function AccountPlanEdit({ acct, row, onSaved, onCancel }) {
   const [amount, setAmount] = useState(row && row.cost ? amountText(row.cost, row.amount, row.currency) : '');
   const [desktop, setDesktop] = useState(!!(row ? row.desktop : acct.desktop));
   const [busy, setBusy] = useState(false);
@@ -80,8 +86,9 @@ function AccountPlanEdit({ acct, row, onSaved, onCancel }) {
 }
 
 // One account's plan value: its own plan cost against what it ran in 30 days.
-function AccountPlan({ acct, row, viewOnly, onSaved }) {
-  const [editing, setEditing] = useState(false);
+// The plan line is text only; its Plan / Set plan cost button sits in the
+// row's head beside Label and Forget, so every row keeps one rhythm.
+function AccountPlan({ acct, row, viewOnly, onSaved, editing, setEditing }) {
   if (!row) return null; // a server without planValue.accounts
   if (editing) return <AccountPlanEdit acct={acct} row={row} onSaved={onSaved} onCancel={() => setEditing(false)} />;
   const cur = Array.isArray(row.months) ? row.months.find((m) => m && m.partial) : null;
@@ -94,8 +101,6 @@ function AccountPlan({ acct, row, viewOnly, onSaved }) {
           {row.spend30 > 0 ? <><b>{money(row.spend30)}</b> of list-priced {what} usage in 30 days. </> : null}
           Set what this account’s plan costs to see its own plan value.
         </span>
-        <span className="sp" />
-        <Btn size="sm" variant="ghost" icon="edit" onClick={() => setEditing(true)}>Set plan cost</Btn>
       </div>
     );
   }
@@ -107,8 +112,6 @@ function AccountPlan({ acct, row, viewOnly, onSaved }) {
         plan value · <b>{money(row.spend30)}</b> of list-priced {what} usage in 30 days against <b>{moneyTarget(row.cost)}/mo</b>
         {cur && cur.multiplier != null ? <> · this month so far {multFmt(cur.multiplier)}</> : null}
       </span>
-      <span className="sp" />
-      {viewOnly ? null : <Btn size="sm" variant="ghost" icon="edit" aria-label={`Edit plan cost for ${acct.label}`} onClick={() => setEditing(true)}>Plan</Btn>}
     </div>
   );
 }
@@ -175,6 +178,7 @@ function LabelEdit({ acct, onSaved, onCancel }) {
 
 function AccountRow({ acct, index, thresholds, viewOnly, onSaved, metersOn, planRow }) {
   const [editing, setEditing] = useState(false);
+  const [planEditing, setPlanEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   async function forget() {
     if (!window.confirm(`Forget “${acct.label}”: its saved limits reading, label, name and plan cost? It will show as “Account ${index + 1}” until it is signed in again; its share of past spend stays.`)) return;
@@ -184,9 +188,11 @@ function AccountRow({ acct, index, thresholds, viewOnly, onSaved, metersOn, plan
   }
   const m = acct.meters;
   const rows = !acct.current && m && Array.isArray(m.buckets) ? m.buckets : [];
+  // One muted meta line, one separator style: plan · email · when seen.
   const sub = [];
-  if (acct.plan) sub.push(acct.plan);
+  if (acct.plan) sub.push(planName(acct.plan));
   if (acct.email && acct.email !== acct.label) sub.push(acct.email);
+  if (!acct.current) sub.push((acct.lastSeen ? `last seen ${ago(acct.lastSeen)}` : 'not seen yet') + ' · not signed in');
   return (
     <div className={cx('acc-row', acct.current && 'current')}>
       <div className="acc-head">
@@ -195,14 +201,16 @@ function AccountRow({ acct, index, thresholds, viewOnly, onSaved, metersOn, plan
         ) : (
           <>
             <b className="acc-name">{acct.label}</b>
-            {acct.current
-              ? <Badge tone="accent">Signed in</Badge>
-              : <span className="muted acc-seen">{acct.lastSeen ? `last seen ${ago(acct.lastSeen)}` : 'not seen yet'} · not signed in</span>}
+            {acct.current ? <Badge tone="accent">Signed in</Badge> : null}
             {sub.length ? <span className="muted acc-sub">{sub.join(' · ')}</span> : null}
             {acct.desktop ? <Badge className="acc-badge" title="Claude Desktop’s spend counts toward this account’s plan value">+ Claude Desktop</Badge> : null}
             <span className="sp" />
             {viewOnly ? null : (
               <>
+                {planRow && !planEditing ? (
+                  <Btn size="sm" variant="ghost" icon="edit" aria-label={`${planRow.configured ? 'Edit' : 'Set'} plan cost for ${acct.label}`}
+                    onClick={() => setPlanEditing(true)} disabled={busy}>{planRow.configured ? 'Plan' : 'Set plan cost'}</Btn>
+                ) : null}
                 <Btn size="sm" variant="ghost" icon="edit" onClick={() => setEditing(true)} disabled={busy}>Label</Btn>
                 <Btn size="sm" variant="ghost" onClick={forget} disabled={busy}>Forget</Btn>
               </>
@@ -210,7 +218,7 @@ function AccountRow({ acct, index, thresholds, viewOnly, onSaved, metersOn, plan
           </>
         )}
       </div>
-      <AccountPlan acct={acct} row={planRow} viewOnly={viewOnly} onSaved={onSaved} />
+      <AccountPlan acct={acct} row={planRow} viewOnly={viewOnly} onSaved={onSaved} editing={planEditing} setEditing={setPlanEditing} />
       {acct.current ? (
         <p className="hint acc-note">Live — its limits are in Account limits{metersOn ? '' : ' once Account meters are on'}.</p>
       ) : !metersOn ? null : rows.length ? (

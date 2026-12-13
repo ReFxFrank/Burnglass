@@ -10,6 +10,8 @@
 #  E  paired: HttpOnly SameSite=Lax cookie = HMAC(code); /api/summary says
 #     access.readOnly; every POST and every non-allowlisted API route is 403
 #     (shutdown, logs, statusline, the phone routes themselves)
+#  E2 per-phone edit rights: a one-time edit code (one phone, 10 min), the edit
+#     cookie, only PHONE_EDIT_ROUTES, revoke one, off revokes all
 #  F  "New code" revokes the old cookie; the listener survives a restart with
 #     the same code (and cookie)
 #  G  a busy port at start is retried for ~5 s (status starting), then shows
@@ -170,7 +172,7 @@ ok "$([ "$code" = 403 ] && echo 1)" "D: /pair without the custom header is 403 (
 code=$(pair "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" "$TMP/bad.jar")
 ok "$([ "$code" = 401 ] && echo 1)" "D: a wrong code is 401 (got $code)"
 code=$(curl -s -o /dev/null -w '%{http_code}' "$P/pair")
-ok "$([ "$code" = 405 ] && echo 1)" "D: GET /pair is 405 (got $code)"
+ok "$([ "$code" = 401 ] && echo 1)" "D: GET /pair is the pairing page (401, got $code)"
 
 # ---- E: paired, view only
 code=$(curl -s -D "$TMP/e.hdr" -o /dev/null -w '%{http_code}' -c "$TMP/jar" -X POST -H 'Content-Type: application/json' -H 'X-Burnglass: 1' --data-binary "{\"code\":\"$CODE\"}" "$P/pair")
@@ -206,6 +208,52 @@ stop; start
 ok "$([ "$(portstate $PPORT)" = open ] && echo 1)" "F: the listener comes back after a restart"
 code=$(curl -s -o /dev/null -w '%{http_code}' -b "$TMP/jar2" "$P/api/summary")
 ok "$([ "$code" = 200 ] && echo 1)" "F: ...and the paired phone stays paired (got $code)"
+
+# ---- E2: per-phone edit rights (2.7.2)
+pairx() { # code edit jarfile hdrfile -> http status
+  curl -s -D "$4" -o /dev/null -w '%{http_code}' -c "$3" -X POST -H 'Content-Type: application/json' -H 'X-Burnglass: 1' \
+    --data-binary "{\"code\":\"$1\",\"edit\":\"$2\"}" "$P/pair"; }
+code=$(post '/api/phone/pairing?edit=1' ed)
+GRANT=$(jv "$TMP/ed.json" 's.pairing.edit && s.pairing.edit.secret')
+EID=$(jv "$TMP/ed.json" 's.pairing.edit && s.pairing.edit.id')
+ok "$([ "$code" = 200 ] && echo "$GRANT" | grep -Eq '^[A-Za-z0-9_-]{43}$' && [ "$GRANT" != "$CODE2" ] && echo 1)" "E2: pairing?edit=1 makes a separate one-time edit code (got $code)"
+ok "$(jv "$TMP/ed.json" 's.pairing.urls[0].url === "http://127.0.0.1:'$PPORT'/pair#pair='"$CODE2"'&edit='"$GRANT"'" ? 1 : 0')" "E2: the edit QR opens /pair with both codes in the fragment"
+ok "$(jv "$TMP/ed.json" 's.phone.editPending && s.phone.editPending.id === "'"$EID"'" && s.phone.editPending.expiresAt > Date.now() ? 1 : 0')" "E2: payload.phone.editPending names it, with an expiry"
+ok "$(jv "$PH/config.json" 'Array.isArray(s.phoneEditors) && s.phoneEditors.length === 1 && /^[0-9a-f]{64}$/.test(s.phoneEditors[0].h)' | grep -q true && ! grep -q "$GRANT" "$PH/config.json" && echo 1)" "E2: config.json keeps only a hash of the edit code"
+curl -s "$M/api/summary" > "$TMP/e2s.json"
+ok "$(! grep -q "$GRANT" "$TMP/e2s.json" && echo 1)" "E2: the edit code is not in /api/summary"
+code=$(curl -s -o "$TMP/e2p.html" -w '%{http_code}' -b "$TMP/jar2" "$P/pair")
+ok "$([ "$code" = 401 ] && grep -q 'edit=' "$TMP/e2p.html" && echo 1)" "E2: GET /pair serves the pairing page even to a paired phone (got $code)"
+code=$(pairx "$CODE2" "$GRANT" "$TMP/jar3" "$TMP/e2.hdr")
+ok "$([ "$code" = 204 ] && grep -i '^set-cookie:' "$TMP/e2.hdr" | grep -q "burnglass_phone_edit=$EID\.$GRANT; Path=/; HttpOnly; SameSite=Lax" && echo 1)" "E2: the edit code pairs and sets the edit cookie (got $code)"
+code=$(pairx "$CODE2" "$GRANT" "$TMP/jar4" "$TMP/e2b.hdr")
+ok "$([ "$code" = 204 ] && ! grep -qi 'burnglass_phone_edit' "$TMP/e2b.hdr" && echo 1)" "E2: a second phone with the same edit code pairs view-only (one phone per code)"
+curl -s -b "$TMP/jar3" "$P/api/summary" > "$TMP/e2a.json"
+ok "$(jv "$TMP/e2a.json" 's.access.mode === "phone" && s.access.readOnly === false && s.access.edit === true && s.access.allow.includes("/api/update/install") && !s.access.allow.includes("/api/shutdown") ? 1 : 0')" "E2: the edit phone's payload says edit, with the allowed routes"
+code=$(curl -s -o "$TMP/e2b.json" -w '%{http_code}' -b "$TMP/jar3" -X POST -H 'X-Pulse: 1' "$P/api/budget/set?amount=7&period=month")
+ok "$([ "$code" = 200 ] && jv "$PH/config.json" 's.budget === 7' | grep -q true && echo 1)" "E2: the edit phone sets the budget (got $code)"
+code=$(curl -s -o /dev/null -w '%{http_code}' -b "$TMP/jar3" -X POST "$P/api/budget/set?amount=8")
+ok "$([ "$code" = 403 ] && echo 1)" "E2: ...but not without the custom header (got $code)"
+for r in /api/shutdown /api/phone/disable /api/phone/pairing /api/meshy/enable /api/meters/enable /api/tray/enable /api/anthropic-api/key; do
+  code=$(curl -s -o /dev/null -w '%{http_code}' -b "$TMP/jar3" -X POST -H 'X-Pulse: 1' "$P$r")
+  ok "$([ "$code" = 403 ] && echo 1)" "E2: edit phone POST $r is 403 (got $code)"
+done
+code=$(curl -s -o /dev/null -w '%{http_code}' -b "$TMP/jar4" -X POST -H 'X-Pulse: 1' "$P/api/budget/set?amount=9")
+ok "$([ "$code" = 403 ] && echo 1)" "E2: a view-only phone still can't (got $code)"
+code=$(curl -s -o /dev/null -w '%{http_code}' -b "burnglass_phone_edit=$EID.$GRANT" -X POST -H 'X-Pulse: 1' "$P/api/budget/set?amount=9")
+ok "$([ "$code" = 401 ] && echo 1)" "E2: the edit cookie alone (no pairing cookie) gets nothing (got $code)"
+curl -s "$M/api/summary" > "$TMP/e2c.json"
+ok "$(jv "$TMP/e2c.json" 's.phone.editors.length === 1 && s.phone.editors[0].id === "'"$EID"'" && s.phone.editors[0].pairedAt > 0 && s.phone.editPending === null ? 1 : 0')" "E2: payload.phone.editors lists the phone, nothing pending"
+code=$(post "/api/phone/editors/revoke?id=$EID" rv)
+ok "$([ "$code" = 200 ] && jv "$TMP/rv.json" 's.phone.editors.length === 0' | grep -q true && echo 1)" "E2: revoke one phone's edit rights (got $code)"
+code=$(curl -s -o /dev/null -w '%{http_code}' -b "$TMP/jar3" -X POST -H 'X-Pulse: 1' "$P/api/budget/set?amount=9")
+ok "$([ "$code" = 403 ] && echo 1)" "E2: ...it can't edit any more (got $code)"
+ok "$(jv "$(curl -s -o "$TMP/e2d.json" -b "$TMP/jar3" "$P/api/summary"; echo "$TMP/e2d.json")" 's.access.readOnly === true' | grep -q true && echo 1)" "E2: ...and stays paired view-only"
+ok "$([ "$(post '/api/phone/editors/revoke?id=zzzz' rv2)" = 400 ] && echo 1)" "E2: revoking an unknown id is 400"
+post '/api/phone/pairing?edit=1' ed2 >/dev/null
+pairx "$CODE2" "$(jv "$TMP/ed2.json" 's.pairing.edit.secret')" "$TMP/jar5" "$TMP/e2e.hdr" >/dev/null
+ok "$(jv "$PH/config.json" 's.phoneEditors.length === 1 && !!s.phoneEditors[0].claimedAt' | grep -q true && echo 1)" "E2: a second edit phone (kept for part I)"
+ok "$(! grep -q "$GRANT" "$TMP/srv.log" && echo 1)" "E2: the edit code never reached the log"
 
 # ---- G: a busy port
 stop
@@ -265,6 +313,7 @@ post /api/phone/disable off >/dev/null
 ok "$(jv "$TMP/off.json" 's.phone.enabled === false && s.phone.status === "off" ? 1 : 0')" "I: disable answers phone off"
 ok "$([ "$(portstate $PPORT)" = closed ] && echo 1)" "I: the listener is closed"
 ok "$(jv "$PH/config.json" 's.phoneAccess === false && s.phoneToken === undefined ? 1 : 0')" "I: the code is deleted from config.json"
+ok "$(jv "$PH/config.json" 's.phoneEditors === undefined ? 1 : 0')" "I: every edit phone is revoked too"
 code=$(post /api/phone/pairing pr2)
 ok "$([ "$code" = 409 ] && echo 1)" "I: no pairing info while off (got $code)"
 

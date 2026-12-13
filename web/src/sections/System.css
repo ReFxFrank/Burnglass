@@ -177,3 +177,6 @@
 .sec-system .phone-pair-t .hint { margin: 0; }
 .sec-system .phone-pair-t .hint b { color: var(--text-2); }
 .sec-system .phone-pair-acts { display: flex; gap: 6px; flex-wrap: wrap; }
+/* phones with edit rights (2.7.2) */
+.sec-system .phone-editors { display: flex; flex-direction: column; gap: 4px; margin-top: var(--sp-2); }
+.sec-system .phone-editor { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }

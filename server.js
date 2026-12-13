@@ -59,7 +59,7 @@ const zlib = require('zlib'); // zstdDecompressSync (Node >= 22.15 / 23.8) for c
 
 // Version — keep in sync with package.json (build/make-exe.mjs enforces this).
 // The constant keeps its v1 NAME: make-exe's drift check greps for it.
-const PULSE_VERSION = '2.7.1';
+const PULSE_VERSION = '2.7.2';
 const BRAND = 'Burnglass';
 
 // BURNGLASS_<NAME> wins; PULSE_<NAME> (the v1 spelling) stays a permanent,
@@ -10971,6 +10971,9 @@ function allowMutation(req, res) {
   if (req.method === 'POST' && isLoop && LOOPBACK_HOSTS.has(hostHdr) && marked) {
     return true;
   }
+  // A paired phone with edit rights (2.7.2): phoneHandle sets this only after
+  // checking the edit cookie AND that the route is in PHONE_EDIT_ROUTES.
+  if (req.method === 'POST' && marked && typeof req[PHONE_EDIT] === 'string') return true;
   res.writeHead(403, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({ error: 'forbidden' }));
   return false;
@@ -12599,6 +12602,25 @@ function setStartup(on, exe) {
 // certificate the phone would warn about) — documented in privacy-security.
 const PHONE_COOKIE = 'burnglass_phone';
 const PHONE_API_ROUTES = new Set(['/api/health', '/api/summary', '/api/export']);
+// Edit rights (2.7.2), per phone and opt-in: the PC makes a ONE-TIME edit
+// grant (POST /api/phone/pairing?edit=1, valid PHONE_EDIT_GRANT_MS, one phone),
+// shown as its own QR (/pair#pair=<code>&edit=<grant>). The phone that redeems
+// it gets a SECOND cookie, burnglass_phone_edit=<id>.<secret>; config keeps only
+// sha256(secret) in `phoneEditors` [{id, h, at, claimedAt}] (≤ PHONE_EDITORS_MAX).
+// An edit phone may POST exactly PHONE_EDIT_ROUTES (settings + update, never
+// Stop, keys, integrations or phone access itself), with X-Burnglass/X-Pulse
+// (forces a CORS preflight), still behind the view cookie. Off, New code and
+// a fresh code on enable revoke every editor; /api/phone/editors/revoke one.
+const PHONE_EDIT_COOKIE = 'burnglass_phone_edit';
+const PHONE_EDIT_ROUTES = new Set([
+  '/api/budget/set', '/api/plan/set', '/api/accounts/plan', '/api/accounts/label', '/api/accounts/forget',
+  '/api/currency/set', '/api/update/check', '/api/update/install',
+]);
+const PHONE_EDIT_GRANT_MS = 10 * MINUTE_MS;
+const PHONE_EDITORS_MAX = 8;
+const PHONE_EDITOR_ID_RE = /^[0-9a-f]{8}$/;
+const PHONE_EDIT = Symbol('burnglass.phoneEdit'); // set on req by phoneHandle only
+const phoneEditorSeen = new Map(); // editor id -> last request (memory only)
 const PHONE_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;          // 32 random bytes, base64url
 const PHONE_PAIR_MAX_FAILS = 10;                       // per source address…
 const PHONE_PAIR_FAIL_WINDOW_MS = 10 * MINUTE_MS;      // …per 10 minutes
@@ -12677,6 +12699,45 @@ function phoneLegacyHomeReason() {
   return 'Burnglass’s data folder ~/.burnglass and the old Pulse folder ~/.pulse are the same folder here (one is a link ' +
     'to the other), and phone access never stores a pairing code in the old folder. Make ~/.burnglass a separate folder ' +
     'to use phone access.';
+}
+const sha256hex = (s) => crypto.createHash('sha256').update(String(s), 'utf8').digest('hex');
+// config.json phoneEditors → validated list (hand edits, older shapes dropped).
+function phoneEditorsOf(cfg) {
+  const list = cfg && Array.isArray(cfg.phoneEditors) ? cfg.phoneEditors : [];
+  const out = [];
+  for (const e of list.slice(0, PHONE_EDITORS_MAX * 2)) {
+    if (!e || typeof e !== 'object' || !PHONE_EDITOR_ID_RE.test(e.id) || !/^[0-9a-f]{64}$/.test(e.h)) continue;
+    if (typeof e.at !== 'number' || !isFinite(e.at)) continue;
+    if (out.some((x) => x.id === e.id)) continue;
+    out.push({ id: e.id, h: e.h, at: e.at, claimedAt: typeof e.claimedAt === 'number' && isFinite(e.claimedAt) ? e.claimedAt : null });
+  }
+  return out.slice(-PHONE_EDITORS_MAX);
+}
+// Unclaimed grants past their window are dropped (never redeemable).
+function phoneEditorsLive(cfg, now) {
+  return phoneEditorsOf(cfg).filter((e) => e.claimedAt || now - e.at < PHONE_EDIT_GRANT_MS);
+}
+// The editor a request's edit cookie proves, or null (constant-time compare).
+function phoneEditorOf(req, cfg) {
+  const c = phoneCookies(req)[PHONE_EDIT_COOKIE];
+  const m = /^([0-9a-f]{8})\.([A-Za-z0-9_-]{43})$/.exec(c || '');
+  if (!m) return null;
+  const e = phoneEditorsOf(cfg).find((x) => x.id === m[1] && x.claimedAt);
+  return e && phoneSafeEqual(sha256hex(m[2]), e.h) ? e : null;
+}
+// Save phoneEditors and check it stuck (same rule as the code routes).
+function phoneSaveEditors(list) {
+  const wrote = writeConfig({ phoneEditors: list.length ? list : undefined });
+  const now = readConfigStrict();
+  return !!(wrote && now && JSON.stringify(phoneEditorsOf(now)) === JSON.stringify(list));
+}
+function phoneEditorsForPayload(cfg) {
+  const now = Date.now();
+  const live = phoneEditorsLive(cfg, now);
+  return {
+    editors: live.filter((e) => e.claimedAt).map((e) => ({ id: e.id, pairedAt: e.claimedAt, lastSeen: phoneEditorSeen.get(e.id) || null })),
+    editPending: (() => { const p = live.find((e) => !e.claimedAt); return p ? { id: p.id, expiresAt: p.at + PHONE_EDIT_GRANT_MS } : null; })(),
+  };
 }
 function phoneCookieValue(token) {
   return crypto.createHmac('sha256', token).update('burnglass-phone-cookie-v1').digest('base64url');
@@ -12758,15 +12819,23 @@ function phoneForPayload() {
     lastSeen: phoneState.lastSeen,
     codeId: enabled ? phoneCodeId(phoneTokenOf(cfg)) : null,
     addresses: enabled ? phoneAddresses().map((a) => ({ address: a.address, iface: a.iface, url: phoneUrl(a.address, port) })) : [],
+    // Additive (2.7.2): phones allowed to change settings (ids only — never a
+    // secret or hash) and an edit QR waiting to be scanned.
+    ...(enabled ? phoneEditorsForPayload(cfg) : { editors: [], editPending: null }),
   };
 }
 // Main server only (POST, allowMutation): the code + one pairing URL per address.
-function phonePairingInfo() {
+function phonePairingInfo(grant) {
   const t = phoneToken();
   if (!t) return null;
   const port = phoneLivePort();
-  return { code: t, codeId: phoneCodeId(t),
-    urls: phoneAddresses().map((a) => ({ address: a.address, url: phoneUrl(a.address, port) + '#pair=' + t })) };
+  // An edit grant pairs through /pair (served to paired phones too, so a phone
+  // already paired view-only can be given edit rights).
+  const frag = grant ? 'pair#pair=' + t + '&edit=' + grant.secret : '#pair=' + t;
+  const out = { code: t, codeId: phoneCodeId(t),
+    urls: phoneAddresses().map((a) => ({ address: a.address, url: phoneUrl(a.address, port) + frag })) };
+  if (grant) out.edit = { id: grant.id, secret: grant.secret, expiresAt: grant.at + PHONE_EDIT_GRANT_MS };
+  return out;
 }
 function phoneCookies(req) {
   const out = Object.create(null);
@@ -12791,10 +12860,11 @@ const PHONE_PAIR_STYLE = 'body{margin:0;min-height:100vh;display:grid;place-item
 // this page say why instead of asking for a scan that would fail the same way.
 const PHONE_PAIR_SCRIPT = '(function(){var msg=document.getElementById("msg");function run(){' +
   'var m=/(?:^|[#&])pair=([A-Za-z0-9_-]{43})(?:&|$)/.exec(location.hash||"");if(!m)return;' +
+  'var g=/(?:^|[#&])edit=([A-Za-z0-9_-]{43})(?:&|$)/.exec(location.hash||"");' +
   'msg.textContent="Pairing this device\\u2026";' +
   'try{history.replaceState(null,"",location.pathname)}catch(e){}' +
   'fetch("/pair",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Burnglass":"1"},' +
-  'body:JSON.stringify({code:m[1]})}).then(function(r){if(r.ok){location.replace("/?paired=1");return}' +
+  'body:JSON.stringify(g?{code:m[1],edit:g[1]}:{code:m[1]})}).then(function(r){if(r.ok){location.replace("/?paired=1");return}' +
   'msg.textContent=r.status===429?"Too many tries. Wait a few minutes, then scan the code again.":' +
   '"That code no longer works. On your PC, open Burnglass, go to System, Phone access, and scan the new code."})' +
   '.catch(function(){msg.textContent="Could not reach Burnglass on your PC. Check that this device is on the same Wi-Fi."})}' +
@@ -12842,12 +12912,26 @@ function phonePair(req, res, ra) {
     const code = body && typeof body.code === 'string' ? body.code : '';
     if (!err && t && PHONE_TOKEN_RE.test(code) && phoneSafeEqual(code, t)) {
       phonePairFails.delete(ra);
-      phoneState.lastSeen = Date.now();
-      console.log('[burnglass] phone access: a device paired (' + ra.replace(/^::ffff:/, '') + ')');
-      res.writeHead(204, {
-        'Cache-Control': 'no-store',
-        'Set-Cookie': PHONE_COOKIE + '=' + phoneCookieValue(t) + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000',
-      });
+      const now = Date.now();
+      phoneState.lastSeen = now;
+      const cookies = [PHONE_COOKIE + '=' + phoneCookieValue(t) + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000'];
+      // Optional one-time edit grant: redeemed by the FIRST phone only.
+      let edit = false;
+      const g = body && typeof body.edit === 'string' && PHONE_TOKEN_RE.test(body.edit) ? body.edit : null;
+      if (g) {
+        const list = phoneEditorsLive(cfg, now);
+        const hit = list.find((e) => !e.claimedAt && phoneSafeEqual(sha256hex(g), e.h));
+        if (hit) {
+          hit.claimedAt = now;
+          if (phoneSaveEditors(list)) {
+            edit = true;
+            cookies.push(PHONE_EDIT_COOKIE + '=' + hit.id + '.' + g + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000');
+            phoneEditorSeen.set(hit.id, now);
+          } else console.warn('[burnglass] phone access: couldn’t save config.json (' + (configWriteError || configReadError || 'unknown error') + '): the phone was paired view-only');
+        } else console.warn('[burnglass] phone access: an edit code that was used, expired or replaced — paired view-only');
+      }
+      console.log('[burnglass] phone access: a device paired' + (edit ? ' with edit rights' : '') + ' (' + ra.replace(/^::ffff:/, '') + ')');
+      res.writeHead(204, { 'Cache-Control': 'no-store', 'Set-Cookie': cookies });
       res.end();
       return;
     }
@@ -12884,6 +12968,8 @@ function phoneHandle(req, res) {
       return;
     }
     if (route === '/pair') {
+      // GET: the pairing page even for a paired phone — an edit QR points here.
+      if (req.method === 'GET' || req.method === 'HEAD') { phonePairPage(res, query); return; }
       if (req.method !== 'POST') { phoneJson(res, 405, { ok: false, error: 'method not allowed' }); return; }
       phonePair(req, res, ra);
       return;
@@ -12894,8 +12980,17 @@ function phoneHandle(req, res) {
       return;
     }
     phoneState.lastSeen = Date.now();
+    const editor = phoneEditorOf(req, cfg);
+    if (editor) phoneEditorSeen.set(editor.id, Date.now());
     if (req.method !== 'GET' && req.method !== 'HEAD') {
-      phoneJson(res, 403, { ok: false, error: 'view only: change settings on the PC' });
+      const marked = req.headers['x-pulse'] === '1' || req.headers['x-burnglass'] === '1';
+      if (editor && req.method === 'POST' && marked && PHONE_EDIT_ROUTES.has(route)) {
+        if (!phoneMainHandler) { phoneJson(res, 503, { ok: false, error: 'starting' }); return; }
+        req[PHONE_EDIT] = editor.id; // allowMutation honours it (this route only)
+        phoneMainHandler(req, res, { phone: true, phoneEdit: true });
+        return;
+      }
+      phoneJson(res, 403, { ok: false, error: editor ? 'not from a phone: change this on the PC' : 'view only: change settings on the PC' });
       return;
     }
     if (route.startsWith('/api/') && !PHONE_API_ROUTES.has(route)) {
@@ -12903,7 +12998,7 @@ function phoneHandle(req, res) {
       return;
     }
     if (!phoneMainHandler) { phoneJson(res, 503, { ok: false, error: 'starting' }); return; }
-    phoneMainHandler(req, res, { phone: true });
+    phoneMainHandler(req, res, { phone: true, phoneEdit: !!editor });
   } catch (err) {
     console.error('[burnglass] phone access request error:', err && err.message ? err.message : err);
     try { phoneJson(res, 500, { ok: false, error: 'internal error' }); } catch (_) {}
@@ -13093,7 +13188,9 @@ function startServer(port, host, opts) {
         // dashboard; the web app hides every control that would POST. Added on
         // a shallow copy — the payload object itself may be the memoized one.
         res.end(JSON.stringify(Object.assign({}, payload,
-          { access: viaPhone ? { mode: 'phone', readOnly: true } : { mode: 'local', readOnly: false } })));
+          { access: viaPhone
+            ? (ctx.phoneEdit ? { mode: 'phone', readOnly: false, edit: true, allow: Array.from(PHONE_EDIT_ROUTES) } : { mode: 'phone', readOnly: true })
+            : { mode: 'local', readOnly: false } })));
         return;
       }
       if (route === '/api/statusline') {
@@ -13438,6 +13535,22 @@ function startServer(port, host, opts) {
       // reaches them. enable/reset/pairing answer with the pairing code — the
       // ONLY place it ever leaves the server (never in /api/summary, never
       // logged) — because the dashboard must draw it as a QR code.
+      if (route === '/api/phone/editors/revoke') {
+        // One phone's edit rights (2.7.2); it stays paired view-only.
+        if (!allowMutation(req, res)) return;
+        const id = String((url.parse(req.url, true).query || {}).id || '');
+        const list = phoneEditorsOf(readConfig());
+        const reply = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
+        if (!PHONE_EDITOR_ID_RE.test(id) || !list.some((e) => e.id === id)) { reply(400, { ok: false, error: 'unknown phone', phone: phoneForPayload() }); return; }
+        if (!phoneSaveEditors(list.filter((e) => e.id !== id))) {
+          reply(500, { ok: false, error: 'couldn’t save config.json (' + (configWriteError || configReadError || 'unknown error') + '): that phone can still edit', phone: phoneForPayload() });
+          return;
+        }
+        phoneEditorSeen.delete(id);
+        console.log('[burnglass] phone access: edit rights revoked for one phone from the dashboard');
+        reply(200, { ok: true, phone: phoneForPayload() });
+        return;
+      }
       if (route === '/api/phone/enable' || route === '/api/phone/disable' ||
           route === '/api/phone/reset' || route === '/api/phone/pairing') {
         if (!allowMutation(req, res)) return;
@@ -13457,7 +13570,7 @@ function startServer(port, host, opts) {
           // that can't fail open (readConfigStrict) must show it — a lock
           // that blocks reads too made the lenient re-read return {}, which
           // confirmed a revocation that never happened.
-          const wrote = writeConfig({ phoneAccess: false, phoneToken: undefined });
+          const wrote = writeConfig({ phoneAccess: false, phoneToken: undefined, phoneEditors: undefined });
           const now = readConfigStrict();
           const stored = wrote && !!now && now.phoneAccess !== true && !phoneTokenOf(now);
           const why = stored ? null : notSaved('phone access is stopped until Burnglass restarts, but it is still on in the file, ' +
@@ -13483,8 +13596,23 @@ function startServer(port, host, opts) {
           // listening: it also makes a missing code (a hand-edited
           // config.json), follows a phonePort edit and retries a failed bind,
           // so the QR never points at a port nothing listens on.
+          let grant = null;
+          const q = url.parse(req.url, true).query || {};
+          if (q.edit === '1') {
+            // One pending grant at a time: a new one replaces an unscanned one.
+            const now = Date.now();
+            const keep = phoneEditorsLive(readConfig(), now).filter((e) => e.claimedAt);
+            if (keep.length >= PHONE_EDITORS_MAX) { reply(409, { ok: false, error: PHONE_EDITORS_MAX + ' phones can already edit: revoke one first', phone: phoneForPayload() }); return; }
+            const secret = newPhoneToken();
+            let id;
+            do { id = crypto.randomBytes(4).toString('hex'); } while (keep.some((e) => e.id === id));
+            const entry = { id, h: sha256hex(secret), at: now, claimedAt: null };
+            if (!phoneSaveEditors([...keep, entry])) { reply(500, { ok: false, error: notSaved('no edit code was made'), phone: phoneForPayload() }); return; }
+            grant = { id, secret, at: now };
+            console.log('[burnglass] phone access: an edit code was made (one phone, ' + Math.round(PHONE_EDIT_GRANT_MS / MINUTE_MS) + ' min)');
+          }
           startPhoneServer(() => {
-            const pairing = phonePairingInfo();
+            const pairing = phonePairingInfo(grant);
             if (!pairing) { reply(500, { ok: false, error: phoneState.error || 'no pairing code', phone: phoneForPayload() }); return; }
             reply(200, { ok: true, phone: phoneForPayload(), pairing });
           });
@@ -13498,7 +13626,8 @@ function startServer(port, host, opts) {
         // NOT reused: the switch's On ("scan the code below") must not quietly
         // let every phone paired before back in. reset always mints a new one.
         const want = (!reset && phoneEnabled() && phoneToken()) || newPhoneToken();
-        writeConfig({ phoneAccess: true, phoneToken: want });
+        const keepEditors = !reset && phoneEnabled() && phoneToken() === want;
+        writeConfig(keepEditors ? { phoneAccess: true, phoneToken: want } : { phoneAccess: true, phoneToken: want, phoneEditors: undefined });
         if (!phoneEnabled() || phoneToken() !== want) {
           // Nothing changes: reset leaves the listener and the old code
           // working (it was NOT replaced), enable starts nothing.

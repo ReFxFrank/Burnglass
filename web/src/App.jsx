@@ -31,7 +31,7 @@ import Spend from './sections/Spend.jsx';
 import Breakdown from './sections/Breakdown.jsx';
 import Activity from './sections/Activity.jsx';
 import Meshy from './sections/Meshy.jsx';
-import System from './sections/System.jsx';
+import System, { PhoneSettings } from './sections/System.jsx';
 
 // Rail / menu navigation. `id` is the DOM id each section renders on its
 // <Section id={id}> root (App passes it in as the `id` prop). Items whose
@@ -216,10 +216,16 @@ export default function App() {
   const onStopped = () => setStopped(true);
   // A paired phone (payload.access.readOnly): the whole page is view-only —
   // no System section, no Stop, no set/recheck controls (sections read it).
+  // phone: any paired phone (access.mode 'phone'); a phone given edit rights
+  // on the PC (access.edit) may change budgets, plans, accounts, currency and
+  // install updates — never Stop, keys or integrations (the server enforces it).
   const viewOnly = !!(data.access && data.access.readOnly);
+  const phone = !!(data.access && data.access.mode === 'phone');
+  const phoneEdit = phone && !!data.access.edit;
   const sectionProps = {
-    data, period, colorMap, srcFilter, thresholds, notify, gfx, theme, onStopped, onPeriod: setPeriodKey, viewOnly,
+    data, period, colorMap, srcFilter, thresholds, notify, gfx, theme, onStopped, onPeriod: setPeriodKey, viewOnly, phone,
   };
+  const systemSection = phone ? (phoneEdit ? <PhoneSettings id="system" data={data} /> : null) : <System id="system" {...sectionProps} />;
   const activeLabel = (NAV.find((n) => n.id === active) || NAV[0]).label;
   const allSrc = data.allSources || [];
   const srcSummary = sourceSummary(srcFilter, allSrc, data.sourceMeta);
@@ -271,6 +277,11 @@ export default function App() {
               <WarnBar tone="info">
                 View only. You’re looking at your PC’s {BRAND} from this device; settings and controls stay on the PC.
               </WarnBar>
+            ) : phoneEdit ? (
+              <WarnBar tone="info">
+                You can change budgets, plan costs, Claude accounts and the display currency from this phone, and install
+                updates. Everything else stays on the PC.
+              </WarnBar>
             ) : <HomeNotices data={data} />}
             {data.hasData ? (
               <>
@@ -281,7 +292,7 @@ export default function App() {
                 <Breakdown id="breakdown" {...sectionProps} />
                 <Activity id="activity" {...sectionProps} />
                 <Meshy id="meshy" {...sectionProps} />
-                {viewOnly ? null : <System id="system" {...sectionProps} />}
+                {systemSection}
               </>
             ) : (
               <>
@@ -300,7 +311,7 @@ export default function App() {
                 <Alerts id="alerts" {...sectionProps} />
                 <Limits id="limits" {...sectionProps} />
                 <Meshy id="meshy" {...sectionProps} />
-                {viewOnly ? null : <System id="system" {...sectionProps} />}
+                {systemSection}
               </>
             )}
             <Footer data={data} />
@@ -357,7 +368,7 @@ export default function App() {
         <div className="sheet-sec">
           <div className="sheet-row">
             <Btn icon="mini" onClick={() => { setSheet(null); openMini(); }}>Mini view</Btn>
-            {viewOnly ? null : <StopButton onStopped={onStopped} size="" />}
+            {phone ? null : <StopButton onStopped={onStopped} size="" />}
           </div>
         </div>
       </Sheet>
@@ -506,7 +517,7 @@ function Rail({ data, periods, period, onPeriod, srcFilter, onFilter, colorMap, 
           <AllTime data={data} />
           <div className="rail-actions">
             <Btn size="sm" icon="mini" onClick={openMini} title="Open the compact side view (limits, resets, spend at a glance)">Mini view</Btn>
-            {data.access && data.access.readOnly ? null : <StopButton variant="icon" onStopped={onStopped} />}
+            {data.access && data.access.mode === 'phone' ? null : <StopButton variant="icon" onStopped={onStopped} />}
           </div>
         </div>
       </div>
@@ -777,7 +788,7 @@ function Footer({ data }) {
   const sessionFiles = (data.fileCount || 0) - (data.codexFileCount || 0);
   // "Never leaves this machine" stops being true once phone access is on (and
   // is wrong on the phone itself): say where the data lives and who can view it.
-  const viewOnly = !!(data.access && data.access.readOnly);
+  const viewOnly = !!(data.access && data.access.mode === 'phone'); // on a phone (view-only or edit)
   const phoneOn = !!(data.phone && data.phone.enabled);
   const logs = <>logs (<code>~/.claude</code>, <code>~/.codex</code>, …) read-only</>;
   return (

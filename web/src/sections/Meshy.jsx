@@ -162,7 +162,9 @@ function Title() {
   );
 }
 
-export default function Meshy({ id, data, viewOnly }) {
+export default function Meshy({ id, data, viewOnly: ro, phone }) {
+  // An edit-enabled phone still never handles the Meshy key.
+  const viewOnly = !!ro || !!phone;
   const m = data.meshy;
   const [editing, setEditing] = useState(false);
   if (!m || !m.enabled || m.status === 'disabled') return null;

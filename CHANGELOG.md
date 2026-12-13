@@ -1,5 +1,23 @@
 # Changelog
 
+## v2.7.2 — Edit from your phone, plan value follows the signed-in account
+
+- **Edit from your phone (opt-in, per phone).** Phone access is still view only by
+  default. On the PC, **System → Phone access → Pair a phone that can edit** shows a
+  one-time QR code (one phone, 10 minutes). That phone can then change the budget, the
+  plan cost, per-account plan costs and labels, and the display currency, and check for
+  and install updates — its System section becomes a small **Settings** panel. Stop, API
+  keys, integrations, the meters and phone access itself stay on the PC. The PC lists
+  each edit phone with **Revoke editing**; **New code** and turning phone access off
+  revoke them all.
+- **The Plan value card follows the signed-in Claude account.** When the account signed
+  in to Claude Code has its own plan cost, the main card shows that account (e.g.
+  *Plan value · Max*) and switches when you log in to another one; a line under it keeps
+  the all-sources figure. Without one, the card is unchanged.
+- **Claude accounts card tidied.** One meta line per account (plan · email · last seen),
+  the **Plan** button beside **Label** and **Forget**, even spacing between lines, and a
+  saved limits reading lined up with the text above it.
+
 ## v2.7.1 — Plan value per Claude account
 
 - **Plan value per Claude account.** In **Limits & budget → Claude accounts**, each

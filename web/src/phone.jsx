@@ -48,7 +48,8 @@ export function PhonePairing({ data, phone: phoneIn, pairing, busy, onNewCode, o
   // open, and the codeId check doesn't notice that — the code is the same.
   const phone = phoneIn || (data && data.phone) || {};
   const live = pairing && pairing.code && Array.isArray(phone.addresses)
-    ? phone.addresses.filter((a) => a && a.address && a.url).map((a) => ({ address: a.address, url: a.url + '#pair=' + pairing.code }))
+    ? phone.addresses.filter((a) => a && a.address && a.url).map((a) => ({ address: a.address,
+      url: pairing.edit && pairing.edit.secret ? a.url + 'pair#pair=' + pairing.code + '&edit=' + pairing.edit.secret : a.url + '#pair=' + pairing.code }))
     : null;
   const urls = live || ((pairing && Array.isArray(pairing.urls)) ? pairing.urls : []);
   // The pick is the ADDRESS, not an index: a new code's reply may list the
@@ -64,7 +65,8 @@ export function PhonePairing({ data, phone: phoneIn, pairing, busy, onNewCode, o
     );
   }
   const cur = urls.find((u) => u.address === pickAddr) || urls[0];
-  const plain = cur.url.replace(/#.*$/, '');
+  const plain = cur.url.replace(/#.*$/, '').replace(/pair$/, '');
+  const edit = pairing && pairing.edit;
   const ifaceOf = (addr) => ((phone.addresses || []).find((a) => a.address === addr) || {}).iface;
   const labelOf = (u) => u.address + (ifaceOf(u.address) ? ' · ' + ifaceOf(u.address) : '');
   // The firewall prompt + "Private network" advice is Windows wording; the
@@ -83,6 +85,13 @@ export function PhonePairing({ data, phone: phoneIn, pairing, busy, onNewCode, o
     <div className="phone-pair">
       <QrCode text={cur.url} label={`QR code that pairs a phone with ${BRAND} at ${plain}`} />
       <div className="phone-pair-t">
+        {edit ? (
+          <p className="hint">
+            <b>This code lets ONE phone change settings</b> — budgets, plan costs, Claude accounts, the display currency —
+            and install updates. It works once, until {new Date(edit.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.
+            A phone already paired view only can scan it too. Never Stop, keys or integrations.
+          </p>
+        ) : null}
         <p className="hint">
           <b>Scan this with your phone’s camera</b> while it’s on the same Wi-Fi. It opens {BRAND} and remembers this
           phone, so next time just open <span className="mono nowrap">{plain}</span>.

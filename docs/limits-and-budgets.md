@@ -130,9 +130,14 @@ the other account), Burnglass keeps them apart:
   share of the Claude Code split above. Claude Desktop signs in on its own, so Burnglass
   can't tell which account it uses: turn on **Claude Desktop signs in with this account**
   on one account and the Claude Desktop spend counts toward that account too (for every
-  day shown, not only from when you set it; only one account can have it). The
-  **Plan value** card beside the budget is unchanged: one plan cost against all your
-  sources. See [Plan value](#plan-value).
+  day shown, not only from when you set it; only one account can have it).
+- **The Plan value card follows the signed-in account.** When the account signed in to
+  Claude Code has a plan cost of its own, the **Plan value** card beside the budget shows
+  that account (titled with its label, e.g. *Plan value · Max*); log in to another account
+  and the card switches with it. Its **Edit** changes that account's plan cost, and a line
+  under it still gives the all-sources figure. An account without a plan cost of its own
+  leaves the card on the one plan cost against all your sources. See
+  [Plan value](#plan-value).
 
 Limitations:
 
