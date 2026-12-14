@@ -41,7 +41,7 @@
 // or plan is not shown, and with neither set the meters panel is c-12.
 // =============================================================================
 import { useEffect, useRef, useState } from 'react';
-import { Section, Panel, Btn, Seg, InputGroup, Input, Tip, cx } from '../ui.jsx';
+import { Section, Panel, Badge, Btn, Seg, InputGroup, Input, Tip, cx } from '../ui.jsx';
 import { AccountLimits } from '../meters.jsx';
 import { AccountPlanEdit, ClaudeAccounts, signedInLabel } from '../accounts.jsx';
 import { BRAND, MONTHS, amountText, curPrefix, displayCurrency, dur, launchInfo, money, moneyTarget, multFmt, parseAmount, postJson } from '../lib.js';
@@ -318,6 +318,106 @@ function signedInPlan(src) {
   return row && row.configured && acct ? { row, acct } : null;
 }
 
+// Two or more Claude accounts with a plan cost of their own (2.7.4): the card
+// shows them together — every configured account's spend over the sum of
+// their plan costs, then one line per account. Each account's spend already
+// holds Claude Desktop only for the account marked as Desktop's, so the sum
+// counts nothing twice. Accounts without a plan cost stay out of both sums.
+function multiPlans(src) {
+  const a = src && src.accounts;
+  const pv = src && src.planValue;
+  if (!a || !a.enabled || !pv || !Array.isArray(pv.accounts)) return null;
+  const list = a.list || [];
+  const rows = [];
+  for (const row of pv.accounts) {
+    if (!row || !row.configured || !(row.cost > 0)) continue;
+    const acct = list.find((x) => x && x.key === row.key);
+    if (acct) rows.push({ row, acct, current: row.key === a.current });
+  }
+  if (rows.length < 2) return null;
+  rows.sort((x, y) => (y.current - x.current) || (y.row.cost - x.row.cost) || String(x.acct.label).localeCompare(String(y.acct.label)));
+  const cost = rows.reduce((s, r) => s + r.row.cost, 0);
+  const spend30 = rows.reduce((s, r) => s + (r.row.spend30 || 0), 0);
+  // Months: the same keys for every account (one server pass), summed per key.
+  const byKey = new Map();
+  for (const { row } of rows) {
+    for (const m of Array.isArray(row.months) ? row.months : []) {
+      if (!m || !m.key) continue;
+      const t = byKey.get(m.key) || { key: m.key, spend: 0 };
+      t.spend += m.spend || 0;
+      if (m.partial) { t.partial = true; t.elapsedFraction = m.elapsedFraction; }
+      byKey.set(m.key, t);
+    }
+  }
+  const months = [...byKey.values()]
+    .sort((x, y) => (x.key < y.key ? -1 : x.key > y.key ? 1 : 0))
+    .map((m) => ({ ...m, multiplier: m.spend / cost }));
+  return { rows, cost, spend30, multiplier: spend30 / cost, months, desktop: rows.some((r) => r.row.desktop) };
+}
+
+function MultiPlanPanel({ multi, plan, onSaved, periodKeys, current, onPeriod, viewOnly }) {
+  const [editing, setEditing] = useState(null);
+  const { rows, months } = multi;
+  const under = multi.multiplier < 1;
+  const what = multi.desktop ? 'Claude Code + Claude Desktop' : 'Claude Code';
+  return (
+    <Panel
+      title="Plan value"
+      ctx={rows.length + ' Claude accounts'}
+      info={`Every Claude account with a plan cost of its own (set under Claude accounts), together: their ${what} usage over the last 30 days, repriced at API list prices, divided by what the plans cost added up. Below, each account on its own. Claude Desktop counts toward the account you marked as the one it signs in with. Accounts with no plan cost are left out.`}
+      className="lim-plan"
+      bodyClassName="lim-plan-b"
+    >
+      <div className={cx('plan', !months.length && 'solo', months.length > 4 && 'many')}>
+        <div className="plan-l">
+          <div className="plan-v">
+            {multFmt(multi.multiplier)}
+            <small>{under ? 'of your plans’ combined cost' : 'your plans’ combined cost'}</small>
+          </div>
+          <p className="hint plan-h">
+            <b>{money(multi.spend30)}</b> of list-priced {what} usage in 30 days against <b>{moneyTarget(multi.cost)}/mo</b>.
+          </p>
+        </div>
+        {months.length ? (
+          <PlanMonths
+            months={months}
+            cost={multi.cost}
+            current={current}
+            selectable={(k) => typeof onPeriod === 'function' && periodKeys.has(k)}
+            onPeriod={onPeriod}
+          />
+        ) : null}
+      </div>
+      <ul className={cx('plan-accts', viewOnly && 'ro')} aria-label="Plan value per Claude account">
+        {rows.map(({ row, acct, current: cur }) => (
+          <li key={row.key} className={cx('plan-acct', editing === row.key && 'editing')}>
+            {editing === row.key ? (
+              <AccountPlanEdit acct={acct} row={row} onSaved={onSaved} onCancel={() => setEditing(null)} />
+            ) : (
+              <>
+                <span className="pa-name">
+                  <span className="pa-label">{acct.label}</span>
+                  {cur ? <Badge tone="accent">Signed in</Badge> : null}
+                </span>
+                <span className="pa-mult">{multFmt(row.multiplier)}</span>
+                <span className="pa-amt hint">{money(row.spend30)} / {moneyTarget(row.cost)}/mo</span>
+                {viewOnly ? null : (
+                  <Btn size="sm" variant="ghost" icon="edit" aria-label={`Edit plan cost for ${acct.label}`} title="Edit plan cost" onClick={() => setEditing(row.key)} />
+                )}
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+      {plan && plan.configured && plan.multiplier != null ? (
+        <p className="hint plan-h">
+          Everything {BRAND} tracks: {multFmt(plan.multiplier)} against {moneyTarget(plan.cost)}/mo{plan.label ? ` (${plan.label})` : ''}.
+        </p>
+      ) : null}
+    </Panel>
+  );
+}
+
 function AccountPlanPanel({ active, plan, onSaved, periodKeys, current, onPeriod, viewOnly }) {
   const [editing, setEditing] = useState(false);
   const { row, acct } = active;
@@ -368,7 +468,8 @@ function AccountPlanPanel({ active, plan, onSaved, periodKeys, current, onPeriod
   );
 }
 
-function PlanPanel({ plan, active, onSaved, periodKeys, current, onPeriod, viewOnly }) {
+function PlanPanel({ plan, active, multi, onSaved, periodKeys, current, onPeriod, viewOnly }) {
+  if (multi) return <MultiPlanPanel multi={multi} plan={plan} onSaved={onSaved} periodKeys={periodKeys} current={current} onPeriod={onPeriod} viewOnly={viewOnly} />;
   if (active) return <AccountPlanPanel active={active} plan={plan} onSaved={onSaved} periodKeys={periodKeys} current={current} onPeriod={onPeriod} viewOnly={viewOnly} />;
   return <GlobalPlanPanel plan={plan} onSaved={onSaved} periodKeys={periodKeys} current={current} onPeriod={onPeriod} viewOnly={viewOnly} />;
 }
@@ -518,7 +619,8 @@ export default function Limits({ id, data, period, thresholds, srcFilter, onPeri
   // form), so with neither configured the side column would be an empty box:
   // drop it and let Account limits take the row.
   const active = signedInPlan(src);
-  const side = !viewOnly || !!src.budget || !!(src.planValue && src.planValue.configured) || !!active;
+  const multi = multiPlans(src);
+  const side = !viewOnly || !!src.budget || !!(src.planValue && src.planValue.configured) || !!active || !!multi;
   return (
     <Section
       id={id}
@@ -542,6 +644,7 @@ export default function Limits({ id, data, period, thresholds, srcFilter, onPeri
         <PlanPanel
           plan={src.planValue}
           active={active}
+          multi={multi}
           onSaved={refresh}
           periodKeys={new Set((data.periods || []).map((p) => p.key))}
           current={period ? period.key : null}

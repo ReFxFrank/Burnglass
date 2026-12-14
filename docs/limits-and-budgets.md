@@ -138,6 +138,13 @@ the other account), Burnglass keeps them apart:
   under it still gives the all-sources figure. An account without a plan cost of its own
   leaves the card on the one plan cost against all your sources. See
   [Plan value](#plan-value).
+- **Several plans at once.** Once two or more accounts have a plan cost, the card shows
+  them together (*Plan value · 2 Claude accounts*): their combined usage over the plan
+  costs added up (e.g. $6,631 against $300/mo), with the month bars on that combined
+  figure, then one line per account with its own multiple and its spend against its plan
+  cost; the signed-in one is marked. The pencil on a line edits that account's plan cost.
+  Claude Desktop spend is in the account it is assigned to, so nothing counts twice;
+  accounts without a plan cost are left out of both totals.
 
 Limitations:
 

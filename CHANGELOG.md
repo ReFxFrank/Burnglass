@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.7.4 — Both plan values at once
+
+- **Both plan values at once.** With two or more Claude accounts that each have a plan
+  cost, the Plan value card shows them together: the combined multiple (all their usage
+  against the plan costs added up, month bars included), then one line per account with
+  its own multiple, spend and plan cost, the signed-in one marked and a pencil to edit
+  each. With one such account the card still follows the signed-in account.
+
 ## v2.7.3 — Prices re-checked, missing OpenAI models added
 
 - **Prices re-checked (2026-12-13).** No published rate moved at OpenAI, Anthropic,
