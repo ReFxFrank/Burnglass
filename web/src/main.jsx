@@ -1,5 +1,6 @@
 import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
+import '@fontsource-variable/space-grotesk'; // --font-display: big figures + display titles
 import './styles.css';
 
 import React from 'react';

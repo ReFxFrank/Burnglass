@@ -3,6 +3,7 @@
 // drawn in currentColor so an icon always takes its text colour. Inline SVG,
 // no dependency, no sprite fetch.
 //
+//   <Icon name="overview" size={20} />  20 px (class "ic-lg" — the icon rail)
 //   <Icon name="download" />            16 px (class "ic")
 //   <Icon name="info" size={14} />      14 px (class "ic-sm")
 //   <Icon name="bolt" size={12} />      12 px (class "ic-xs")
@@ -13,7 +14,8 @@
 //
 // Brand (bottom of this file): <BrandMark> is the Burnglass "Glass" mark and
 // <Wordmark> the outlined Inter 620 wordmark — "Burn" in --text, "glass" in
-// --accent. <Icon name="brand"> is the one-colour silhouette for tight spots.
+// --accent (the Observatory violet). <Icon name="brand"> is the one-colour
+// silhouette for tight spots.
 // =============================================================================
 import { BRAND } from './lib.js';
 import markMaster from './brand/app-icon.svg';
@@ -73,12 +75,15 @@ const PATHS = {
 
 PATHS.pulse = PATHS.brand;
 
-const SIZE_CLASS = { 16: 'ic', 14: 'ic-sm', 12: 'ic-xs' };
+const SIZE_CLASS = { 20: 'ic-lg', 16: 'ic', 14: 'ic-sm', 12: 'ic-xs' };
 
-export function Icon({ name, size = 16, className, title, ...rest }) {
+export function Icon({ name, size = 16, className, title, style, ...rest }) {
   const body = PATHS[name];
   if (!body) return null;
   const cls = (SIZE_CLASS[size] || 'ic') + (className ? ' ' + className : '');
+  // A size without its own class sets its box inline (the 16 px class's
+  // width/height would otherwise win over the attributes).
+  const box = SIZE_CLASS[size] ? style : { width: size, height: size, ...(style || null) };
   const a11y = title ? { role: 'img', 'aria-label': title } : { 'aria-hidden': true, focusable: 'false' };
   return (
     <svg
@@ -93,6 +98,7 @@ export function Icon({ name, size = 16, className, title, ...rest }) {
       strokeLinejoin="round"
       {...a11y}
       {...rest}
+      style={box}
     >
       {title ? <title>{title}</title> : null}
       {body}

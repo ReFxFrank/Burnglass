@@ -1,21 +1,24 @@
 // =============================================================================
-// sections/Breakdown.jsx — "Breakdown": by model, by effort, by project.
+// sections/Breakdown.jsx — "Breakdown": models, effort, projects, accounts.
 // OWNER: the Breakdown section engineer. Styles: ./Breakdown.css, scoped .sec-breakdown.
 //
 // PROPS (SectionProps — built in App.jsx):
-//   id          'breakdown' — root <Section id={id} title="Breakdown" meta={period.label}>
-//   data        payload; reads modesLogged (tooltip wording)
+//   id          'breakdown' — root <Section id={id} title="Breakdown" meta="Models · effort · projects">
+//   data        payload; reads modesLogged (tooltip wording), activeNow (the LIVE
+//               chip on the effort level in use now), accounts (By account)
 //   period      byModel{model:{cost,tokens,messages,speeds{fast?,standard?},tiers,
 //               efforts{level:msgs},ultracode}}, effortSpend{level:{cost,tokens,messages}}
 //               (levels low…max, ultracode, default), byProject[]{project,cost,tokens,
-//               messages,sessions} (top 30 + "(other)"/"(unknown)"), cost, label,
-//               liveCost (may be undefined → render nothing)
+//               messages,sessions} (top 30 + "(other)"/"(unknown)"), byAccount, cost,
+//               label, liveCost (may be undefined → render nothing)
 //   (colorMap, srcFilter, thresholds, notify, gfx, theme, onStopped, onPeriod: unused)
 //
-// LAYOUT: ≥1361 By model c-8 + By effort c-4, By project c-12 (wide: tokens + msgs
-// columns). ≤1360 By model full width, then By effort (5) + By project (7).
-// ≤1024 effort + project pair up 6/6 until the phone breakpoint (760), where
-// everything is full width and By model collapses to 3-line cards.
+// LAYOUT (Observatory): Models c-7 (bleed table + total row) beside a c-5 column
+// holding Effort over Top projects; By account c-12 underneath. When the main
+// column is ≤ 1016 px the two halves stack and Effort + Top projects sit side by
+// side (≥ 700 px) or stack. The model table itself follows its own width
+// (container `bdm`): ≥ 700 shows the raw model id beside the provider chip,
+// < 520 turns every row into a 3-line card.
 //
 // DATA NOTES
 // - byModel cost/tokens/messages merge live logs AND the archive; speeds,
@@ -24,12 +27,13 @@
 //   masquerade as "Default".
 // - effortSpend and byProject are LIVE-only: shares are of their own totals,
 //   and a coverage note appears when the live logs hold < 99% of period.cost.
-// - The fast-mode premium lives in the Spend section's econ strip; here a
-//   model row only carries its fast-message count.
-// - "By source" (SourceTable) is the Spend section's c-4 panel.
+// - The fast-mode premium lives in the Spend section's economics panel; here a
+//   model row only carries its fast-message count (chip beside the name).
+// - "By source" is the Spend section's panel.
 // =============================================================================
-import { Section, Panel, MBar, EffortLabel, FastChip, Tip, Empty, useClamp, cx } from '../ui.jsx';
-import { ModelLogo } from '../logos.jsx';
+import { Section, Panel, MBar, FastChip, Tip, Empty, useClamp, cx } from '../ui.jsx';
+import { Icon } from '../icons.jsx';
+import { modelFamily, FAMILY_META } from '../model-families.js';
 import {
   money, tokens, num, prettyModel, projectBase, effortLabel,
   EFFORT_LEVELS, EFFORT_RAMP, useMedia, BP,
@@ -104,7 +108,7 @@ const mixAria = (lead, parts) => {
 
 // Stacked 100% bar of effort parts. Focusable so keyboard users reach the tip.
 function MixBar({ parts, title, className }) {
-  if (!parts.length) return <span className="muted" title="No per-message detail (archived days only)">—</span>;
+  if (!parts.length) return <span className="muted bd-none-mix" title="No per-message detail (archived days only)">—</span>;
   return (
     <Tip content={<MixTip title={title} parts={parts} />}>
       <span className={cx('mix', className)} tabIndex={0} role="img" aria-label={mixAria(title || 'Effort mix', parts)}>
@@ -120,7 +124,29 @@ function MixBar({ parts, title, className }) {
   );
 }
 
-// ---- By model -----------------------------------------------------------------
+// Fast-mode messages of a model: the shared chip + a screen-reader word.
+function FastCount({ n }) {
+  return (
+    <span className="bd-fast">
+      <FastChip count={n} />
+      <span className="bd-sr"> fast-mode messages</span>
+    </span>
+  );
+}
+
+// Provider chip: family-colour dot + provider word (mono 11 px).
+function ProviderChip({ model }) {
+  const fam = modelFamily(model);
+  const meta = FAMILY_META[fam] || FAMILY_META.other;
+  return (
+    <span className="bd-prov">
+      <i aria-hidden="true" style={{ backgroundColor: meta.css }} />
+      {meta.label}
+    </span>
+  );
+}
+
+// ---- Models -------------------------------------------------------------------
 function ModelTable({ period }) {
   const phone = useMedia(BP.sm);
   const byModel = period.byModel || {};
@@ -128,7 +154,6 @@ function ModelTable({ period }) {
     .map((m) => ({ model: m, ...byModel[m] }))
     .sort((a, b) => b.cost - a.cost || b.messages - a.messages);
   const total = sum(rows, (r) => r.cost) || period.cost || 0;
-  const max = rows.length ? Math.max(...rows.map((r) => r.cost)) : 0;
   const [shown, toggle] = useClamp(rows, phone ? 5 : 8, 'models');
   const hasMinimal = rows.some((r) => r.efforts && r.efforts.minimal > 0);
   // Codex's "ultra" earns a legend entry only where a row recorded it (like
@@ -138,53 +163,59 @@ function ModelTable({ period }) {
   const anyEffort = rows.some((r) => r.ultracode > 0 || Object.values(r.efforts || {}).some((n) => n > 0));
 
   if (!rows.length) return <Empty title="No model usage in this window" />;
+  const totTok = sum(rows, (r) => r.tokens || 0);
+  const totMsg = sum(rows, (r) => r.messages || 0);
+  const totFast = sum(rows, (r) => (r.speeds && r.speeds.fast) || 0);
   return (
     <>
-      <div className="tbl tbl-model" role="table" aria-label="Spend by model">
-        <div className="tr th" role="row">
-          <span role="columnheader">Model</span>
-          <span role="columnheader">Spend</span>
-          <span role="columnheader" className="r">Share</span>
-          <span role="columnheader" className="r">Tokens</span>
-          <span role="columnheader" className="r">Msgs</span>
-          <span role="columnheader">Effort mix</span>
-          <span role="columnheader" className="r">Fast</span>
-        </div>
-        {shown.map((r) => {
-          const name = prettyModel(r.model) || r.model;
-          const parts = mixParts(r);
-          const fast = (r.speeds && r.speeds.fast) || 0;
-          return (
-            <div className="tr" role="row" key={r.model}>
-              <span className="cell-name c-n" role="cell" title={r.model}>
-                <ModelLogo model={r.model} size={14} title="" />
-                <span className="two">
-                  <span className="t">{name}</span>
-                  {name !== r.model ? <span className="sub">{r.model}</span> : null}
+      <div className="bd-mq">
+        <div className="tbl bleed tbl-model" role="table" aria-label="Spend by model">
+          <div className="tr th" role="row">
+            <span role="columnheader">Model</span>
+            <span role="columnheader" className="r">Cost</span>
+            <span role="columnheader">Share</span>
+            <span role="columnheader" className="r c-tok">Tokens</span>
+            <span role="columnheader" className="r c-msg">Msgs</span>
+            <span role="columnheader" className="c-mix">Effort mix</span>
+          </div>
+          {shown.map((r) => {
+            const name = prettyModel(r.model) || r.model;
+            const parts = mixParts(r);
+            const fast = (r.speeds && r.speeds.fast) || 0;
+            return (
+              <div className="tr" role="row" key={r.model}>
+                <span className="c-n" role="cell" title={r.model}>
+                  <span className="bd-name">
+                    <span className="t">{name}</span>
+                    {fast > 0 ? <FastCount n={fast} /> : null}
+                  </span>
+                  <span className="bd-sub">
+                    <ProviderChip model={r.model} />
+                    {name !== r.model ? <span className="bd-id">{r.model}</span> : null}
+                  </span>
                 </span>
-              </span>
-              <span className="barcell c-b" role="cell">
-                <MBar value={r.cost} max={max} />
-                <span className="v">{money(r.cost)}</span>
-              </span>
-              <span className="r muted c-share" role="cell">{shareText(r.cost, total)}</span>
-              <span className="r muted c-tok" role="cell">{tokens(r.tokens)}</span>
-              <span className="r muted c-msg" role="cell">{num(r.messages)}</span>
-              <span className="c-mix" role="cell"><MixBar parts={parts} title={name + ' · effort mix'} /></span>
-              <span className="r c-mode" role="cell">
-                {fast > 0 ? <FastChip count={fast} /> : <span className="muted" aria-label="No fast-mode messages">—</span>}
-              </span>
-              {/* phone card (≤760): value top-right + one meta line; hidden on desktop */}
-              <span className="r c-v" role="cell">{money(r.cost)}</span>
-              <span className="c-meta" role="cell">
-                <span className="tn">{tokens(r.tokens)} tok</span>
-                <span className="tn">{num(r.messages)} msgs</span>
-                {parts.length ? <span className="c-meta-mix"><MixBar parts={parts} title={name + ' · effort mix'} /></span> : null}
-                {fast > 0 ? <FastChip count={fast} /> : null}
-              </span>
-            </div>
-          );
-        })}
+                <span className="r c-cost" role="cell">{money(r.cost)}</span>
+                <span className="c-share" role="cell">
+                  <MBar value={r.cost} max={total} />
+                  <span className="bd-pct">{shareText(r.cost, total)}</span>
+                </span>
+                <span className="r c-tok" role="cell">{tokens(r.tokens)}<span className="u"> tok</span></span>
+                <span className="r c-msg" role="cell">{num(r.messages)}<span className="u"> msgs</span></span>
+                <span className="c-mix" role="cell"><MixBar parts={parts} title={name + ' · effort mix'} /></span>
+              </div>
+            );
+          })}
+          <div className="tr bd-tot" role="row">
+            <span className="c-n" role="rowheader">
+              <span className="bd-name"><span className="tot">Total</span>{totFast > 0 ? <FastCount n={totFast} /> : null}</span>
+            </span>
+            <span className="r c-cost" role="cell">{money(total)}</span>
+            <span className="c-share" role="cell"><span className="bd-pct l">{total > 0 ? '100%' : '0%'}</span></span>
+            <span className="r c-tok" role="cell">{tokens(totTok)}<span className="u"> tok</span></span>
+            <span className="r c-msg" role="cell">{num(totMsg)}<span className="u"> msgs</span></span>
+            <span className="c-mix" role="cell" />
+          </div>
+        </div>
       </div>
       {toggle}
       {anyEffort ? <div className="eff-key" aria-hidden="true">
@@ -198,8 +229,8 @@ function ModelTable({ period }) {
   );
 }
 
-// ---- By effort ----------------------------------------------------------------
-function EffortPanelBody({ period }) {
+// ---- Effort -------------------------------------------------------------------
+function EffortPanelBody({ period, liveKey }) {
   const spend = period.effortSpend || {};
   const keys = [
     ...EFFORT_ORDER.filter((k) => k !== 'ultracode' && k !== 'default'),
@@ -213,6 +244,8 @@ function EffortPanelBody({ period }) {
       </div>
     );
   }
+  // Highest level first, like the ramp reads top-down; Default stays last.
+  const rowsKeys = [...keys.filter((k) => k !== 'default').reverse(), ...keys.filter((k) => k === 'default')];
   const msgs = sum(keys, (k) => spend[k].messages || 0);
   const costTot = sum(keys, (k) => spend[k].cost || 0);
   const max = Math.max(...keys.map((k) => spend[k].cost || 0));
@@ -220,27 +253,38 @@ function EffortPanelBody({ period }) {
   const parts = keys.filter((k) => spend[k].messages > 0).map((k) => ({ key: k, n: spend[k].messages }));
   return (
     <>
-      <div className="sublab">Share of messages<span className="tn">{num(msgs)} msgs</span></div>
-      <MixBar parts={parts} title="Share of messages" className="bd-effshare" />
-      <div className="tbl tbl-eff" role="table" aria-label="Spend by effort level">
-        <div className="tr th" role="row">
-          <span role="columnheader">Level</span>
-          <span role="columnheader">Spend</span>
+      <div className="bd-eff" role="table" aria-label="Spend by effort level">
+        <div className="bd-er th" role="row">
+          <span role="columnheader" className="bd-el">Level</span>
+          <span role="columnheader"><span className="bd-sr">Share of spend bar</span></span>
+          <span role="columnheader" className="r">Spend</span>
+          <span role="columnheader" className="r">Share</span>
           <span role="columnheader" className="r">Msgs</span>
         </div>
-        {keys.map((k) => {
+        {rowsKeys.map((k) => {
           const r = spend[k];
+          const live = liveKey && liveKey === k;
           return (
-            <div className="tr" role="row" key={k}>
-              <span role="cell"><EffortLabel level={k} /></span>
-              <span className="barcell" role="cell">
-                <MBar value={r.cost} max={max} color={effortColor(k)} hatch={k === 'ultracode'} />
-                <span className="v">{money(r.cost)}</span>
+            <div className={cx('bd-er', live && 'is-live')} role="row" key={k}>
+              <span className="bd-el" role="cell">
+                <i className={cx('bd-ring', k === 'default' && 'def')} aria-hidden="true" style={{ borderColor: effortColor(k) }} />
+                <span className={cx('bd-elt', (k === 'ultracode' || k === 'ultra') && 'ultra')}>{effortLabel(k)}</span>
+                {k === 'ultracode' ? <Icon name="spark" size={12} className="ustar" /> : null}
+                {live ? <span className="bd-live" title="The level of the session running now">Live</span> : null}
               </span>
-              <span className="r muted" role="cell" title={`${tokens(r.tokens)} tokens`}>{num(r.messages)}</span>
+              <span className="bd-eb" role="cell">
+                <MBar value={r.cost} max={max} color={effortColor(k)} hatch={k === 'ultracode'} />
+              </span>
+              <span className="r bd-ev" role="cell">{money(r.cost)}</span>
+              <span className="r bd-ep" role="cell">{shareText(r.cost, costTot)}</span>
+              <span className="r bd-em" role="cell" title={`${tokens(r.tokens)} tokens`}>{num(r.messages)}</span>
             </div>
           );
         })}
+      </div>
+      <div className="bd-msgs">
+        <div className="sublab">Share of messages<span className="tn">{num(msgs)} msgs</span></div>
+        <MixBar parts={parts} title="Share of messages" className="bd-effshare" />
       </div>
       <div className="hint bd-hi">
         Share of spend at <b>High or above</b>: <span className="tn">{costTot > 0 ? Math.round((hi / costTot) * 100) : 0}%</span>
@@ -250,7 +294,7 @@ function EffortPanelBody({ period }) {
   );
 }
 
-// ---- By project -----------------------------------------------------------------
+// ---- Top projects ---------------------------------------------------------------
 function ProjectTable({ period }) {
   const phone = useMedia(BP.sm);
   const rows = (period.byProject || []).slice().sort((a, b) => b.cost - a.cost);
@@ -260,45 +304,41 @@ function ProjectTable({ period }) {
   if (!rows.length) return <Empty title="No project activity in this window" />;
   return (
     <>
-      <div className="bd-cq">
-        <div className="tbl tbl-proj" role="table" aria-label="Spend by project">
-          <div className="tr th" role="row">
-            <span role="columnheader">Project</span>
-            <span role="columnheader">Spend</span>
-            <span role="columnheader" className="r">Share</span>
-            <span role="columnheader" className="r c-tok">Tokens</span>
-            <span role="columnheader" className="r c-msg">Msgs</span>
-            <span role="columnheader" className="r c-ses" title="Sessions">Sess</span>
-          </div>
-          {shown.map((r) => {
-            const special = String(r.project).startsWith('(');
-            return (
-              <div className="tr" role="row" key={r.project}>
-                <span className="cell-name" role="cell">
-                  <Tip
-                    className="bd-tip"
-                    content={(
-                      <>
-                        <div className="bd-tip-path">{special ? (r.project === '(other)' ? 'Every project outside the top 30' : 'Sources that record no working directory') : r.project}</div>
-                        <div className="muted">{money(r.cost)} · {tokens(r.tokens)} tokens · {num(r.messages)} msgs · {num(r.sessions)} sessions</div>
-                      </>
-                    )}
-                  >
-                    <span className={cx('t', special && 'italic')} tabIndex={0}>{projectBase(r.project)}</span>
-                  </Tip>
-                </span>
-                <span className="barcell" role="cell">
-                  <MBar value={r.cost} max={max} />
-                  <span className="v">{money(r.cost)}</span>
-                </span>
-                <span className="r muted" role="cell">{shareText(r.cost, total)}</span>
-                <span className="r muted c-tok" role="cell">{tokens(r.tokens)}</span>
-                <span className="r muted c-msg" role="cell">{num(r.messages)}</span>
-                <span className="r muted c-ses" role="cell">{num(r.sessions)}</span>
-              </div>
-            );
-          })}
+      <div className="bd-proj" role="table" aria-label="Spend by project">
+        <div className="bd-pr th bd-sr" role="row">
+          <span role="columnheader">Project</span>
+          <span role="columnheader">Spend</span>
+          <span role="columnheader">Share</span>
+          <span role="columnheader">Tokens</span>
+          <span role="columnheader">Msgs</span>
+          <span role="columnheader">Sessions</span>
         </div>
+        {shown.map((r) => {
+          const special = String(r.project).startsWith('(');
+          return (
+            <div className={cx('bd-pr', special && 'special')} role="row" key={r.project}>
+              <span className="bd-pn" role="cell">
+                <Tip
+                  className="bd-tip"
+                  content={(
+                    <>
+                      <div className="bd-tip-path">{special ? (r.project === '(other)' ? 'Every project outside the top 30' : 'Sources that record no working directory') : r.project}</div>
+                      <div className="muted">{money(r.cost)} · {tokens(r.tokens)} tokens · {num(r.messages)} msgs · {num(r.sessions)} sessions</div>
+                    </>
+                  )}
+                >
+                  <span className={cx('t', special && 'italic')} tabIndex={0}>{projectBase(r.project)}</span>
+                </Tip>
+              </span>
+              <span className="bd-pv" role="cell">{money(r.cost)}</span>
+              <span className="bd-pp" role="cell">{shareText(r.cost, total)}</span>
+              <span className="bd-pm bd-pt" role="cell">{tokens(r.tokens)} tok</span>
+              <span className="bd-pm bd-pg" role="cell">{num(r.messages)} msgs</span>
+              <span className="bd-pm bd-ps" role="cell" title="Sessions">{num(r.sessions)} sess</span>
+              <span className="bd-pb" aria-hidden="true"><MBar value={r.cost} max={max} /></span>
+            </div>
+          );
+        })}
       </div>
       {toggle}
       {coverage(period)}
@@ -310,40 +350,44 @@ export default function Breakdown({ id, data, period }) {
   if (!period) return null;
   const nModels = Object.keys(period.byModel || {}).length;
   const nProj = (period.byProject || []).length;
+  const an = data && data.activeNow;
+  const liveKey = an ? (an.ultracode ? 'ultracode' : an.effort || null) : null;
   const effortSource = data.modesLogged
     ? 'Claude Code ≥ 2.1.212 records the level on each message; older sessions come from /effort commands in the transcripts and from the optional hook.'
     : `Claude Code ≥ 2.1.212 records the level on each message; older sessions come from /effort commands in the transcripts, or run --effort-setup for the optional hook. Ultracode is detected from prompt text.`;
   return (
-    <Section id={id} title="Breakdown" meta={period.label}>
+    <Section id={id} title="Breakdown" meta="Models · effort · projects">
       <Panel
-        span={8}
-        title="By model"
-        ctx={`${period.label} · ${nModels} ${nModels === 1 ? 'model' : 'models'}`}
-        info={`Bar = spend. Effort mix = share of messages at each effort level actually sent (hatched = ultracode, grey = none recorded). ${effortSource} Fast = messages run in fast mode. Effort and speed come from the live logs; archived days keep day and model totals only.`}
+        span={7}
+        className="bd-models"
+        title="Models"
+        ctx={`${nModels} ${nModels === 1 ? 'model' : 'models'} · ${period.label}`}
+        info={`Share = the model’s part of the period’s model spend. Effort mix = share of messages at each effort level actually sent (hatched = ultracode, grey = none recorded). ${effortSource} The bolt chip = messages run in fast mode. Effort and speed come from the live logs; archived days keep day and model totals only.`}
       >
         <ModelTable period={period} />
       </Panel>
-      <Panel
-        span={4}
-        className="lg-5 md-6"
-        title="By effort"
-        ctx={period.label}
-        info="Spend grouped by the reasoning-effort level recorded on each message (low → max, ultracode, or default when none was set). Covers sessions still in your logs — the long-window archive keeps day/model totals, not per-message effort."
-      >
-        <EffortPanelBody period={period} />
-      </Panel>
-      <Panel
-        span={12}
-        className="lg-7 md-6"
-        title="By project"
-        ctx={`${period.label} · ${nProj} ${nProj === 1 ? 'project' : 'projects'}`}
-        info="Folder the session ran in (working directory); hover or tap a name for the full path. Top 30 by cost; the rest fold into “(other)”, and “(unknown)” = sources that record no working directory. Covers sessions still in your logs."
-      >
-        <ProjectTable period={period} />
-      </Panel>
+      <div className="c-5 bd-side">
+        <Panel
+          className="bd-effort"
+          title="Effort"
+          ctx={`Share of spend · ${period.label}`}
+          info="Spend grouped by the reasoning-effort level recorded on each message (low → max, ultracode, or default when none was set). Covers sessions still in your logs — the long-window archive keeps day/model totals, not per-message effort."
+        >
+          <EffortPanelBody period={period} liveKey={liveKey} />
+        </Panel>
+        <Panel
+          className="bd-projects"
+          title="Top projects"
+          ctx={`${nProj} ${nProj === 1 ? 'project' : 'projects'} · ${period.label}`}
+          info="Folder the session ran in (working directory); hover or tap a name for the full path. Top 30 by cost; the rest fold into “(other)”, and “(unknown)” = sources that record no working directory. Covers sessions still in your logs."
+        >
+          <ProjectTable period={period} />
+        </Panel>
+      </div>
       {multiAccount(data) && period.byAccount ? (
         <Panel
           span={12}
+          className="bd-acct"
           title="By account"
           ctx={`${period.label} · Claude Code`}
           info="Claude Code spend split by the Claude account that was signed in at the time (one Claude Code folder, accounts switched with /login). Claude Desktop sessions sign in on their own and stay apart; time before the first sighting, or a switch while the dashboard server was not running, is Unattributed. Archived days keep the split they were sealed with."

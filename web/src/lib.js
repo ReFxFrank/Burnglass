@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { addDismissed, isDismissed } from './notices.js';
+import { effortLabel as effortName } from './effort.js';
 
 // =============================================================================
 // lib.js — shared, framework-light helpers for the dashboard (formatters,
@@ -305,6 +306,54 @@ export function estSinceMap(data) {
 // Live-state provider → the word the status line uses.
 export function providerWord(p) {
   return p === 'codex' ? 'Codex' : p === 'antigravity' ? 'Antigravity' : 'Claude';
+}
+
+// ---- live status ---------------------------------------------------------------
+// What the agents are doing right now — ONE reading shared by the top bar's live
+// chip, the mobile header and the Live panel. Sources: payload.agentState (the
+// live-state registry / transcripts), payload.activeNow (newest main-conversation
+// entry), payload.latestTs; `error` = useSummary's error (the last poll failed).
+//   tone    'ok' | 'warn' (offline)
+//   state   'working' | 'thinking' | 'waiting' | 'idle' | 'active' | 'none' | 'offline'
+//           ('active' = recent usage without a live-state reading; 'none' = no usage yet)
+//   active  an agent is doing something now (working / thinking / waiting / active)
+//   word    the state as one short word for compact chips: "Working", "Waiting on you"…
+//   head    "Claude working" / "No live session" (the long form)
+//   parts   ["Opus 5.5", "Extra High", "3 sessions", …] (from activeNow)
+//   latest  "3m ago" (newest usage) or null; stale = that is over 3 h old
+export function liveStatus(data, error) {
+  if (error) {
+    return { tone: 'warn', state: 'offline', active: false, provider: null, word: 'Offline', head: 'Offline', parts: ['server unreachable, retrying'], latest: null, stale: false };
+  }
+  const st = data && data.agentState;
+  const an = data && data.activeNow;
+  const WORD = { working: 'Working', thinking: 'Thinking', waiting: 'Waiting on you', idle: 'Idle' };
+  let head, state, word, provider = null;
+  if (st) {
+    provider = st.provider || null;
+    state = WORD[st.state] ? st.state : 'active';
+    word = WORD[st.state] || 'Active';
+    head = providerWord(st.provider) + ' ' + (st.state === 'waiting' ? 'waiting on you' : st.state);
+  } else if (an) {
+    provider = an.provider || null;
+    state = 'active'; word = 'Active';
+    head = providerWord(an.provider) + ' active';
+  } else {
+    state = data && data.latestTs ? 'idle' : 'none';
+    word = 'Idle';
+    head = data && data.latestTs ? 'No live session' : 'No usage yet';
+  }
+  const parts = [];
+  if (an) {
+    if (an.model) parts.push(prettyModel(an.model));
+    if (an.ultracode) parts.push('Ultracode');
+    else if (an.effort) parts.push(effortName(an.effort));
+    if (an.sessions) parts.push(an.sessions + (an.sessions === 1 ? ' session' : ' sessions'));
+    if (an.subagents) parts.push(an.subagents + (an.subagents === 1 ? ' subagent' : ' subagents'));
+  }
+  const stale = !!(data && data.latestTs && data.generatedAt - data.latestTs > 3 * 3600 * 1000);
+  const active = state === 'working' || state === 'thinking' || state === 'waiting' || state === 'active';
+  return { tone: 'ok', state, active, provider, word, head, parts, latest: data && data.latestTs ? ago(data.latestTs) : null, stale };
 }
 // UI label for a source: custom label (payload.sourceMeta) → builtin → raw key.
 // Keys stay RAW everywhere that matters (filters, React keys, CSV, ?sources=).
@@ -677,9 +726,12 @@ export function fireAlertNotifications(alerts) {
 }
 
 // Live media-query match: useMedia('(max-width: 760px)') → boolean.
-// Breakpoints (styles.css): 1360 layout reflow · 1024 rail → mobile header ·
-// 760 phone · 420 narrow phone.
-export const BP = { lg: '(max-width: 1360px)', md: '(max-width: 1024px)', sm: '(max-width: 760px)', xs: '(max-width: 420px)' };
+// Breakpoints (styles.css): ≥1280 the Live panel is a third column (BP.wide) ·
+// 1360 layout reflow · <1024 rail + top bar → mobile header (BP.md) · 760 phone ·
+// 420 narrow phone.
+export const BP = {
+  wide: '(min-width: 1280px)', lg: '(max-width: 1360px)', md: '(max-width: 1023.98px)', sm: '(max-width: 760px)', xs: '(max-width: 420px)',
+};
 export function useMedia(query) {
   const get = () => { try { return window.matchMedia(query).matches; } catch (_) { return false; } };
   const [match, setMatch] = useState(get);

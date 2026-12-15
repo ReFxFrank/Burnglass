@@ -1,15 +1,19 @@
 // =============================================================================
-// meters.jsx — account usage-limit instruments for the "Limits & budget"
-// group (sections/Limits.jsx). Command Center system: every colour is a token,
-// nothing loops, styles live in sections/Limits.css scoped under .sec-limits.
+// meters.jsx — account usage-limit instruments. Observatory system: every
+// colour is a token, nothing loops.
 //
 //   <AccountLimits meters codexMeters codexUsage thresholds onRecheck viewOnly />
-//     the c-8 "Account limits" panel: a hairline grid of MeterCells for every
-//     Claude + Codex bucket, the Claude login / loading / stale states, and the
-//     Codex account-tokens row. View-only (a paired phone: `viewOnly`, or no
+//     the Live panel's "Account limits" card (sections/Live.jsx, styles in
+//     sections/Live.css under .sec-live): per provider (Claude, then Codex) a
+//     sub-head with its freshness, one MeterRow per bucket, the Claude login /
+//     loading / stale states, the Codex blocked reason and account-tokens
+//     block. Laid out for a ~300 px column; the inline (<1280 px) Live panel
+//     gives it a wider grid cell. View-only (a paired phone: `viewOnly`, or no
 //     onRecheck) drops every control and every "do this here" instruction —
 //     settings live on the PC.
-//   <MeterCell b provider thresholds />   one bucket (% used, bar, reset)
+//   <MeterRow b provider thresholds />    one bucket as a column row (Live)
+//   <MeterCell b provider thresholds />   one bucket as a grid cell (accounts.jsx
+//                                         ClaudeAccounts; styled by Limits.css)
 //   <Countdown ts />                      "resets in 2h 12m" + "Fri 09:07"
 //
 // Colour thresholds are the configured ALERT thresholds (payload
@@ -70,7 +74,10 @@ export function Countdown({ ts, prefix = 'resets in' }) {
 }
 
 // ---- one bucket -------------------------------------------------------------------
-export function MeterCell({ b, provider, thresholds, staleText }) {
+// Shared reading of a bucket for MeterCell (grid) and MeterRow (column):
+// % used, tone, the projected % at reset, and the tag under the number
+// (→ N% at reset; for Codex without a projection: snapshot / account).
+function meterView(b, provider, thresholds, cls) {
   const stale = !!b.stale;
   const pct = isFinite(b.pct) ? Number(b.pct) : 0;
   const tone = stale ? '' : meterTone(pct, thresholds);
@@ -81,15 +88,54 @@ export function MeterCell({ b, provider, thresholds, staleText }) {
   let proj = null;
   if (projUsed != null) {
     proj = (
-      <span className={cx('mc-proj', meterTone(projUsed, thresholds))} title="Straight-line projection of % used at the reset, from the recent trend">
+      <span className={cx(cls, meterTone(projUsed, thresholds))} title="Straight-line projection of % used at the reset, from the recent trend">
         → {projUsed}% at reset
       </span>
     );
   } else if (provider === 'codex' && !stale) {
     proj = b.source === 'account'
-      ? <span className="mc-proj" title="Read from your ChatGPT account (chatgpt.com) — the same reading as Codex’s own /status">account</span>
-      : <span className="mc-proj" title="Codex meters come from the snapshot your last local Codex turn wrote">snapshot</span>;
+      ? <span className={cls} title="Read from your ChatGPT account (chatgpt.com) — the same reading as Codex’s own /status">account</span>
+      : <span className={cls} title="Codex meters come from the snapshot your last local Codex turn wrote">snapshot</span>;
   }
+  const label = `${typeof b.label === 'string' && b.label ? b.label : name}: ${Math.round(pct)}% used${projUsed != null ? `, about ${projUsed}% at reset` : ''}`;
+  return { stale, pct, tone, projUsed, name, proj, label };
+}
+
+// "Resets in 2h 14m" within a day, else "Resets Thu 09:00" — the other form in
+// the title. Ticks every 30 s, every second in the last hour.
+function RowReset({ ts }) {
+  const left = ts - Date.now();
+  useTick(left > 0 && left < HOUR ? 1000 : 30000);
+  if (ts == null || !isFinite(ts)) return null;
+  if (left <= 0) return <span>resetting…</span>;
+  return left < 24 * HOUR
+    ? <span title={'Resets ' + formatReset(ts)}>Resets in <b>{dur(left)}</b></span>
+    : <span title={'Resets in ' + dur(left)}>Resets <b>{formatReset(ts)}</b></span>;
+}
+
+// One bucket as a row of the Live column: name + % used, segmented bar,
+// projection / Codex tag left, reset right. `short` drops the "Codex · "
+// prefix (the row sits under a Codex sub-head; the full server label stays
+// in the title and the meter's accessible name).
+export function MeterRow({ b, provider, thresholds, staleText, short }) {
+  const v = meterView(b, provider, thresholds, 'mr-proj');
+  const name = short ? v.name.replace(/^Codex · /, '').replace(/^./, (c) => c.toUpperCase()) : v.name;
+  return (
+    <div className={cx('mr', v.tone, v.stale && 'stale')}>
+      <div className="mr-top" title={typeof b.label === 'string' ? b.label : undefined}>
+        <span className="mr-nm">{name}</span>
+        <span className="mr-pct">{Math.round(v.pct)}<small>%</small></span>
+      </div>
+      <MeterBar pct={v.pct} proj={v.projUsed} thresholds={thresholds} tone={v.stale ? '' : undefined} stale={v.stale} label={v.label} />
+      <div className="mr-foot">
+        {v.stale ? <span className="mr-stale">{staleText || staleNote(provider)}</span> : <>{v.proj || <span />}{b.resetsAt ? <RowReset ts={b.resetsAt} /> : null}</>}
+      </div>
+    </div>
+  );
+}
+
+export function MeterCell({ b, provider, thresholds, staleText }) {
+  const { stale, pct, tone, projUsed, name, proj } = meterView(b, provider, thresholds, 'mc-proj');
   return (
     <div className={cx('mc', tone, stale && 'stale')}>
       <div className="mc-top" title={typeof b.label === 'string' ? b.label : undefined}>
@@ -115,14 +161,6 @@ export function MeterCell({ b, provider, thresholds, staleText }) {
       </div>
     </div>
   );
-}
-
-// Column count for the hairline grid: rows stay full where possible
-// (8 → 4+4, 6 → 3+3, 5 → 3+2); phones get 2 (1 for a single cell).
-function gridCols(n) {
-  if (n <= 4) return Math.max(1, n);
-  if (n === 5 || n === 6 || n === 9) return 3;
-  return 4;
 }
 
 // ---- Claude login states ------------------------------------------------------------
@@ -360,7 +398,23 @@ export function MeterChecks({ meters, statuslineCmd, hasStatusline, viewOnly }) 
   );
 }
 
-export function AccountLimits({ meters, accountLabel, codexMeters, codexUsage, thresholds, onRecheck, className, statuslineCmd, hasStatusline, viewOnly }) {
+// A provider block's head inside the card: mark + caps name, its freshness on
+// the right, and an optional facts line under it (account, live readings,
+// plan / credits) — what the old panel header's ctx carried.
+function GroupHead({ family, name, meta, facts }) {
+  return (
+    <div className="al-head">
+      <div className="al-row">
+        <FamilyMark family={family} size={14} title="" />
+        <span className="al-name">{name}</span>
+        {meta ? <span className="al-meta" title={meta}>{meta}</span> : null}
+      </div>
+      {facts && facts.length ? <p className="al-facts">{facts.join(' · ')}</p> : null}
+    </div>
+  );
+}
+
+export function AccountLimits({ id, meters, accountLabel, codexMeters, codexUsage, thresholds, onRecheck, className, statuslineCmd, hasStatusline, viewOnly }) {
   const ro = !!viewOnly || !onRecheck;
   const [checking, setChecking] = useState(false);
   const [err, setErr] = useState(null);
@@ -376,7 +430,7 @@ export function AccountLimits({ meters, accountLabel, codexMeters, codexUsage, t
   const claudeRows = anth && Array.isArray(anth.buckets) ? anth.buckets : [];
   const hasBars = claudeRows.length > 0;
 
-  // What the Claude half shows: its cells, and/or one state block.
+  // What the Claude half shows: its rows, and/or one state block.
   let claudeState = null;
   let showClaude = false;
   let note = null;
@@ -423,92 +477,103 @@ export function AccountLimits({ meters, accountLabel, codexMeters, codexUsage, t
       showClaude = true;
     }
   }
+  const nCells = (showClaude ? claudeRows.length : 0) + codexRows.length;
 
-  const cells = [
-    ...(showClaude ? claudeRows.map((b) => ({ b, provider: 'claude' })) : []),
-    ...codexRows.map((b) => ({ b, provider: 'codex' })),
-  ];
-
-  // Header context: what the numbers are and how fresh each half is.
-  const ctx = [];
-  if (cells.length) ctx.push('% used');
+  // Claude block head: how fresh, which account, what is live.
+  let claudeMeta = null;
+  const claudeFacts = [];
   if (showClaude) {
     const t = anth.status === 'ok' ? anth.fetchedAt : anth.lastGoodAt;
-    if (accountLabel) ctx.push('Claude account: ' + accountLabel);
-    if (t) ctx.push(`Claude ${anth.status === 'ok' ? 'refreshed' : 'as of'} ${ago(t)}`);
-    if (anth.observed && anth.observed.fresh) ctx.push(liveWindows(anth.observed, anth.noFiveHour).label + ' live from Claude Code');
+    if (t) claudeMeta = `${anth.status === 'ok' ? 'refreshed' : 'as of'} ${ago(t)}`;
+    if (accountLabel) claudeFacts.push('Claude account: ' + accountLabel);
+    if (anth.observed && anth.observed.fresh) claudeFacts.push(liveWindows(anth.observed, anth.noFiveHour).label + ' live from Claude Code');
     // A verified Ultra account: say why there is no 5-hour row.
-    if (anth.noFiveHour) ctx.push('no 5-hour limit on this account');
+    if (anth.noFiveHour) claudeFacts.push('no 5-hour limit on this account');
   }
+
   // The plan / credits / blocked reason can come without any window (a
   // spend-controlled account, an at-limit snapshot): gate on codexMeters.
   const cxm = codexMeters && typeof codexMeters === 'object' ? codexMeters : null;
+  let codexMeta = null;
+  let codexFacts = [];
   if (cxm && cxm.asOf) {
-    const extras = [codexPlanLabel(codexMeters.planType), codexCreditsText(codexMeters.credits)].filter(Boolean);
-    ctx.push(`Codex ${codexMeters.source === 'account' ? 'account' : 'snapshot'} ${ago(codexMeters.asOf)}${extras.length ? ' · ' + extras.join(' · ') : ''}`);
+    codexMeta = `${cxm.source === 'account' ? 'account' : 'snapshot'} ${ago(cxm.asOf)}`;
+    codexFacts = [codexPlanLabel(cxm.planType), codexCreditsText(cxm.credits)].filter(Boolean);
   }
-  const cxReached = cxm && typeof codexMeters.reachedType === 'string'
-    && Object.prototype.hasOwnProperty.call(CODEX_REACHED, codexMeters.reachedType) ? codexMeters.reachedType : null;
+  const cxReached = cxm && typeof cxm.reachedType === 'string'
+    && Object.prototype.hasOwnProperty.call(CODEX_REACHED, cxm.reachedType) ? cxm.reachedType : null;
+  // CodexTokens renders only with stats, or with the expired-login line.
+  const cxTokens = !!(cxu && (cxu.stats || (cxu.status === 'expired' && codexRows.length > 0 && cxu.error)));
+  const showCodex = codexRows.length > 0 || !!cxReached || !!codexMeta || cxTokens;
 
-  const legend = cells.length ? (
-    <span className="legend-mini" aria-hidden="true">
-      <span><i className="lg-tick" />alerts at {thresholds.join(' / ')}%</span>
-      <span><i className="lg-proj" />projected at reset</span>
-    </span>
+  const lo = thresholds[0];
+  const hi = thresholds.length > 1 ? thresholds[thresholds.length - 1] : null;
+  const legend = nCells ? (
+    <div className="al-legend" aria-hidden="true">
+      <span><i className="al-used" />Used</span>
+      <span><i className="lg-proj" />At reset</span>
+      <span><i className="lg-tick" />{lo}%{hi == null ? ' alert' : ''}</span>
+      {hi != null ? <span><i className="lg-tick hi" />{hi}% alerts</span> : null}
+    </div>
   ) : null;
 
   const nothing = !anth && !codexRows.length && !cxu;
-  const cols = gridCols(cells.length);
   return (
     <Panel
+      id={id}
       title="Account limits"
       info={LIMITS_INFO}
-      ctx={ctx.length ? ctx.join(' · ') : null}
-      actions={legend}
+      ctx={nCells ? '% used' : null}
       flush
-      // No meter cells = only a short state block (connect / off / loading):
-      // don't stretch it to the Budget + Plan column's height (an empty box).
-      className={cx('lim-meters', !cells.length && 'lim-compact', className)}
+      className={cx('lv-lim', !nCells && 'compact', className)}
     >
-      {nothing ? (
-        <div className="lim-state off">
-          <Icon name="gauge" size={16} />
-          <div className="ls-body">
-            <b className="ls-t">Official limits are off</b>
-            {ro ? (
-              // A paired phone has no System section to open.
-              <p className="hint">
-                Turn them on in System on your PC (<b>Account meters</b>) to see your Claude 5-hour and weekly limits here.
-                Codex limits appear on their own after your next Codex turn.
-              </p>
-            ) : (
-              <>
+      <div className="al-body">
+        {legend}
+        {nothing ? (
+          <div className="lim-state off">
+            <Icon name="gauge" size={16} />
+            <div className="ls-body">
+              <b className="ls-t">Official limits are off</b>
+              {ro ? (
+                // A paired phone has no System section to open.
                 <p className="hint">
-                  Turn on <b>Account meters</b> in System to see your Claude 5-hour and weekly limits, read with your existing Claude Code
-                  login. Codex limits appear here on their own after your next Codex turn.
+                  Turn them on in System on your PC (<b>Account meters</b>) to see your Claude 5-hour and weekly limits here.
+                  Codex limits appear on their own after your next Codex turn.
                 </p>
-                <div className="ls-act"><Btn size="sm" href="#system" iconRight="right">Open System</Btn></div>
-              </>
-            )}
+              ) : (
+                <>
+                  <p className="hint">
+                    Turn on <b>Account meters</b> in System to see your Claude 5-hour and weekly limits, read with your existing Claude Code
+                    login. Codex limits appear here on their own after your next Codex turn.
+                  </p>
+                  <div className="ls-act"><Btn size="sm" href="#system" iconRight="right">Open System</Btn></div>
+                </>
+              )}
+            </div>
           </div>
-        </div>
-      ) : null}
-      {claudeState}
-      {cells.length ? (
-        <div className="mgrid-wrap">
-          <div className="mgrid" style={{ '--mc-cols': cols, '--mc-cols-sm': Math.min(2, cols) }}>
-            {cells.map(({ b, provider }) => <MeterCell key={provider + ':' + b.key} b={b} provider={provider} thresholds={thresholds} />)}
+        ) : null}
+        {anth ? (
+          <div className="al-group">
+            <GroupHead family="claude" name="Claude" meta={claudeMeta} facts={claudeFacts} />
+            {claudeState}
+            {showClaude ? claudeRows.map((b) => <MeterRow key={'claude:' + b.key} b={b} provider="claude" thresholds={thresholds} />) : null}
+            {note}
           </div>
-        </div>
-      ) : null}
-      {note}
-      {cxReached ? (
-        <div className={cx('lim-note', cxReached !== 'rate_limit_reached' && 'warn')}>
-          <Icon name="alert" size={14} />
-          <span className="ln-t">{CODEX_REACHED[cxReached]}{codexMeters.reachedAt ? ` · as of ${ago(codexMeters.reachedAt)}` : ''}</span>
-        </div>
-      ) : null}
-      <CodexTokens cxu={cxu} hasCodexRows={codexRows.length > 0} />
+        ) : null}
+        {showCodex ? (
+          <div className="al-group">
+            <GroupHead family="openai" name="Codex" meta={codexMeta} facts={codexFacts} />
+            {codexRows.map((b) => <MeterRow key={'codex:' + b.key} b={b} provider="codex" thresholds={thresholds} short />)}
+            {cxReached ? (
+              <div className={cx('lim-note', cxReached !== 'rate_limit_reached' && 'warn')}>
+                <Icon name="alert" size={14} />
+                <span className="ln-t">{CODEX_REACHED[cxReached]}{cxm.reachedAt ? ` · as of ${ago(cxm.reachedAt)}` : ''}</span>
+              </div>
+            ) : null}
+            <CodexTokens cxu={cxu} hasCodexRows={codexRows.length > 0} />
+          </div>
+        ) : null}
+      </div>
     </Panel>
   );
 }

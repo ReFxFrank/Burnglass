@@ -49,9 +49,10 @@ const MB = (bytes) => Math.round((bytes || 0) / 1048576);
 // "C:\\Users\\x\\…\\pulse.exe" / "/home/x/pulse-linux" → the file name.
 const baseName = (p) => String(p || '').split(/[\\/]/).filter(Boolean).pop() || String(p || '');
 
-// A status word next to a toggle's title: tone good | warn | crit | idle | off.
+// A status word under a toggle's title: tone good | warn | crit | idle | off.
+// Class sys-stat, not stat: the foundation's global .stat is the Stat figure block.
 function Stat({ tone = 'off', title, children }) {
-  return <span className={cx('stat', tone)} title={title}>{children}</span>;
+  return <span className={cx('sys-stat', tone)} title={title}>{children}</span>;
 }
 
 // Server replies land before the next 10 s poll: hold the value we just set
@@ -287,7 +288,7 @@ export function useUpdater(data) {
   return { busy, note, upd, available, updText, onCheck, onInstall };
 }
 
-function ServerColumn({ data, gfx, theme, onStopped }) {
+function ServerColumn({ data, gfx, theme, onStopped, host }) {
   const { busy, note, upd, available, updText, onCheck, onInstall } = useUpdater(data);
   const uptime = data.generatedAt && data.serverStartTs ? dur(data.generatedAt - data.serverStartTs) : '—';
   // One row per integration + file: the documented effort hook is registered
@@ -302,9 +303,17 @@ function ServerColumn({ data, gfx, theme, onStopped }) {
   ];
 
   return (
-    <section className="sys-col sys-server" aria-labelledby="sys-server-h">
-      <h3 id="sys-server-h">Server</h3>
-      <dl className="kv">
+    <Panel
+      span={4}
+      className="sys-card sys-server-p lg-12"
+      role="region"
+      aria-labelledby="sys-server-h"
+      title={<><Icon name="server" size={14} /><span id="sys-server-h">Server</span></>}
+      ctx={`this machine · ${host}${data.pid ? ' · pid ' + data.pid : ''}`}
+    >
+     <div className="sys-col sys-server">
+      <div className="sys-facts">
+      <dl className="kv caps">
         <dt>Version</dt>
         <dd>
           <span className="mono">v{data.version || '?'}</span>
@@ -396,9 +405,10 @@ function ServerColumn({ data, gfx, theme, onStopped }) {
           {run.source ? <> in the {BRAND} folder</> : <> from the folder it is in</>}.
         </p>
       )}
+      </div>
 
       <div className="appearance">
-        <h3>Appearance</h3>
+        <h4 className="sys-sub">Appearance</h4>
         {theme ? (
           <div className="setting">
             <span className="setting-l">Theme</span>
@@ -419,7 +429,8 @@ function ServerColumn({ data, gfx, theme, onStopped }) {
           </div>
         ) : null}
       </div>
-    </section>
+     </div>
+    </Panel>
   );
 }
 
@@ -733,10 +744,15 @@ function Integrations({ data, notify, thresholds, ovr }) {
   ) : null;
 
   return (
-    <section className="sys-col sys-int" aria-labelledby="sys-int-h">
-      <h3 id="sys-int-h" className="h3-wrap">
-        Integrations <span className="h3-note">all opt-in · credentials only ever go to their own provider</span>
-      </h3>
+    <Panel
+      span={8}
+      className="sys-card sys-int-p"
+      role="region"
+      aria-labelledby="sys-int-h"
+      title={<span id="sys-int-h">Integrations</span>}
+      desc="All opt-in · credentials only ever go to their own provider."
+    >
+     <div className="sys-col sys-int">
       <div className="toggles">
         <ToggleRow
           title="Account meters"
@@ -1020,7 +1036,7 @@ function Integrations({ data, notify, thresholds, ovr }) {
           left an empty grey cell beside the row before it. */}
       {pairingShown ? (
         <div className="phone-box" role="region" aria-labelledby="sys-pair-h">
-          <h3 id="sys-pair-h">{pairingShown.edit ? 'Pair a phone that can edit' : 'Pair a phone'}</h3>
+          <h4 id="sys-pair-h" className="sys-sub">{pairingShown.edit ? 'Pair a phone that can edit' : 'Pair a phone'}</h4>
           <PhonePairing
             data={data}
             phone={phone}
@@ -1031,7 +1047,8 @@ function Integrations({ data, notify, thresholds, ovr }) {
           />
         </div>
       ) : null}
-    </section>
+     </div>
+    </Panel>
   );
 }
 
@@ -1135,17 +1152,19 @@ function DiscordImages({ discord, configPath }) {
           : 'Connecting to Discord…';
   const showBody = !phone || open;
   return (
-    <section className="sys-imgs" aria-labelledby="sys-imgs-h">
-      <div className="disc-head">
-        <h3 id="sys-imgs-h">Discord images</h3>
-        <span className="disc-state"><span className={cx('dot', tone)} aria-hidden="true" /><span>{stText}</span></span>
-        <span className="sp" />
-        {phone ? (
-          <Btn size="sm" iconRight={open ? 'up' : 'down'} aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen((v) => !v)}>
-            {open ? 'Hide images' : 'Edit images'}
-          </Btn>
-        ) : null}
-      </div>
+    <Panel
+      span={12}
+      className="sys-card sys-imgs"
+      role="region"
+      aria-labelledby="sys-imgs-h"
+      title={<span id="sys-imgs-h">Discord images</span>}
+      desc={<span className="disc-state"><span className={cx('dot', tone)} aria-hidden="true" /><span>{stText}</span></span>}
+      actions={phone ? (
+        <Btn size="sm" iconRight={open ? 'up' : 'down'} aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen((v) => !v)}>
+          {open ? 'Hide images' : 'Edit images'}
+        </Btn>
+      ) : null}
+    >
       {showBody ? (
         <div className="disc-body" id={bodyId}>
           <p className="hint">
@@ -1157,7 +1176,7 @@ function DiscordImages({ discord, configPath }) {
           <DiscordImagesForm images={discord.images} idPrefix={bodyId + '-'} configPath={configPath} />
         </div>
       ) : null}
-    </section>
+    </Panel>
   );
 }
 
@@ -1176,7 +1195,7 @@ function LogTail() {
   }, [lines, open]);
   const last = lines.length ? lines[lines.length - 1] : null;
   return (
-    <>
+    <Panel span={12} flush className="sys-card sys-logp">
       <div className="logs">
         <Icon name="terminal" size={14} />
         <span className="nowrap logs-l">Server log</span>
@@ -1209,7 +1228,7 @@ function LogTail() {
             ))}
         </div>
       ) : null}
-    </>
+    </Panel>
   );
 }
 
@@ -1222,21 +1241,16 @@ export function SystemPanel({ data, gfx, theme, notify, thresholds, onStopped })
   const discord = data.discord || {};
   const ovr = useOverrides();
   const discordOn = ovr.get('discord', !!discord.enabled);
+  // Observatory: one card each (Server · Integrations · Discord images · Server
+  // log) laid on the section's 12-column grid; the old single "System" panel's
+  // ctx (this machine · host · pid) now heads the Server card.
   return (
-    <Panel
-      span={12}
-      flush
-      className="sys-panel"
-      title={<><Icon name="server" size={14} />System</>}
-      ctx={`this machine · ${host}${data.pid ? ' · pid ' + data.pid : ''}`}
-    >
-      <div className="sys">
-        <ServerColumn data={data} gfx={gfx} theme={theme} onStopped={onStopped} />
-        <Integrations data={data} notify={notify} thresholds={thresholds} ovr={ovr} />
-      </div>
-      {discordOn ? <div className="sys-row2"><DiscordImages discord={discord} configPath={homePath(data, 'config.json')} /></div> : null}
+    <>
+      <ServerColumn data={data} gfx={gfx} theme={theme} onStopped={onStopped} host={host} />
+      <Integrations data={data} notify={notify} thresholds={thresholds} ovr={ovr} />
+      {discordOn ? <DiscordImages discord={discord} configPath={homePath(data, 'config.json')} /> : null}
       <LogTail />
-    </Panel>
+    </>
   );
 }
 
@@ -1249,7 +1263,7 @@ export function PhoneSettings({ id, data }) {
     <Section id={id} title="Settings">
       <Panel span={12} title="From this phone" ctx="updates and display currency · everything else stays on your PC">
         <div className="sys-col sys-server">
-          <dl className="kv">
+          <dl className="kv caps">
             <dt>Version</dt>
             <dd>
               <span className="mono">v{data.version || '?'}</span>

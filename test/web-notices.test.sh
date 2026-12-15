@@ -10,13 +10,14 @@
 #     server from source + its committed web/dist in Chromium — one bar per
 #     missing file with the source command, Dismiss persists across a reload
 #     under a pulse-* localStorage key while a different issue still shows,
-#     System lists each integration once, and the rail / mobile sub-line shows
-#     a pre-release version (v2.0.0-rc.1) whole at 360–1920 px. Wide screens
-#     (1440–3840 px, 4K at 100–150% scaling): the content column fills the
-#     whole main area — no cap, no dead band — and the top bar lines up with it; the rail's source rows fit "Claude Desktop" beside
-#     a four-figure amount while a long label still ellipsizes — also when the
-#     rail SCROLLS with a classic scrollbar (a second Chromium without
-#     --hide-scrollbars, short window). Meter rows keyed __proto__ /
+#     System lists each integration once, and the top bar / mobile sub-line
+#     shows a pre-release version (v2.0.0-rc.1) whole at 360–1920 px. Wide
+#     screens (1440–3840 px, 4K at 100–150% scaling): the content column fills
+#     the whole main area — no cap, no dead band — and the top bar lines up
+#     with it; the controls bar's source chips show "Claude Desktop" whole
+#     beside a four-figure amount while a long label still ellipsizes, and at
+#     1024 px (the narrowest desktop width, Live panel inline) a long chip row
+#     WRAPS inside the column instead of overflowing it. Meter rows keyed __proto__ /
 #     constructor never blank the page; a stale Claude window says "waiting
 #     for the next check" (Codex keeps "run a turn"); a failed post-update
 #     strip refresh shows in System's strip row with how it will heal.
@@ -222,7 +223,7 @@ const barsFor = (page) => page.evaluate((gone) => [...document.querySelectorAll(
   ok(/\.\/burnglass-linux --statusline-setup/.test(t) && !/\.exe/.test(t), "packaged Linux: ./burnglass-linux --statusline-setup");
   await ctx.close();
 }
-// #11 — a pre-release version is shown whole in the rail (≥1024) and the mobile header.
+// #11 — a pre-release version is shown whole in the top bar (≥1024) and the mobile header.
 const VER = "2.0.0-rc.1";
 async function versionCheck(width, where, extra) {
   const { ctx, page } = await open(width, (j) => { j.version = VER; if (extra) extra(j); });
@@ -261,7 +262,7 @@ async function versionCheck(width, where, extra) {
   ok(!r.hscroll, width + "px: no horizontal page scroll");
   await ctx.close();
 }
-for (const w of [1025, 1280, 1920]) await versionCheck(w, ".rail .brand-sub");
+for (const w of [1024, 1280, 1920]) await versionCheck(w, ".topbar .brand-sub");
 await versionCheck(360, ".mhead .brand-sub", (j) => { j.update = Object.assign({}, j.update, { status: "available", latest: "2.0.0-rc.2" }); });
 
 // Wide screens: the content column FILLS the main area at every width (a 1600 px
@@ -286,74 +287,67 @@ for (const w of [1440, 1920, 2560, 3072, 3200, 3840]) {
   await ctx.close();
 }
 
-// Rail source rows (240 px rail): "Claude Desktop" beside a four-figure amount
-// is shown whole (it was cut to "Claude Desk…"); a long custom label still
-// ellipsizes, and the amount beside it is never clipped.
-{
-  const { ctx, page } = await open(1440, (j) => {
-    j.allSources = ["claude-desktop", "cli", "foreman"];
-    j.sourceMeta = Object.assign({}, j.sourceMeta, { foreman: { label: "Foreman nightly builds" } });
-    for (const p of j.periods || []) {
-      p.bySource = { "claude-desktop": { cost: 2178.09, tokens: 1, messages: 1 }, cli: { cost: 3.45, tokens: 1, messages: 1 }, foreman: { cost: 1234.5, tokens: 1, messages: 1 } };
-    }
-  });
-  const rows = await page.$$eval(".rail .srcrow .opt", (els) => els.map((o) => {
-    const l = o.querySelector(".lbl"), a = o.querySelector(".amt");
-    const or = o.getBoundingClientRect(), ar = a.getBoundingClientRect();
-    return { label: l.textContent, amt: a.textContent, cut: l.scrollWidth > l.clientWidth, ellipsis: getComputedStyle(l).textOverflow,
-             amtInside: ar.left >= or.left && ar.right <= or.right - 4, amtWhole: a.scrollWidth <= a.clientWidth };
-  }));
-  const desk = rows.find((x) => x.label === "Claude Desktop");
-  const long = rows.find((x) => x.label === "Foreman nightly builds");
-  ok(desk && desk.amt === "$2,178.09" && !desk.cut, "rail: \"Claude Desktop\" fits beside $2,178.09 (" + JSON.stringify(desk) + ")");
-  ok(long && long.cut && long.ellipsis === "ellipsis", "rail: a long source label still ellipsizes (" + JSON.stringify(long) + ")");
-  ok(rows.length === 3 && rows.every((x) => x.amtInside && x.amtWhole), "rail: every amount is shown whole inside its row");
-  await ctx.close();
-}
-const RAIL_PATCH = (j) => {
+// Source chips (controls bar, ≥1024): "Claude Desktop" beside a four-figure
+// amount is shown whole (the old 240 px rail once cut it to "Claude Desk…"); a
+// long custom label still ellipsizes, and the amount beside it is never clipped.
+const SRC_PATCH = (j) => {
   j.allSources = ["claude-desktop", "cli", "foreman"];
+  j.sourceMeta = Object.assign({}, j.sourceMeta, { foreman: { label: "Foreman nightly builds (release train)" } });
   for (const p of j.periods || []) {
     p.bySource = { "claude-desktop": { cost: 2178.09, tokens: 1, messages: 1 }, cli: { cost: 3.45, tokens: 1, messages: 1 }, foreman: { cost: 1234.5, tokens: 1, messages: 1 } };
   }
 };
-// ...and while the rail SCROLLS with a classic scrollbar: Playwright hides
-// scrollbars by default (--hide-scrollbars), so a second Chromium keeps them
-// and a short window makes the rail overflow (a long month list does the
-// same on a tall one). The label used to lose ~1.5 px to the scrollbar.
+const chipRows = (els) => els.map((o) => {
+  const l = o.querySelector(".lbl"), a = o.querySelector(".amt");
+  const or = o.getBoundingClientRect(), ar = a.getBoundingClientRect();
+  return { label: l.textContent, amt: a.textContent, cut: l.scrollWidth > l.clientWidth, ellipsis: getComputedStyle(l).textOverflow,
+           amtInside: ar.left >= or.left && ar.right <= or.right - 4, amtWhole: a.scrollWidth <= a.clientWidth };
+});
+for (const w of [1440, 1024]) {
+  const { ctx, page } = await open(w, SRC_PATCH);
+  const rows = await page.$$eval(".ctrlbar .chip .chip-b", chipRows);
+  const desk = rows.find((x) => x.label === "Claude Desktop");
+  const long = rows.find((x) => x.label === "Foreman nightly builds (release train)");
+  ok(desk && desk.amt === "$2,178.09" && !desk.cut, w + "px chips: \"Claude Desktop\" fits beside $2,178.09 (" + JSON.stringify(desk) + ")");
+  ok(long && long.cut && long.ellipsis === "ellipsis", w + "px chips: a long source label still ellipsizes (" + JSON.stringify(long) + ")");
+  ok(rows.length === 3 && rows.every((x) => x.amtInside && x.amtWhole), w + "px chips: every amount is shown whole inside its chip");
+  await ctx.close();
+}
+// ...and a LONG chip row at 1024 px (the narrowest desktop layout; the Live
+// panel is inline there) wraps onto more lines inside the column: no chip
+// reaches past the controls bar, nothing scrolls sideways, and the labels keep
+// their width ("Claude Desktop" still whole). Replaces the old rail check with
+// a classic scrollbar — the chips row has no scroller of its own.
 {
-  let b2 = null;
-  try {
-    b2 = await chromium.launch({ ...(chrome ? { executablePath: chrome } : {}), args: ["--no-sandbox"], ignoreDefaultArgs: ["--hide-scrollbars"] });
-  } catch (e) { console.log("SKIP  rail with a classic scrollbar: Chromium did not launch (" + String(e.message).split("\n")[0] + ")"); }
-  if (b2) {
-    for (const [w, h] of [[1440, 520], [1920, 600]]) {
-      const ctx = await b2.newContext({ viewport: { width: w, height: h }, colorScheme: "dark" });
-      const page = await ctx.newPage();
-      await page.route("**/api/summary*", async (route) => {
-        const r = await route.fetch(); const j = await r.json(); RAIL_PATCH(j);
-        await route.fulfill({ response: r, json: j });
-      });
-      await page.goto(BASE, { waitUntil: "networkidle" });
-      await page.waitForSelector(".rail .srcrow .opt", { timeout: 15000 });
-      const r = await page.evaluate(() => {
-        const ri = document.querySelector(".rail-in");
-        const rows = [...document.querySelectorAll(".rail .srcrow .opt")].map((o) => {
-          const l = o.querySelector(".lbl"), a = o.querySelector(".amt");
-          return { label: l.textContent, amt: a.textContent, cut: l.scrollWidth > l.clientWidth };
-        });
-        return { scrolls: ri.scrollHeight > ri.clientHeight, scrollbarW: ri.offsetWidth - ri.clientWidth, rows };
-      });
-      const desk = r.rows.find((x) => x.label === "Claude Desktop");
-      if (!r.scrolls || r.scrollbarW <= 0) {
-        console.log("SKIP  " + w + "x" + h + " rail: no classic scrollbar here (" + JSON.stringify({ scrolls: r.scrolls, scrollbarW: r.scrollbarW }) + ")");
-      } else {
-        ok(desk && desk.amt === "$2,178.09" && !desk.cut,
-           w + "x" + h + " rail scrolling with a " + r.scrollbarW + " px scrollbar: \"Claude Desktop\" still whole beside $2,178.09 (" + JSON.stringify(desk) + ")");
-      }
-      await ctx.close();
+  const many = ["claude-desktop", "cli", "foreman", "codex", "gemini", "cline", "roo", "continue"];
+  const { ctx, page } = await open(1024, (j) => {
+    j.allSources = many;
+    j.sourceMeta = Object.assign({}, j.sourceMeta, { foreman: { label: "Foreman nightly builds (release train)" } });
+    for (const p of j.periods || []) {
+      p.bySource = {};
+      many.forEach((k, i) => { p.bySource[k] = { cost: 1234.56 * (i + 1), tokens: 1, messages: 1 }; });
+      p.bySource["claude-desktop"].cost = 2178.09;
     }
-    await b2.close();
-  }
+  });
+  const r = await page.evaluate(() => {
+    const bar = document.querySelector(".ctrlbar"), chips = document.querySelector(".ctrlbar .chips");
+    if (!bar || !chips) return { missing: true };
+    const br = bar.getBoundingClientRect();
+    const items = [...chips.querySelectorAll(".chip")].map((c) => c.getBoundingClientRect());
+    const tops = new Set(items.map((x) => Math.round(x.top)));
+    const desk = [...chips.querySelectorAll(".chip-b")].find((o) => o.querySelector(".lbl").textContent === "Claude Desktop");
+    const dl = desk && desk.querySelector(".lbl");
+    return { n: items.length, lines: tops.size,
+             inside: items.every((x) => x.left >= br.left - 0.5 && x.right <= br.right + 0.5),
+             barOverflow: bar.scrollWidth > bar.clientWidth + 0.5 || chips.scrollWidth > chips.clientWidth + 0.5,
+             deskCut: !dl || dl.scrollWidth > dl.clientWidth,
+             hscroll: document.documentElement.scrollWidth > document.documentElement.clientWidth };
+  });
+  ok(!r.missing && r.n === many.length && r.lines >= 2, "1024px chips: a long source row wraps onto " + r.lines + " lines (" + JSON.stringify(r) + ")");
+  ok(!r.missing && r.inside && !r.barOverflow, "1024px chips: every chip stays inside the controls bar");
+  ok(!r.missing && !r.deskCut, "1024px chips: \"Claude Desktop\" still whole in a wrapped row");
+  ok(!r.hscroll, "1024px chips: no horizontal page scroll");
+  await ctx.close();
 }
 
 // Meter rows keyed like Object.prototype members never blank the page

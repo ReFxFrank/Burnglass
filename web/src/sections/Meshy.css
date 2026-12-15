@@ -1,68 +1,94 @@
 /* =============================================================================
    sections/Meshy.css — styles for sections/Meshy.jsx.
    Scoped under .sec-meshy, except the key form (.meshy-kf…), which System
-   reuses in its integration row and is therefore prefixed, not scoped.
+   reuses in its integration tile and is therefore prefixed, not scoped.
    Tokens + primitives only; no hard-coded colours.
-   Mockup: .meshy .bigunit .minidl .mbars .sublab (design-command styles.css).
+   Observatory: one card, three columns split by hairlines — balance (display
+   figure + mono caps facts) | credits per day (bars) | by task type (table).
    ============================================================================= */
 
 /* ---- header ---- */
 .sec-meshy .meshy-tt { min-width: 0; }
+.sec-meshy .ph .pt .ic, .sec-meshy .ph .pt .ic-sm { color: var(--text-3); }
 .sec-meshy .ph .pt .badge { margin-left: 2px; }
 .sec-meshy .meshy-panel.is-warn { border-color: var(--warn-line); }
 .sec-meshy .meshy-panel.is-crit { border-color: var(--crit-line); }
 
-/* ---- body: balance | per day | by type ---- */
+/* ---- body: balance | per day | by type, hairlines between ---- */
 .sec-meshy .meshy {
-  display: grid; grid-template-columns: minmax(180px, max-content) minmax(0, 1.1fr) minmax(0, 1fr);
-  gap: var(--sp-6); align-items: start;
+  display: grid; grid-template-columns: minmax(200px, max-content) minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 0; align-items: stretch;
 }
-.sec-meshy .meshy > * { min-width: 0; }
+.sec-meshy .meshy > * { min-width: 0; padding: 0 var(--sp-6); }
+.sec-meshy .meshy > :first-child { padding-left: 0; }
+.sec-meshy .meshy > :last-child { padding-right: 0; }
+.sec-meshy .meshy > * + * { border-left: 1px solid var(--line); }
+
+/* balance: display figure + "CREDITS LEFT" */
 .sec-meshy .bigunit {
-  font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-semi); letter-spacing: -.02em;
-  font-variant-numeric: tabular-nums; color: var(--text); overflow-wrap: anywhere;
+  font-family: var(--font-display); font-size: var(--fs-3xl); line-height: var(--lh-3xl); font-weight: var(--fw-med);
+  letter-spacing: -.02em; font-variant-numeric: tabular-nums; color: var(--text); overflow-wrap: anywhere;
 }
 .sec-meshy .bigunit small {
-  font-size: var(--fs-xs); color: var(--text-3); font-weight: var(--fw-semi); letter-spacing: var(--track-caps);
-  text-transform: uppercase; margin-left: 6px; white-space: nowrap; display: inline-block;
+  font: var(--fw-med) var(--fs-micro)/var(--lh-micro) var(--font-mono); letter-spacing: var(--track-caps);
+  text-transform: uppercase; color: var(--text-3); margin-left: 8px; white-space: nowrap; display: inline-block;
 }
-.sec-meshy .minidl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 12px 0 0; }
-.sec-meshy .minidl > div { min-width: 0; }
-.sec-meshy .minidl dt { font-size: var(--fs-2xs); line-height: var(--lh-2xs); color: var(--text-3); white-space: nowrap; }
-.sec-meshy .minidl dd { margin: 0; font-weight: var(--fw-semi); font-variant-numeric: tabular-nums; color: var(--text); }
+.sec-meshy .minidl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; margin: 16px 0 0; }
+.sec-meshy .minidl > div { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.sec-meshy .minidl dt {
+  font: var(--fw-med) var(--fs-micro)/var(--lh-micro) var(--font-mono); letter-spacing: var(--track-caps);
+  text-transform: uppercase; color: var(--text-3); white-space: nowrap;
+}
+.sec-meshy .minidl dd {
+  margin: 0; font-family: var(--font-display); font-size: var(--fs-lg); line-height: 22px; font-weight: var(--fw-med);
+  letter-spacing: -.01em; font-variant-numeric: tabular-nums; color: var(--text);
+}
 .sec-meshy .meshy-dt-tip { cursor: help; border-bottom: 1px dotted var(--text-4); border-radius: 0; }
 
+/* sub-labels: mono caps title, plain meta on the right */
+.sec-meshy .sublab {
+  font: var(--fw-med) var(--fs-micro)/var(--lh-micro) var(--font-mono); letter-spacing: var(--track-caps);
+  text-transform: uppercase; color: var(--text-3); margin-bottom: 12px;
+}
+.sec-meshy .sublab span {
+  font: var(--fw-med) var(--fs-2xs)/var(--lh-micro) var(--font-mono); letter-spacing: 0; text-transform: none; color: var(--text-3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+}
+
 /* credits-per-day bars: one flex column per day, the bar at the bottom */
-.sec-meshy .mbars { display: flex; align-items: stretch; gap: 2px; height: 56px; border-bottom: 1px solid var(--axis); }
-.sec-meshy .mbars .mb-col { flex: 1; min-width: 0; display: flex; align-items: flex-end; border-radius: 2px 2px 0 0; }
+.sec-meshy .mbars { display: flex; align-items: stretch; gap: 2px; height: 72px; border-bottom: 1px solid var(--axis); }
+.sec-meshy .mbars .mb-col { flex: 1; min-width: 0; display: flex; align-items: flex-end; border-radius: var(--r-xs) var(--r-xs) 0 0; }
 .sec-meshy .mbars .mb-col:hover { background: var(--hover); }
-.sec-meshy .mbars i { display: block; width: 100%; background: var(--q5); border-radius: 2px 2px 0 0; }
+.sec-meshy .mbars i { display: block; width: 100%; background: var(--bar); border-radius: 2px 2px 0 0; }
 .sec-meshy .mbars i.zero { height: 0; }
-.sec-meshy .cx-cap { display: flex; justify-content: space-between; font-size: var(--fs-2xs); color: var(--text-3); margin-top: 4px; }
+.sec-meshy .cx-cap {
+  display: flex; justify-content: space-between; gap: 8px; margin-top: 6px;
+  font: var(--fw-med) var(--fs-2xs)/var(--lh-2xs) var(--font-mono); color: var(--text-3);
+}
 
 /* by task type */
-.sec-meshy .meshy-tbl { margin-top: -4px; }
-.sec-meshy .meshy-tbl .tr { grid-template-columns: minmax(0, 140px) minmax(40px, 1fr) 60px; }
-.sec-meshy .meshy-tbl .t { font-size: var(--fs-xs); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.sec-meshy .meshy-tbl .barcell .v { width: 40px; }
-.sec-meshy .meshy-tbl .r { font-size: var(--fs-xs); }
-.sec-meshy .meshy-cov { margin: 8px 0 0; }
+.sec-meshy .meshy-tbl { margin-top: -8px; }
+.sec-meshy .meshy-tbl .tr { grid-template-columns: minmax(0, 150px) minmax(40px, 1fr) 64px; min-height: 40px; }
+.sec-meshy .meshy-tbl .t { font-size: var(--fs-sm); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.sec-meshy .meshy-tbl .barcell .v { width: 44px; font-family: var(--font-mono); font-size: var(--fs-xs); }
+.sec-meshy .meshy-tbl .r { font: var(--fw-med) var(--fs-2xs)/1 var(--font-mono); }
+.sec-meshy .meshy-cov { margin: 10px 0 0; }
 .sec-meshy .meshy-cov b { color: var(--text-2); }
 .sec-meshy .meshy-none { grid-column: span 2; align-self: center; }
 .sec-meshy .meshy-none .hint { margin: 0; }
 
 /* key editing (Manage key) and the no-key invitation */
 .sec-meshy .meshy-edit {
-  display: flex; flex-direction: column; gap: 8px; padding: 0 0 var(--sp-4); margin-bottom: var(--sp-4);
-  border-bottom: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; margin-bottom: var(--sp-5);
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--r-sm);
 }
 .sec-meshy .meshy-edit .hint { margin: 0; }
-.sec-meshy .meshy-invite { display: flex; flex-direction: column; gap: 10px; max-width: 720px; }
+.sec-meshy .meshy-invite { display: flex; flex-direction: column; gap: 12px; max-width: 720px; }
 .sec-meshy .meshy-invite .hint { margin: 0; }
 
 /* stale / error / first-read footer */
 .sec-meshy .meshy-note { display: flex; gap: 8px; align-items: flex-start; min-width: 0; overflow-wrap: anywhere; color: var(--text-2); }
-.sec-meshy .meshy-note .ic-sm { flex: none; margin-top: 2px; color: var(--text-3); }
+.sec-meshy .meshy-note .ic-sm { flex: none; margin-top: 1px; color: var(--text-3); }
 .sec-meshy .meshy-note.warn .ic-sm { color: var(--warn); }
 .sec-meshy .meshy-note.crit .ic-sm { color: var(--crit); }
 
@@ -75,13 +101,24 @@
 /* an advisory check ("doesn't look like an Admin key") — a warning, not an error */
 .meshy-kf-err.meshy-kf-warn { color: var(--warn); }
 
-@media (max-width: 1024px) {
-  .sec-meshy .meshy { grid-template-columns: minmax(180px, max-content) minmax(0, 1fr); }
-  .sec-meshy .meshy-types { grid-column: 1 / -1; }
+/* ---- narrower main column (container `content` = .main) ---- */
+@container content (max-width: 1016px) {
+  .sec-meshy .meshy { grid-template-columns: minmax(200px, max-content) minmax(0, 1fr); }
+  .sec-meshy .meshy > .meshy-types {
+    grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line);
+    padding: var(--sp-5) 0 0; margin-top: var(--sp-5);
+  }
+  .sec-meshy .meshy > .meshy-daily { padding-right: 0; }
+  .sec-meshy .meshy-none { grid-column: auto; padding-right: 0; }
 }
-@media (max-width: 760px) {
-  .sec-meshy .meshy { grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
+@container content (max-width: 760px) {
+  .sec-meshy .meshy { grid-template-columns: minmax(0, 1fr); }
+  .sec-meshy .meshy > * + * {
+    border-left: 0; border-top: 1px solid var(--line);
+    padding: var(--sp-4) 0 0; margin-top: var(--sp-4);
+  }
+  .sec-meshy .meshy > * { padding-left: 0; padding-right: 0; }
   .sec-meshy .meshy-none { grid-column: auto; }
-  .sec-meshy .minidl { gap: 10px 8px; }
+  .sec-meshy .minidl { gap: 12px 8px; }
   .sec-meshy .meshy-tbl .tr { grid-template-columns: minmax(0, 118px) minmax(40px, 1fr) 56px; }
 }

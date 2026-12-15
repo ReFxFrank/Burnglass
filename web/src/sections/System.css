@@ -1,36 +1,41 @@
 /* =============================================================================
    sections/System.css — styles for sections/System.jsx ONLY, scoped .sec-system.
    Tokens + primitives from ../styles.css; no hard-coded colours.
-   Mockup: .sys .kv .acts .toggles .tg* .stat-* .sys-row2 .imgs .disc-* .setting*
-   .logs (design-command/src/styles.css).
+   Observatory: four cards on the section grid — Server (c-4, facts + actions +
+   Appearance) · Integrations (c-8, toggle tiles + phone pairing) · Discord
+   images (c-12) · Server log (c-12). Micro-labels are mono caps, facts are a
+   .kv.caps list with hairline rows, status words are mono caps with a dot.
    ============================================================================= */
 
-/* ---- two columns: Server | Integrations ---- */
-.sec-system .sys {
-  display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
-  margin-top: var(--sp-2); border-top: 1px solid var(--line);
+/* ---- shared ---- */
+.sec-system .sys-col { min-width: 0; }
+/* sub-head inside a card: "APPEARANCE", "PAIR A PHONE" — mono caps + a hairline */
+.sec-system .sys-sub {
+  margin: 0 0 var(--sp-3); display: flex; align-items: center; gap: 10px; min-width: 0;
+  font: var(--fw-med) var(--fs-micro)/var(--lh-micro) var(--font-mono); letter-spacing: var(--track-caps);
+  text-transform: uppercase; color: var(--text-3);
 }
-.sec-system .sys-col { padding: var(--sp-4); min-width: 0; }
-.sec-system .sys-col + .sys-col { border-left: 1px solid var(--line); }
-.sec-system .sys h3 {
-  margin: 0 0 var(--sp-3); font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: var(--fw-semi);
-  letter-spacing: var(--track-caps); text-transform: uppercase; color: var(--text-3);
-  display: flex; align-items: center; gap: 8px;
-}
-.sec-system .h3-wrap { flex-wrap: wrap; }
-.sec-system .h3-note { text-transform: none; letter-spacing: 0; font-weight: var(--fw-reg); color: var(--text-3); }
+.sec-system .sys-sub::after { content: ""; flex: 1 1 auto; min-width: 12px; height: 1px; background: var(--line); }
+.sec-system .ph .pt .ic-sm, .sec-system .ph .pt .ic { color: var(--text-3); }
 
-/* ---- server facts ---- */
-.sec-system .kv dd { color: var(--text); }
+/* ---- Server card: facts list ---- */
+.sec-system .sys-server-p { container-type: inline-size; }
+.sec-system .kv.caps { gap: 0 16px; align-items: stretch; }
+.sec-system .kv.caps dt, .sec-system .kv.caps dd {
+  padding: 9px 0; border-top: 1px solid var(--line); min-height: 36px; display: flex; align-items: center;
+}
+.sec-system .kv.caps dt:first-of-type, .sec-system .kv.caps dt:first-of-type + dd { border-top: 0; padding-top: 2px; }
+.sec-system .kv dd { color: var(--text); flex-wrap: wrap; gap: 4px 8px; }
 .sec-system .kv dd.muted, .sec-system .kv .muted { color: var(--text-3); }
 .sec-system .kv .mono { font-family: var(--font-mono); font-size: var(--fs-xs); }
-.sec-system .kv .sys-upd { margin-left: 6px; }
+.sec-system .kv .sys-upd { margin-left: 0; }
 .sec-system .kv dd.sys-err { color: var(--crit); }
-.sec-system .kv .sys-hist { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
-.sec-system .kv .sys-home { display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
-.sec-system .kv .sys-home > .mono { min-width: 0; overflow-wrap: anywhere; }
-.sec-system .kv .sys-hooks { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; min-width: 0; }
+.sec-system .kv .sys-hist { gap: 4px; }
+.sec-system .kv .sys-home { gap: 4px; min-width: 0; flex-wrap: nowrap; }
+.sec-system .kv .sys-home > .mono { min-width: 0; overflow-wrap: anywhere; color: var(--text-2); }
+.sec-system .kv .sys-hooks { flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; min-width: 0; }
 .sec-system .kv .sys-hook { max-width: 100%; overflow-wrap: anywhere; }
+.sec-system .kv .sys-hook.sys-err { color: var(--crit); }
 .sec-system .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: var(--sp-4); }
 .sec-system .sys-note { margin: 8px 0 0; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-2); overflow-wrap: anywhere; }
 .sec-system .sys-note:empty { margin: 0; }
@@ -39,40 +44,54 @@
 .sec-system .sys-note.crit { color: var(--crit); }
 .sec-system .sys-restart { margin: 10px 0 0; }
 
-/* ---- appearance ---- */
-.sec-system .appearance h3 { margin-top: var(--sp-5); }
+/* ---- Server card: appearance ---- */
+.sec-system .appearance { margin-top: var(--sp-5); min-width: 0; }
 .sec-system .setting { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-bottom: var(--sp-4); min-width: 0; }
 .sec-system .setting:last-child { margin-bottom: 0; }
-.sec-system .setting-l { font-size: var(--fs-xs); color: var(--text-2); font-weight: var(--fw-med); }
-.sec-system .setting .seg { width: 100%; }
-.sec-system .setting .seg button { flex: 0 0 auto; }
+.sec-system .setting-l {
+  font: var(--fw-med) var(--fs-micro)/var(--lh-micro) var(--font-mono); letter-spacing: var(--track-caps);
+  text-transform: uppercase; color: var(--text-3);
+}
+.sec-system .setting .seg { display: flex; width: 100%; }
+.sec-system .setting .seg button { flex: 1 1 auto; }
 .sec-system .cur-set { align-items: stretch; }
 .sec-system .cur-sel { cursor: pointer; }
+.sec-system .cur-sel option { background: var(--panel); color: var(--text); }
 .sec-system .cur-fixed { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--text-2); cursor: pointer; }
 .sec-system .cur-fixed input { accent-color: var(--accent); margin: 0; }
 .sec-system .cur-rate { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .sec-system .cur-rate .cur-num { width: 110px; flex: 0 0 auto; }
 .sec-system .cur-rate .cur-code { width: 70px; flex: 0 0 auto; text-transform: uppercase; }
-.sec-system .cur-eq { font-size: var(--fs-sm); color: var(--text-2); white-space: nowrap; }
+.sec-system .cur-eq { font: var(--fw-med) var(--fs-xs)/1 var(--font-mono); color: var(--text-2); white-space: nowrap; }
 .sec-system .cur-bad { color: var(--warn); }
 
-/* ---- integrations: hairline grid of toggle rows ---- */
+/* A Server card spanning the row (≤1016 container) splits facts | appearance. */
+@container (min-width: 640px) {
+  .sec-system .sys-server-p .sys-server {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: var(--sp-8); align-items: start;
+  }
+  .sec-system .sys-server-p .appearance { margin-top: 0; }
+}
+
+/* ---- Integrations card: toggle tiles ---- */
 .sec-system .toggles {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px;
-  background: var(--line); border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 10px;
 }
 .sec-system .tg {
-  background: var(--panel); padding: 12px 14px; min-width: 0;
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; align-content: start;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--r-sm);
+  padding: 14px 16px; min-width: 0;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: start; align-content: start;
 }
-.sec-system .tg:last-child:nth-child(odd) { grid-column: 1 / -1; }
-.sec-system .tg-t { font-weight: var(--fw-semi); color: var(--text); display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; min-width: 0; min-height: 20px; }
-.sec-system .tg-n { min-width: 0; overflow-wrap: anywhere; }
+.sec-system .tg-t { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.sec-system .tg-n { min-width: 0; overflow-wrap: anywhere; font-weight: var(--fw-semi); color: var(--text); line-height: 20px; }
 .sec-system .tg.off .tg-t .tg-n { color: var(--text-2); }
 .sec-system .tg .switch { margin-top: 1px; }
 .sec-system .tg-d { grid-column: 1 / -1; font-size: var(--fs-xs); line-height: 17px; color: var(--text-3); overflow-wrap: anywhere; min-width: 0; }
-.sec-system .tg-d code { font-size: var(--fs-2xs); }
-.sec-system .tg-x { grid-column: 1 / -1; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 4px; min-width: 0; }
+.sec-system .tg-d code { font-size: 11px; }
+.sec-system .tg-x {
+  grid-column: 1 / -1; display: flex; gap: 6px 8px; flex-wrap: wrap; align-items: center; min-width: 0;
+  margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--line);
+}
 .sec-system .tg-x .hint b { color: var(--text-2); }
 .sec-system .tg-x .sys-kf { flex: 1 1 100%; }
 .sec-system .tg-x .sys-strip-refresh { color: var(--warn); overflow-wrap: anywhere; min-width: 0; }
@@ -87,36 +106,63 @@
 .sec-system .tg-note.warn { color: var(--warn); }
 .sec-system .tg-note.crit { color: var(--crit); }
 
-/* status word (dot + text); off = no dot */
-.sec-system .stat { font-size: var(--fs-2xs); line-height: var(--lh-2xs); font-weight: var(--fw-semi); color: var(--text-3); display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
-.sec-system .stat::before { content: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
-.sec-system .stat.good { color: var(--good); }
-.sec-system .stat.warn { color: var(--warn); }
-.sec-system .stat.crit { color: var(--crit); }
-.sec-system .stat.good::before, .sec-system .stat.warn::before, .sec-system .stat.crit::before, .sec-system .stat.idle::before { content: ""; }
-.sec-system .stat.idle::before { background: var(--text-4); }
+/* status word: mono caps, dot + text; off = no dot */
+.sec-system .sys-stat {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%;
+  font: var(--fw-med) var(--fs-micro)/var(--lh-micro) var(--font-mono); letter-spacing: .06em; text-transform: uppercase;
+  color: var(--text-3); overflow-wrap: anywhere;
+}
+.sec-system .sys-stat::before { content: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+.sec-system .sys-stat.good { color: var(--good); }
+.sec-system .sys-stat.warn { color: var(--warn); }
+.sec-system .sys-stat.crit { color: var(--crit); }
+.sec-system .sys-stat.idle { color: var(--text-2); }
+.sec-system .sys-stat.good::before, .sec-system .sys-stat.warn::before, .sec-system .sys-stat.crit::before, .sec-system .sys-stat.idle::before { content: ""; }
+.sec-system .sys-stat.idle::before { background: var(--text-4); }
 
-/* ---- row 2: Discord images ---- */
-.sec-system .sys-row2 { border-top: 1px solid var(--line); }
-.sec-system .sys-imgs { padding: var(--sp-4); min-width: 0; }
-.sec-system .disc-head { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; min-width: 0; }
-.sec-system .disc-head h3 { margin: 0; font-size: var(--fs-md); line-height: var(--lh-md); font-weight: var(--fw-semi); color: var(--text); }
-.sec-system .disc-head .sp { flex: 1; }
-.sec-system .disc-state { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--text); min-width: 0; overflow-wrap: anywhere; }
-.sec-system .disc-body > .hint { margin: 6px 0 0; }
-.sec-system .imgs { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px 12px; margin-top: 12px; }
+/* phones with edit rights (2.7.2), listed in the Phone access tile */
+.sec-system .phone-editors { display: flex; flex-direction: column; gap: 4px; margin-top: var(--sp-2); }
+.sec-system .phone-editor { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+
+/* Phone access: the pairing panel is its own block below the toggle tiles
+   (a full-row grid cell left an empty cell beside its neighbour). */
+.sec-system .phone-box {
+  margin-top: var(--sp-3); padding: 14px 16px; min-width: 0;
+  background: var(--panel-2); border: 1px solid var(--accent-line); border-radius: var(--r-sm);
+}
+/* The address select: full width of its column, no Appearance spacing. */
+.sec-system .phone-pair-t .phone-addr { margin-bottom: 0; }
+.sec-system .phone-addr .cur-sel { text-overflow: ellipsis; }
+.sec-system .phone-pair { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; width: 100%; min-width: 0; }
+/* the QR keeps its own black-on-white tokens; a quiet frame around it */
+.sec-system .phone-pair .qr { flex: none; display: block; border-radius: var(--r-sm); border: 1px solid var(--line-2); }
+.sec-system .phone-pair-t { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.sec-system .phone-pair-t .hint { margin: 0; }
+.sec-system .phone-pair-t .hint b { color: var(--text-2); }
+.sec-system .phone-pair-acts { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* ---- Discord images card ---- */
+.sec-system .disc-state { display: inline-flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; color: var(--text-2); }
+.sec-system .disc-state .dot { width: 7px; height: 7px; }
+.sec-system .disc-body > .hint { margin: 0; max-width: 980px; }
+.sec-system .imgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: 12px 14px; margin-top: 14px; }
 .sec-system .imgs .field > label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sec-system .imgs .input { width: 100%; min-width: 0; }
+.sec-system .disc-form .formacts { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 .sec-system .disc-msg { min-width: 0; overflow-wrap: anywhere; }
 .sec-system .disc-msg.ok { color: var(--good); }
 .sec-system .disc-msg.bad { color: var(--crit); }
 
-/* ---- log: one-line tail + expandable box ---- */
+/* ---- Server log card: one-line tail + expandable box ---- */
 .sec-system .logs {
-  border-top: 1px solid var(--line); padding: 10px var(--sp-4); display: flex; align-items: center; gap: var(--sp-3);
-  font-size: var(--fs-xs); color: var(--text-3); min-width: 0;
+  padding: 12px var(--pad-x); display: flex; align-items: center; gap: var(--sp-3);
+  font-size: var(--fs-xs); color: var(--text-3); min-width: 0; min-height: 52px;
 }
-.sec-system .logs > .ic-sm { flex: none; }
+.sec-system .logs > .ic-sm { flex: none; color: var(--text-3); }
+.sec-system .logs .logs-l {
+  font: var(--fw-med) var(--fs-micro)/var(--lh-micro) var(--font-mono); letter-spacing: var(--track-caps);
+  text-transform: uppercase; color: var(--text-3); flex: none;
+}
 .sec-system .logs .last {
   font-family: var(--font-mono); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   min-width: 0; flex: 1; color: var(--text-2);
@@ -127,56 +173,23 @@
 .sec-system .logs .btn { flex: none; }
 .sec-system .logbox {
   border-top: 1px solid var(--line); background: var(--panel-2); max-height: 280px; overflow: auto;
-  padding: 8px var(--sp-4); font-family: var(--font-mono); font-size: 11.5px; line-height: 18px; color: var(--text-2);
-  border-radius: 0 0 var(--r-md) var(--r-md); overscroll-behavior: contain;
+  padding: 10px var(--pad-x); font-family: var(--font-mono); font-size: 11.5px; line-height: 18px; color: var(--text-2);
+  border-radius: 0 0 var(--r-md) var(--r-md); overscroll-behavior: contain; scrollbar-width: thin;
 }
 .sec-system .logbox .ll { white-space: pre-wrap; overflow-wrap: anywhere; }
-.sec-system .logbox .ll .lt { color: var(--text-3); margin-right: 8px; }
+.sec-system .logbox .ll .lt { color: var(--text-3); margin-right: 10px; }
 .sec-system .logbox .ll.warn { color: var(--warn); }
 .sec-system .logbox .ll.error { color: var(--crit); }
 
-/* ---- responsive ---- */
-@media (max-width: 1320px) {
-  .sec-system .imgs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-@media (max-width: 1240px) and (min-width: 1025px) {
-  .sec-system .toggles { grid-template-columns: minmax(0, 1fr); }
-}
-@media (max-width: 900px) {
-  .sec-system .sys { grid-template-columns: minmax(0, 1fr); }
-  .sec-system .sys-col + .sys-col { border-left: 0; border-top: 1px solid var(--line); }
-}
+/* ---- phone widths ---- */
 @media (max-width: 760px) {
-  .sec-system .sys { grid-template-columns: minmax(0, 1fr); }
-  .sec-system .sys-col + .sys-col { border-left: 0; border-top: 1px solid var(--line); }
-  .sec-system .sys-col, .sec-system .sys-imgs { padding: 12px; }
-  .sec-system .toggles { grid-template-columns: minmax(0, 1fr); }
+  .sec-system .tg { padding: 12px 14px; }
+  .sec-system .phone-box { padding: 12px; }
   .sec-system .imgs { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .sec-system .h3-note { flex-basis: 100%; }
-  .sec-system .disc-head .disc-state { order: 3; flex-basis: 100%; font-size: var(--fs-xs); color: var(--text-2); }
-  .sec-system .logs { padding: 10px 12px; }
-  .sec-system .logbox { padding: 8px 12px; }
+  .sec-system .logs { padding: 10px var(--pad-x); flex-wrap: wrap; row-gap: 6px; }
+  .sec-system .logs .last { flex-basis: 100%; order: 3; }
+  .sec-system .logs .btn { margin-left: auto; }
 }
 @media (max-width: 420px) {
   .sec-system .imgs { grid-template-columns: minmax(0, 1fr); }
 }
-
-/* Phone access: the pairing panel is its own block below the toggle grid
-   (a full-row grid cell left an empty hairline cell beside its neighbour). */
-.sec-system .phone-box {
-  margin-top: var(--sp-3); padding: 12px 14px; min-width: 0;
-  background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-sm);
-}
-.sec-system .phone-box h3 { margin-bottom: var(--sp-2); }
-/* The address select: full width of its column, no Appearance spacing. */
-.sec-system .phone-pair-t .phone-addr { margin-bottom: 0; }
-.sec-system .phone-addr .cur-sel { text-overflow: ellipsis; }
-.sec-system .phone-pair { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; width: 100%; min-width: 0; }
-.sec-system .phone-pair .qr { flex: none; display: block; border-radius: var(--r-sm); }
-.sec-system .phone-pair-t { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
-.sec-system .phone-pair-t .hint { margin: 0; }
-.sec-system .phone-pair-t .hint b { color: var(--text-2); }
-.sec-system .phone-pair-acts { display: flex; gap: 6px; flex-wrap: wrap; }
-/* phones with edit rights (2.7.2) */
-.sec-system .phone-editors { display: flex; flex-direction: column; gap: 4px; margin-top: var(--sp-2); }
-.sec-system .phone-editor { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }

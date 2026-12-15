@@ -1,8 +1,15 @@
 // =============================================================================
-// ui.jsx — shared React primitives for the Command Center dashboard.
+// ui.jsx — shared React primitives for the "Observatory" dashboard.
 // Every colour comes from CSS tokens (styles.css); nothing here
 // animates on its own; floating layers (tooltips, menus, sheets) are portalled
 // to <body> and positioned with plain fixed coordinates — no blur, no library.
+//
+// Shared CSS vocabulary (styles.css) the sections build with:
+//   .mlabel            mono caps micro-label ("LAST 30 DAYS", "RESETS IN")
+//   .mmeta             mono 11 px meta text (timestamps, durations, project names)
+//   .fig + .fig-hero | .fig-ring | .fig-kpi | .fig-stat | .fig-row
+//                      display-font figures (44 / 30 / 26 / 20 / 18 px)
+//   <Stat label value> a micro-label over a figure;  <Arc> ring / gauge
 // =============================================================================
 import { Children, cloneElement, isValidElement, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -25,14 +32,28 @@ function mergeRefs(...refs) {
 
 // ---- floating placement ----------------------------------------------------
 // Places a position:fixed element next to an anchor rect: preferred `side`
-// ('top' | 'bottom'), flips when there is not enough room, and clamps into the
-// viewport so nothing ever causes horizontal scroll.
+// ('top' | 'bottom' | 'right' | 'left'), flips when there is not enough room,
+// and clamps into the viewport so nothing ever causes horizontal scroll.
 export function placeFloating(anchorRect, el, { side = 'top', align = 'center', offset = 8, margin = 8 } = {}) {
   if (!el || !anchorRect) return;
   const vw = document.documentElement.clientWidth || window.innerWidth;
   const vh = window.innerHeight;
   const w = el.offsetWidth, h = el.offsetHeight;
   let s = side;
+  if (s === 'right' || s === 'left') {
+    // beside the anchor (the icon rail's tooltips), vertically centred on it
+    const rightRoom = vw - anchorRect.right, leftRoom = anchorRect.left;
+    if (s === 'right' && rightRoom < w + offset + margin && leftRoom > rightRoom) s = 'left';
+    else if (s === 'left' && leftRoom < w + offset + margin && rightRoom > leftRoom) s = 'right';
+    let left = s === 'right' ? anchorRect.right + offset : anchorRect.left - w - offset;
+    let top = anchorRect.top + anchorRect.height / 2 - h / 2;
+    left = Math.max(margin, Math.min(left, vw - w - margin));
+    top = Math.max(margin, Math.min(top, vh - h - margin));
+    el.style.left = Math.round(left) + 'px';
+    el.style.top = Math.round(top) + 'px';
+    el.setAttribute('data-side', s);
+    return;
+  }
   const above = anchorRect.top, below = vh - anchorRect.bottom;
   if (s === 'top' && above < h + offset + margin && below > above) s = 'bottom';
   else if (s === 'bottom' && below < h + offset + margin && above > below) s = 'top';
@@ -48,16 +69,20 @@ export function placeFloating(anchorRect, el, { side = 'top', align = 'center', 
 }
 
 // ---- layout ------------------------------------------------------------------
-// A dashboard section: its own 12-column grid, an optional uppercase group
-// label with a hairline (and right-aligned meta), and the anchor the rail nav
-// scrolls to. Root gets class "sec sec-<id>" — scope section CSS under it.
+// A dashboard section: its own 12-column grid, an optional group header and the
+// anchor the rail nav scrolls to. Root gets class "sec sec-<id>" — scope section
+// CSS under it. The header (.grp) reads "01  Spend ─────────── NOV 15 – DEC 14":
+// a mono index in the accent (a CSS counter on .content, so the numbers follow
+// whichever titled sections render), the title in the display font, a hairline
+// that fills, and `meta` right-aligned in mono caps. No title → no header, no number.
 export function Section({ id, title, meta, className, children }) {
   const hid = id ? id + '-h' : undefined;
   return (
     <section id={id} className={cx('sec', id && 'sec-' + id, className)} aria-labelledby={title ? hid : undefined}>
       {title && (
         <h2 className="grp" id={hid}>
-          <span>{title}</span>
+          <span className="grp-t">{title}</span>
+          <span className="grp-line" aria-hidden="true" />
           {meta ? <span className="grp-meta">{meta}</span> : null}
         </h2>
       )}
@@ -74,18 +99,23 @@ function aboutLabel(title) {
 
 // Panel = the one card surface. span → grid column span inside a Section
 // (3|4|5|6|7|8|12). `flush` renders children edge-to-edge (no .pb padding).
+// Head: title (Inter 15/600) + optional one-line `desc` under it, then `ctx`
+// (mono caps micro-label) and `actions`, both pushed to the right edge.
+// Padding: head 18px 20px, body 14px 20px 20px (18px 20px without a head);
+// a .tbl.bleed inside the body runs its rows to the card edges.
 export function Panel({
-  title, info, ctx, actions, footer, span, flush, id, className, bodyClassName,
+  title, info, ctx, desc, actions, footer, span, flush, id, className, bodyClassName,
   headClassName, titleAs: T = 'h3', children, ...rest
 }) {
   const hasHead = title || ctx || actions;
+  const t = title ? <T className="pt">{title}{info ? <InfoTip text={info} label={aboutLabel(title)} /> : null}</T> : null;
   return (
     <div id={id} className={cx('panel', span && 'c-' + span, className)} {...rest}>
       {hasHead && (
-        <div className={cx('ph', headClassName)}>
-          {title && <T className="pt">{title}{info ? <InfoTip text={info} label={aboutLabel(title)} /> : null}</T>}
+        <div className={cx('ph', desc && 'has-desc', headClassName)}>
+          {desc ? <div className="ph-t">{t}<p className="pdesc">{desc}</p></div> : t}
           {ctx ? <span className="ctx">{ctx}</span> : null}
-          {actions ? <><span className="sp" /><div className="pa">{actions}</div></> : null}
+          {actions ? <div className="pa">{actions}</div> : null}
         </div>
       )}
       {flush ? children : <div className={cx('pb', bodyClassName)}>{children}</div>}
@@ -226,7 +256,8 @@ export function Swatch({ color, className }) {
 export function Est({ title = 'Local estimate, not provider billing' }) {
   return <span className="est" title={title}>est</span>;
 }
-// Change chip: ▲ 49.7% (amber) / ▼ 12.0% (green) / ±0% (flat).
+// Change chip (mono, bordered): ↑ +49.7% (amber) / ↓ −12.0% (green) / ±0% (flat).
+// The arrow + sign carry the direction, the tone only repeats it.
 // By default an INCREASE reads as a warning (more spend); invert for metrics
 // where up is good.
 export function Delta({ pct, digits = 1, invert = false, title, className }) {
@@ -236,9 +267,23 @@ export function Delta({ pct, digits = 1, invert = false, title, className }) {
   const tone = flat ? 'flat' : (up !== invert ? 'warn' : 'good');
   return (
     <span className={cx('delta', tone, className)} title={title}>
-      {flat ? null : <Icon name={up ? 'caretup' : 'caretdown'} size={12} />}
-      {flat ? '±0%' : Math.abs(pct).toFixed(digits) + '%'}
+      {flat ? null : <Icon name={up ? 'arrowup' : 'arrowdown'} size={12} />}
+      {flat ? '±0%' : (up ? '+' : '−') + Math.abs(pct).toFixed(digits) + '%'}
     </span>
+  );
+}
+// A mono caps micro-label over a display figure ("PEAK · DEC 9" / "$86.75").
+// size: 'stat' (20 px, default) | 'kpi' (26) | 'row' (18) | 'ring' (30) | 'hero' (44).
+// tone colours the FIGURE only for status ('warn' | 'crit' | 'good'); sub = a
+// small line under it. Extra props go to the root (e.g. title).
+export function Stat({ label, value, sub, size = 'stat', tone, className, children, ...rest }) {
+  return (
+    <div className={cx('stat', className)} {...rest}>
+      <span className="mlabel">{label}</span>
+      <span className={cx('fig', 'fig-' + size, tone && 'is-' + tone)}>{value}</span>
+      {sub ? <span className="stat-sub">{sub}</span> : null}
+      {children}
+    </div>
   );
 }
 // 5-bar effort "signal" glyph (never colour-only).
@@ -344,13 +389,18 @@ export function MBar({ value, max, color, hatch, label, className }) {
   );
 }
 
-// Meter bar for a usage limit (% used): fill, hatched projection to `proj`
-// (% used expected at reset = 100 - projLeftAtReset), and tick marks at the
-// alert thresholds. tone defaults from the thresholds ('' | 'warn' | 'crit').
+// Meter bar for a usage limit (% used) — the Observatory SEGMENTED bar: an 8 px
+// track cut into 20 segments with 2 px gaps (a mask on .m-tr, which holds the
+// fill and the hatched projection to `proj` = % used expected at reset =
+// 100 - projLeftAtReset), and tick marks at the alert thresholds OUTSIDE the
+// mask so they are never clipped (the highest of 2+ thresholds is .t.hi).
+// tone defaults from the thresholds ('' | 'warn' | 'crit'); stale dims it.
 export function MeterBar({ pct, proj, thresholds = [80, 95], tone, label, stale, className }) {
   const p = Math.max(0, Math.min(100, Number(pct) || 0));
   const t = tone != null ? tone : meterTone(pct, thresholds);
   const pr = proj != null && isFinite(proj) && proj > p ? Math.min(100, proj) : null;
+  const ths = (thresholds || []).filter((th) => isFinite(th) && th > 0 && th <= 100);
+  const top = ths.length > 1 ? Math.max(...ths) : null;
   return (
     <div
       className={cx('meter', t, stale && 'stale', className)}
@@ -360,9 +410,90 @@ export function MeterBar({ pct, proj, thresholds = [80, 95], tone, label, stale,
       aria-valuenow={Math.round(p)}
       aria-label={label}
     >
-      <i className="f" style={{ width: p.toFixed(1) + '%' }} />
-      {pr != null ? <i className="p" style={{ left: p.toFixed(1) + '%', width: (pr - p).toFixed(1) + '%' }} /> : null}
-      {thresholds.map((th) => <i key={th} className="t" style={{ left: th + '%' }} />)}
+      <span className="m-tr" aria-hidden="true">
+        <i className="f" style={{ width: p.toFixed(1) + '%' }} />
+        {pr != null ? <i className="p" style={{ left: p.toFixed(1) + '%', width: (pr - p).toFixed(1) + '%' }} /> : null}
+      </span>
+      {ths.map((th) => <i key={th} className={cx('t', th === top && 'hi')} style={{ left: th + '%' }} aria-hidden="true" />)}
+    </div>
+  );
+}
+
+// ---- Arc: ring / gauge ---------------------------------------------------------------
+// SVG ring (sweep 360: starts at 12 o'clock) or gauge (sweep 270: starts at 225° —
+// 7:30 — and runs clockwise over the top to 4:30). Round caps, track --m-track,
+// a centre slot for children (real DOM text, centred over the ring).
+//   value   0..1 filled share of the sweep
+//   size    px (square); stroke = ring width px
+//   tone    'accent' | 'warn' | 'crit' | 'good' | 'mute'
+//   marks   tick positions 0..1 along the sweep — numbers, or { at, tone } — drawn
+//           across the ring and a few px past its outer edge (a pace / today mark)
+//   proj    optional 0..1: a dashed continuation from value to proj (e.g. the
+//           month-end projection), in projTone (default 'crit')
+//   label   accessible name for the drawing (role="img"); omit → aria-hidden
+// Static: nothing animates (lite / reduced motion need nothing extra).
+const ARC_TONE = { accent: 'var(--m-fill)', warn: 'var(--warn)', crit: 'var(--crit)', good: 'var(--good)', mute: 'var(--text-4)' };
+const ARC_MARK = { accent: 'var(--accent-hi)', warn: 'var(--warn)', crit: 'var(--crit)', good: 'var(--good)', mute: 'var(--text-3)' };
+const f1 = (n) => (Math.round(n * 100) / 100).toString();
+export function Arc({ value = 0, sweep = 360, size = 120, stroke = 10, tone = 'accent', marks, proj, projTone = 'crit', label, className, children }) {
+  const sw = sweep >= 360 ? 360 : Math.max(1, Number(sweep) || 270);
+  const start = sw >= 360 ? 0 : 225; // compass degrees, clockwise from 12 o'clock
+  const pad = marks && marks.length ? 6 : 1;
+  const c = size / 2;
+  const r = Math.max(1, c - stroke / 2 - pad);
+  const clamp01 = (v) => Math.max(0, Math.min(1, Number(v) || 0));
+  const v = clamp01(value);
+  const pt = (deg, rad) => {
+    const a = (deg * Math.PI) / 180;
+    return [c + rad * Math.sin(a), c - rad * Math.cos(a)];
+  };
+  // An arc path from a0 to a1 (degrees, clockwise), cut into ≤180° pieces so a
+  // full circle (identical end points) still draws.
+  const arc = (a0, a1) => {
+    const span = a1 - a0;
+    if (!(span > 0.05)) return '';
+    const n = Math.ceil(span / 180);
+    let d = '';
+    for (let i = 0; i < n; i++) {
+      const s = a0 + (span * i) / n, e = a0 + (span * (i + 1)) / n;
+      const [x0, y0] = pt(s, r), [x1, y1] = pt(e, r);
+      d += (i ? '' : `M${f1(x0)} ${f1(y0)}`) + `A${f1(r)} ${f1(r)} 0 0 1 ${f1(x1)} ${f1(y1)}`;
+    }
+    return d;
+  };
+  const end = start + sw * v;
+  const p = proj != null && isFinite(proj) ? clamp01(proj) : null;
+  const ticks = (marks || []).map((m) => (typeof m === 'object' && m ? m : { at: m })).filter((m) => isFinite(m.at));
+  return (
+    <div className={cx('arc', className)} style={{ width: size, height: size }}>
+      <svg
+        viewBox={`0 0 ${size} ${size}`}
+        width={size}
+        height={size}
+        role={label ? 'img' : undefined}
+        aria-label={label}
+        aria-hidden={label ? undefined : true}
+      >
+        <path d={arc(start, start + sw)} fill="none" stroke="var(--m-track)" strokeWidth={stroke} strokeLinecap="round" />
+        {p != null && p > v ? (
+          <path
+            d={arc(end, start + sw * p)}
+            fill="none"
+            stroke={ARC_TONE[projTone] || ARC_TONE.crit}
+            strokeWidth={Math.max(2, stroke * 0.4)}
+            strokeDasharray="2 4"
+            strokeLinecap="butt"
+          />
+        ) : null}
+        {v > 0 ? <path d={arc(start, end)} fill="none" stroke={ARC_TONE[tone] || ARC_TONE.accent} strokeWidth={stroke} strokeLinecap="round" /> : null}
+        {ticks.map((m, i) => {
+          const a = start + sw * clamp01(m.at);
+          const [x0, y0] = pt(a, r - stroke / 2);
+          const [x1, y1] = pt(a, r + stroke / 2 + pad - 1);
+          return <line key={i} x1={f1(x0)} y1={f1(y0)} x2={f1(x1)} y2={f1(y1)} stroke={ARC_MARK[m.tone] || 'var(--text-2)'} strokeWidth="2" strokeLinecap="round" />;
+        })}
+      </svg>
+      {children != null ? <div className="arc-c">{children}</div> : null}
     </div>
   );
 }
@@ -692,8 +823,10 @@ export function useClamp(rows, limit = 8, noun) {
 }
 
 // ---- server stop -------------------------------------------------------------------------
-// Two-click confirm, then POST /api/shutdown. variant 'full' ("Stop server")
-// or 'icon' (power icon; expands to "Stop?" while confirming).
+// Two-click confirm, then POST /api/shutdown. variant 'full' ("Stop server"),
+// 'icon' (power icon; expands to "Stop?" while confirming) or 'rail' (the icon
+// rail's 40×40 button: power icon, "STOP?" in its own box while confirming, a
+// tooltip to its right).
 export function StopButton({ onStopped, variant = 'full', size = 'sm', label = 'Stop server', disabled, className }) {
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -715,9 +848,26 @@ export function StopButton({ onStopped, variant = 'full', size = 'sm', label = '
     } catch (e) { setErr(e.message); }
     setBusy(false); setConfirm(false);
   }
+  const tip = err ? 'Stop failed: ' + err : `Stop the ${BRAND} server (asks to confirm)`;
+  if (variant === 'rail') {
+    const armed = confirm || busy;
+    const name = busy ? 'Stopping…' : confirm ? `Click again to stop the ${BRAND} server` : tip;
+    return (
+      <Tip content={name} side="right">
+        <button
+          type="button"
+          className={cx('rbtn', 'rstop', armed && 'armed', className)}
+          disabled={disabled || busy}
+          onClick={click}
+          aria-label={name}
+        >
+          {armed ? <span className="rstop-t">{busy ? '…' : 'Stop?'}</span> : <Icon name="power" size={20} />}
+        </button>
+      </Tip>
+    );
+  }
   const iconOnly = variant === 'icon' && !confirm && !busy;
   const text = busy ? 'Stopping…' : confirm ? (variant === 'icon' ? 'Stop?' : 'Click again to stop') : label;
-  const tip = err ? 'Stop failed: ' + err : `Stop the ${BRAND} server (asks to confirm)`;
   return (
     <Btn
       variant="danger"
