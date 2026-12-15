@@ -66,7 +66,7 @@ const zlib = require('zlib'); // zstdDecompressSync (Node >= 22.15 / 23.8) for c
 
 // Version — keep in sync with package.json (build/make-exe.mjs enforces this).
 // The constant keeps its v1 NAME: make-exe's drift check greps for it.
-const PULSE_VERSION = '2.7.4';
+const PULSE_VERSION = '2.7.5';
 // Product name (Burnglass in 2.0–2.7, Pulse up to v1.34). Must equal web/src
 // lib.js BRAND; sent as payload.brand and /api/health brand. BRAND_SLUG is the
 // lowercase file / exe / User-Agent form. The data folder keeps its Burnglass
@@ -6797,6 +6797,97 @@ const KEYCHAIN_SERVICES = ['Claude Code-credentials', 'Claude Code'];
 let credCache = { at: 0, cred: null, sig: null };
 const CRED_CACHE_MS = 5 * 60 * 1000;
 
+// ---- Login-rejection latch (2.7.5) ------------------------------------------
+// Nightglass never refreshes a token (that would mean writing credentials), so
+// after a 401/403 every further check with the SAME saved login is a certain
+// rejection — and each one still counts against the account's limit on the
+// usage endpoint, which Claude Code itself shares (a night of 401s every few
+// minutes earned hour-long 429s). A rejection therefore LATCHES on a
+// fingerprint of where the token came from — the credentials file's mtime +
+// size: no further request until that changes (a Claude Code session that
+// refreshes its login rewrites the file; checked with an fs.stat on each
+// payload build, never a request) or the user asks (Recheck now, meters off →
+// on, a Claude account switch). The hard latch is for a token whose saved
+// expiresAt has passed (or is unknown) — the case that ran all night. A token
+// that is NOT past its expiresAt yet (a 401 from a proxy, an auth incident, a
+// one-off rejection) and a token with no file to watch (the macOS Keychain)
+// back off instead: 5 min, doubling to an hour — and a changed file still
+// releases them at once. The same hard latch guards each of the two
+// chatgpt.com calls, keyed on ~/.codex/auth.json.
+const LOGIN_LATCH_BASE_MS = 5 * 60 * 1000;
+const LOGIN_LATCH_MAX_MS = 60 * 60 * 1000;
+// 'mtimeMs:size' of a regular file, or null (missing / not a file).
+function credFileSig(file) {
+  try {
+    const st = fs.statSync(file);
+    return st.isFile() ? st.mtimeMs + ':' + st.size : null;
+  } catch (_) { return null; }
+}
+// A latch: { kind, sig, fileSig, code, at, until, streak }. kind 'file' = a
+// hard latch: sig = the watched file's fingerprint, held until it changes.
+// kind 'valid' (a file token not past its expiresAt) / 'keychain' (nothing to
+// watch): sig null, held until `until` or until the file (fileSig, as it was
+// then — absent for the Keychain) changes.
+function newLoginLatch(prev, sig, fileSig, code, now, kind) {
+  if (sig) return { kind: 'file', sig, fileSig: sig, code, at: now, until: null, streak: 1 };
+  const streak = prev && !prev.sig ? Math.min((prev.streak || 1) + 1, 16) : 1;
+  const wait = Math.min(LOGIN_LATCH_BASE_MS * Math.pow(2, streak - 1), LOGIN_LATCH_MAX_MS);
+  return { kind: kind === 'valid' ? 'valid' : 'keychain', sig: null, fileSig: fileSig || null, code, at: now, until: now + wait, streak };
+}
+function loginLatchHolds(l, curSig, now) {
+  if (!l) return false;
+  if (l.sig) return curSig === l.sig;
+  return curSig === l.fileSig && now < l.until;
+}
+// "401" / "403" from a fetchUrl error (its message is "HTTP <code>").
+function loginRejectCode(err) {
+  return err && (err.status === 403 || /HTTP 403/.test(err.message || '')) ? 403 : 401;
+}
+
+// The Claude meters' latch (null = not latched). metersLoginReleased: the
+// watched login just changed, so the next check may skip the background
+// trickle's wait (one request per credentials change).
+let metersLoginLatch = null;
+let metersLoginReleased = false;
+function claudeCredsSig() { return credFileSig(path.join(claudeDir(), '.credentials.json')); }
+function clearMetersLoginLatch() { metersLoginLatch = null; metersLoginReleased = false; }
+// Is the Claude usage check latched right now? Releases (and makes the next
+// check due) when the watched login changed.
+function metersLoginLatched(now) {
+  const l = metersLoginLatch;
+  if (!l) return false;
+  const cur = claudeCredsSig();
+  if (loginLatchHolds(l, cur, now)) return true;
+  if (l.sig || cur !== l.fileSig) {
+    metersLoginLatch = null;
+    metersLoginReleased = true;
+    credCache = { at: 0, cred: null, sig: null };
+    metersState.nextAttemptAt = 0;
+    console.log('[nightglass] account meters: the Claude Code login changed — checking again');
+  }
+  // A Keychain backoff that ran out keeps its latch (the next rejection
+  // doubles the wait); nextAttemptAt already points at its end.
+  return false;
+}
+function metersLoginRejectedMessage(l, now) {
+  const head = 'Claude rejected the saved Claude Code login (HTTP ' + (l && l.code === 403 ? 403 : 401) + ') — it has most likely expired. ' +
+    BRAND + ' never refreshes or writes credentials, ';
+  if (!l || l.sig) {
+    return head + 'so it won\'t keep asking: it checks again by itself as soon as Claude Code refreshes its login on this ' +
+      'machine — any Claude Code session that talks to Claude can do that (a session in a terminal always rewrites ' +
+      '~/.claude/.credentials.json; the desktop app may keep its own login). Recheck now tries at once.';
+  }
+  if (l.kind === 'valid') {
+    return 'Claude rejected the saved Claude Code login (HTTP ' + (l.code === 403 ? 403 : 401) + ') although it has not ' +
+      'expired yet — possibly a passing problem on Claude\'s side or a proxy. ' + BRAND + ' won\'t keep asking: next check ' +
+      retryInText(l.until - now) + ', then less often (up to hourly), and at once as soon as Claude Code refreshes its ' +
+      'login on this machine (any Claude Code session, terminal or desktop app). Recheck now tries at once.';
+  }
+  return head + 'and it can\'t see when the Keychain login changes, so it waits instead of asking again — next check ' +
+    retryInText(l.until - now) + ', then less often (up to hourly). Starting a Claude Code session refreshes the login; ' +
+    'Recheck now tries at once.';
+}
+
 function readOauthTokenAsync(cb) {
   cb = once(cb);
   // Keyed on the credentials file's change time + size too (2.7): after a
@@ -6810,7 +6901,9 @@ function readOauthTokenAsync(cb) {
   try {
     const raw = fs.readFileSync(path.join(claudeDir(), '.credentials.json'), 'utf8');
     const cred = parseCredentials(raw);
-    if (cred) return remember(cred);
+    // Where the token came from (2.7.5): a rejection latches on this file's
+    // fingerprint (see the login-rejection latch above).
+    if (cred) { cred.src = 'file'; cred.sig = sig; return remember(cred); }
   } catch (_) { /* no file — fall through */ }
 
   if (!IS_MAC) return remember(null);
@@ -6826,7 +6919,7 @@ function readOauthTokenAsync(cb) {
         if (fired) return;
         fired = true;
         const cred = !err && stdout ? parseCredentials(stdout) : null;
-        if (cred) return remember(cred);
+        if (cred) { cred.src = 'keychain'; cred.sig = null; cred.fileSig = sig; return remember(cred); }
         tryService(i + 1);
       }
     );
@@ -6903,6 +6996,10 @@ function parseMeterBucket(key, v) {
 function refreshAccountMeters(done, trigger) {
   if (!metersEnabled()) { metersState.status = 'off'; return done && done(metersState); }
   if (metersInFlight) return done && done(metersState);
+  // The saved login was rejected and has not changed since: asking again is a
+  // certain 401 that only uses up the account's limit (login-rejection latch).
+  if (metersLoginLatched(Date.now())) { metersState.status = 'expired'; return done && done(metersState); }
+  metersLoginReleased = false;
   metersInFlight = true; // guards the credential lookup too (Keychain dialogs)
   const schedule = (ms) => { metersState.nextAttemptAt = Date.now() + ms; };
   // Which Claude account this check is for (2.7): a switch while it runs
@@ -6924,8 +7021,8 @@ function refreshAccountMeters(done, trigger) {
   // NOTE: even if the stored expiresAt looks past, ATTEMPT the request — the
   // API is the source of truth for token validity. A local timestamp (odd
   // units, clock skew, refreshed-out-of-band tokens) must never brick the
-  // card; only a real 401/403 means expired.
-  const looksExpired = !!(cred.expiresAt && cred.expiresAt < Date.now());
+  // card; only a real 401/403 means expired (and latches until the login
+  // changes — see the login-rejection latch).
   fetchUrl(METERS_API_URL, {
     timeoutMs: 8000,
     headers: {
@@ -6974,18 +7071,30 @@ function refreshAccountMeters(done, trigger) {
       schedule(METERS_ERR_MS);
       metersState.status = /HTTP 401|HTTP 403/.test(err.message) ? 'expired' : 'error';
       noteMeterCheck(metersState.status === 'expired' ? 'login' : 'error', trigger, null);
-      if (metersState.status === 'expired') dropRolledMeterBuckets();
-      metersState.error = metersState.status === 'expired'
-        ? 'Claude rejected the login (' + err.message + ')' +
-          (looksExpired ? ' — the token file is stale. ' : ' — ') +
-          'Start a Claude Code CLI session on this machine (run `claude` in a terminal) to refresh ' +
-          '~/.claude/.credentials.json; the desktop app keeps its own login and may not update that file. ' +
-          BRAND + ' never writes credentials.'
-        : 'meters fetch failed: ' + err.message;
+      if (metersState.status === 'expired') {
+        dropRolledMeterBuckets();
+        // Latch: no further request until this login changes (or the user
+        // asks). A Keychain token has no file to watch — it backs off.
+        // A file token that is not past its saved expiresAt yet (a proxy,
+        // an auth incident, a one-off rejection) backs off instead of the
+        // hard latch, so it recovers without waiting for a refresh that
+        // Claude Code only does near expiry.
+        const now = Date.now();
+        const fromFile = cred.src === 'file';
+        const notExpired = cred.expiresAt != null && cred.expiresAt > now;
+        metersLoginLatch = newLoginLatch(metersLoginLatch, fromFile && !notExpired ? cred.sig : null,
+          fromFile ? cred.sig : cred.fileSig, loginRejectCode(err), now, fromFile ? 'valid' : 'keychain');
+        if (!metersLoginLatch.sig) metersState.nextAttemptAt = metersLoginLatch.until;
+        metersState.error = metersLoginRejectedMessage(metersLoginLatch, now);
+        persistMetersCache(); // a restart with the same stale file must not ask again
+      } else {
+        metersState.error = 'meters fetch failed: ' + err.message;
+      }
       console.warn('[nightglass] account meters: ' + metersState.error);
       return done && done(metersState);
     }
     meters429Streak = 0;
+    metersLoginLatch = null; // the login works
     noteMeterCheck('ok', trigger, null);
     schedule(METERS_OK_MS);
     let j = null;
@@ -7315,6 +7424,10 @@ function noFiveHourLimit(merged) {
 // endpoint) and a running OpenUsage tray (the companion Nightglass used to
 // launch; it polls the endpoint itself).
 let meterHints = { at: 0, statusLine: null, otherApps: [], checking: false };
+// When the last POST /api/meters/observe arrived (any session): a Nightglass
+// status line forwarded something, so it is the status line (2.7.5).
+let meterObsPostAt = 0;
+const METER_OBS_POST_HINT_MS = 24 * 3600 * 1000;
 function statusLineToolName(command) {
   if (typeof command !== 'string' || !command.trim() || command.includes('--statusline')) return null;
   const toks = command.trim().split(/\s+/).map((t) => t.replace(/^["']+|["']+$/g, ''));
@@ -7327,6 +7440,62 @@ function statusLineToolName(command) {
     .replace(CONTROL_CHARS, '').slice(0, 40);
   return name || null;
 }
+// The script a status-line command runs (`bash ~/.claude/statusline-command.sh`,
+// `node C:\\…\\line.js`, a bare `~/bin/line.sh`): the first token after env /
+// NAME=value assignments, runners and their flags. '' when there is none.
+function statusLineScriptToken(command) {
+  const toks = [];
+  const re = /"((?:[^"\\]|\\.)*)"|'([^']*)'|(\S+)/g;
+  let m;
+  while ((m = re.exec(String(command || ''))) && toks.length < 16) toks.push(m[1] != null ? m[1] : m[2] != null ? m[2] : m[3]);
+  let i = 0;
+  while (i < toks.length && (toks[i] === 'env' || /^[A-Za-z_][A-Za-z0-9_]*=/.test(toks[i]))) i++;
+  const runner = /^(node|deno|bun|python3?|py|sh|bash|zsh|dash|ksh|fish|pwsh|powershell)$/i;
+  const base = (t) => String(t).split(/[\\/]/).pop().replace(/\.exe$/i, '');
+  while (i < toks.length - 1 && (runner.test(base(toks[i])) || /^-{1,2}[A-Za-z][\w-]*$/.test(toks[i]))) i++;
+  return toks[i] || '';
+}
+// Does the status line's script forward to our own --statusline (a wrapper
+// that pipes Claude Code's stdin to `nightglass.exe --statusline` — or an older
+// `burnglass.exe` / `pulse.exe` — and then
+// prints something else)? Then it is not "another tool polling the endpoint".
+// READ-ONLY, only a regular file under the user's profile, ≤ 64 KB; the
+// content is matched here and never logged, stored or sent anywhere.
+const STATUSLINE_SCRIPT_MAX = 64 * 1024;
+// An exe-like mention only, never the word in prose: a path ending in the name
+// (…/nightglass.exe, ~/burnglass-linux), a bare name with a suffix (pulse.exe,
+// nightglass.cmd), or a bare name run with --statusline (on PATH). Every exe
+// base name we ever shipped counts (EXE_BASES: nightglass, burnglass, pulse).
+const OUR_EXE_NAMES = '(?:' + EXE_BASES.join('|') + ')';
+const OUR_EXE_IN_SCRIPT = new RegExp([
+  /[\\/]/.source + OUR_EXE_NAMES + /(?:-linux|-macos)?(?:\.exe|\.cmd|\.sh)?(?=$|[\s"';|&)])/.source,
+  /(?:^|[\s"'=(|])/.source + OUR_EXE_NAMES + /(?:-linux|-macos|\.exe|\.cmd|\.sh)(?=$|[\s"';|&)])/.source,
+  /(?:^|[\s"'=(|])/.source + OUR_EXE_NAMES + /["']?[ \t]+--statusline/.source,
+].join('|'), 'im');
+function statusLineForwardsToUs(command, opts) {
+  const o = opts || {};
+  const home = o.home || os.homedir();
+  const platform = o.platform || process.platform;
+  let t = statusLineScriptToken(command);
+  if (!t) return false;
+  if (isTildePath(t)) t = path.join(home, t.slice(1));
+  else if (platform === 'win32') {
+    const m = /^\/(?:cygdrive\/)?([a-zA-Z])(?:\/(.*))?$/.exec(t); // Git Bash spelling of C:\…
+    if (m) t = m[1].toUpperCase() + ':\\' + (m[2] || '').replace(/\//g, '\\');
+  }
+  if (!path.isAbsolute(t)) return false;
+  try {
+    const real = fs.realpathSync(t);
+    let homeReal = home;
+    try { homeReal = fs.realpathSync(home); } catch (_) {}
+    const rel = path.relative(homeReal, real);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false;
+    const st = fs.statSync(real);
+    if (!st.isFile() || st.size > STATUSLINE_SCRIPT_MAX) return false;
+    const text = fs.readFileSync(real, 'utf8');
+    return text.includes('--statusline') && OUR_EXE_IN_SCRIPT.test(text);
+  } catch (_) { return false; }
+}
 function refreshMeterHints() {
   const now = Date.now();
   if (meterHints.checking || now - meterHints.at < 5 * 60 * 1000) return;
@@ -7334,7 +7503,11 @@ function refreshMeterHints() {
   let statusLine = null;
   try {
     const j = JSON.parse(fs.readFileSync(path.join(claudeDir(), 'settings.json'), 'utf8'));
-    if (j && j.statusLine && typeof j.statusLine === 'object') statusLine = statusLineToolName(j.statusLine.command);
+    if (j && j.statusLine && typeof j.statusLine === 'object') {
+      statusLine = statusLineToolName(j.statusLine.command);
+      // A wrapper script around our own --statusline is not a culprit.
+      if (statusLine && statusLineForwardsToUs(j.statusLine.command)) statusLine = null;
+    }
   } catch (_) { /* no settings — nothing to say */ }
   const done = (apps) => { meterHints = { at: Date.now(), statusLine, otherApps: apps, checking: false }; };
   if (process.platform === 'win32') {
@@ -7353,7 +7526,10 @@ function meterHintsForPayload() {
   if (!limited) return null;
   refreshMeterHints(); // async; the next payload carries the result
   if (!meterHints.at) return null;
-  return { statusLine: meterHints.statusLine, otherApps: meterHints.otherApps, checkedAt: meterHints.at };
+  // Readings arrived from a Nightglass status line in the last day: whatever
+  // the command looks like, it is ours — never named as another poller.
+  const ours = meterObsPostAt && Date.now() - meterObsPostAt < METER_OBS_POST_HINT_MS;
+  return { statusLine: ours ? null : meterHints.statusLine, otherApps: meterHints.otherApps, checkedAt: meterHints.at };
 }
 
 // "in ~Nm" / "now" for a 429 retry. The payload builders re-render the
@@ -7425,7 +7601,9 @@ function persistMetersCache(unowned) {
   const now = Date.now();
   const throttled = metersState.status === 'rate-limited' && metersState.nextAttemptAt > now;
   const good = metersState.lastGoodAt != null;
-  if (!good && !throttled) { // e.g. a cleared backoff with no reading yet: nothing to carry over
+  const ml = metersLoginLatch;
+  const latched = !!ml && (ml.sig ? true : ml.until > now);
+  if (!good && !throttled && !latched) { // e.g. a cleared backoff with no reading yet: nothing to carry over
     try { fs.unlinkSync(f); } catch (_) {}
     return;
   }
@@ -7435,6 +7613,23 @@ function persistMetersCache(unowned) {
     buckets: good ? (metersState.buckets || []).map((b) => ({ key: b.key, label: b.label, pct: b.pct, resetsAt: b.resetsAt })) : [],
   };
   if (throttled) { snap.nextAttemptAt = metersState.nextAttemptAt; snap.streak = meters429Streak; }
+  // Additive (2.7.5): the login-rejection latch — the rejected credentials
+  // file's mtime + size (never its content), or a Keychain backoff's end. A
+  // restart with the SAME file stays quiet; one after a refresh asks again.
+  if (latched) {
+    if (ml.sig) {
+      const [mt, sz] = ml.sig.split(':');
+      snap.expiredCreds = { mtime: Number(mt), size: Number(sz), code: ml.code };
+    } else {
+      snap.expiredCreds = { until: ml.until, streak: ml.streak, code: ml.code, kind: ml.kind };
+      // A backoff on a file token: which file it was, so a restart after a
+      // refresh asks at once.
+      if (ml.fileSig) {
+        const [mt, sz] = ml.fileSig.split(':');
+        snap.expiredCreds.mtime = Number(mt); snap.expiredCreds.size = Number(sz);
+      }
+    }
+  }
   // The good fetch's "no 5-hour window" verdict (a verified Ultra account):
   // a restart can't re-derive it, the restore drops rolled rows.
   if (good && metersState.noFiveHour) snap.noFiveHour = true;
@@ -7567,7 +7762,31 @@ function restoreMetersCache() {
     meters429Streak = Number.isInteger(j.streak) && j.streak > 0 ? Math.min(j.streak, 16) : 1;
   }
   const throttled = hasBackoff && na > now;
-  if (!buckets && !throttled) return;
+
+  // The login-rejection latch (additive, 2.7.5): still held only while the
+  // credentials file is the one that was rejected (a Keychain backoff: until
+  // its end). A refreshed file means "ask again" — nothing is restored for it.
+  let latch = null, credsMoved = false;
+  const ec = j.expiredCreds;
+  if (ec && typeof ec === 'object' && !Array.isArray(ec)) {
+    const code = ec.code === 403 ? 403 : 401;
+    const sig = typeof ec.mtime === 'number' && isFinite(ec.mtime) && ec.mtime > 0 && Number.isInteger(ec.size) && ec.size >= 0
+      ? ec.mtime + ':' + ec.size : null;
+    const cur = claudeCredsSig();
+    if (ec.until == null) { // the hard latch: held while the rejected file is unchanged
+      if (sig && cur === sig) latch = { kind: 'file', sig, fileSig: sig, code, at: now, until: null, streak: 1 };
+      else if (sig) credsMoved = true;
+    } else if (typeof ec.until === 'number' && isFinite(ec.until) && ec.until > now) { // a backoff
+      if (sig && cur !== sig) credsMoved = true;
+      else {
+        const streak = Number.isInteger(ec.streak) && ec.streak > 0 ? Math.min(ec.streak, 16) : 1;
+        latch = { kind: ec.kind === 'keychain' || !sig ? 'keychain' : 'valid', sig: null, fileSig: sig || cur, code, at: now,
+          until: Math.min(ec.until, now + LOGIN_LATCH_MAX_MS), streak };
+      }
+    }
+  }
+  if (credsMoved) console.log('[nightglass] account meters: the Claude Code login changed since it was rejected — checking again');
+  if (!buckets && !throttled && !latch) return;
 
   if (buckets) {
     metersState.buckets = buckets;
@@ -7585,6 +7804,11 @@ function restoreMetersCache() {
     metersState.nextAttemptAt = at;
     metersState.status = 'rate-limited';
     metersState.error = metersRateLimitMessage(at - now);
+  } else if (latch) {
+    metersLoginLatch = latch;
+    metersState.status = 'expired';
+    metersState.error = metersLoginRejectedMessage(latch, now);
+    metersState.nextAttemptAt = latch.sig ? 0 : latch.until;
   }
   const parts = [];
   if (buckets) {
@@ -7592,6 +7816,9 @@ function restoreMetersCache() {
       (rolled ? ` (${rolled} rolled-over window(s) dropped)` : ''));
   }
   if (throttled) parts.push('still rate-limited — next check in ~' + Math.max(1, Math.round((metersState.nextAttemptAt - now) / 60000)) + 'm');
+  else if (latch) parts.push(latch.sig ? 'the saved login is still the rejected one — waiting for Claude Code to refresh it'
+    : 'the ' + (latch.kind === 'valid' ? 'saved' : 'Keychain') + ' login was rejected — next check in ~' +
+      Math.max(1, Math.round((latch.until - now) / 60000)) + 'm');
   else if (metersState.nextAttemptAt > now) parts.push('next check in ~' + Math.max(1, Math.round((metersState.nextAttemptAt - now) / 1000)) + 's');
   console.log('[nightglass] account meters: ' + parts.join('; '));
 }
@@ -8072,6 +8299,7 @@ function pollClaudeAccount(force) {
 function onClaudeAccountSwitched(prev, next, now) {
   summaryMemo.at = 0;
   credCache = { at: 0, cred: null, sig: null };
+  clearMetersLoginLatch(); // another login: its own first check decides
   if (prev && accountsState.accounts[prev]) {
     const r = accountsState.accounts[prev];
     if (metersState.status === 'rate-limited' && metersState.nextAttemptAt > now) {
@@ -8416,11 +8644,45 @@ function codexUsageEnabled() {
   return readConfig().codexAccountUsage === true;
 }
 
+// The login-rejection latches of the two chatgpt.com calls (see the latch
+// above readOauthTokenAsync): after a 401/403 that call does not ask again
+// until ~/.codex/auth.json changes (Codex refreshed or replaced its login) or
+// the user rechecks / re-enables the meters. ONE LATCH PER CALL: a rejection
+// from wham/usage must not silence a wham/profiles/me that still answers (and
+// a success of one must not release the other's latch). In memory only.
+const codexLoginLatches = { usage: null, limits: null };
+function codexAuthSig() { return credFileSig(path.join(codexDir(), 'auth.json')); }
+function clearCodexLoginLatches() { codexLoginLatches.usage = null; codexLoginLatches.limits = null; }
+function codexLoginLatched(which, now) {
+  const l = codexLoginLatches[which];
+  if (!l) return false;
+  if (loginLatchHolds(l, codexAuthSig(), now)) return true;
+  codexLoginLatches[which] = null;
+  (which === 'usage' ? codexUsageState : codexLimitsState).nextAttemptAt = 0;
+  console.log('[nightglass] codex ' + (which === 'usage' ? 'account usage' : 'plan limits') + ': the Codex login changed — checking again');
+  return false;
+}
+function codexLoginRejectedMessage(code) {
+  return 'ChatGPT rejected the Codex login (HTTP ' + (code === 403 ? 403 : 401) + ') — run `codex` in a terminal once to ' +
+    'refresh ~/.codex/auth.json. ' + BRAND + ' never writes credentials, so it won\'t keep asking: it checks again by itself ' +
+    'as soon as that file changes.';
+}
+function latchCodexLogin(which, sig, err) {
+  if (!sig) return; // nothing to watch (the file vanished mid-call): the plain error wait applies
+  codexLoginLatches[which] = newLoginLatch(null, sig, sig, loginRejectCode(err), Date.now(), 'file');
+}
+
 function refreshCodexUsage(done) {
   if (!codexUsageEnabled()) { codexUsageState.status = 'off'; return done && done(codexUsageState); }
   if (codexUsageInFlight) return done && done(codexUsageState);
+  if (codexLoginLatched('usage', Date.now())) {
+    codexUsageState.status = 'expired';
+    codexUsageState.error = codexLoginRejectedMessage(codexLoginLatches.usage.code);
+    return done && done(codexUsageState);
+  }
   codexUsageInFlight = true;
   const schedule = (ms) => { codexUsageState.nextAttemptAt = Date.now() + ms; };
+  const authSig = codexAuthSig();
   const auth = readCodexAuth();
   if (!auth) {
     codexUsageInFlight = false;
@@ -8464,14 +8726,15 @@ function refreshCodexUsage(done) {
       }
       schedule(CODEX_USAGE_ERR_MS);
       codexUsageState.status = /HTTP 401|HTTP 403/.test(err.message) ? 'expired' : 'error';
+      if (codexUsageState.status === 'expired') latchCodexLogin('usage', authSig, err);
       codexUsageState.error = codexUsageState.status === 'expired'
-        ? 'ChatGPT rejected the Codex login (' + err.message + ') — run `codex` in a terminal once to ' +
-          'refresh ~/.codex/auth.json. ' + BRAND + ' never writes credentials.'
+        ? codexLoginRejectedMessage(loginRejectCode(err))
         : 'codex usage fetch failed: ' + err.message;
       console.warn('[nightglass] codex account usage: ' + codexUsageState.error);
       return done && done(codexUsageState);
     }
     codexUsage429Streak = 0;
+    codexLoginLatches.usage = null; // the login works (for this call)
     schedule(CODEX_USAGE_OK_MS);
     let j = null;
     try { j = JSON.parse(body); } catch (_) {}
@@ -8587,8 +8850,14 @@ function refreshCodexLimits(done) {
   if (!codexUsageEnabled()) { codexLimitsState.status = 'off'; return done && done(codexLimitsState); }
   if (!CODEX_LIMITS_API_URL) { codexLimitsState.status = 'skipped'; return done && done(codexLimitsState); }
   if (codexLimitsInFlight) return done && done(codexLimitsState);
+  if (codexLoginLatched('limits', Date.now())) {
+    codexLimitsState.status = 'expired';
+    codexLimitsState.error = 'codex plan limits: waiting for a fresh Codex login (HTTP ' + codexLoginLatches.limits.code + ')';
+    return done && done(codexLimitsState);
+  }
   codexLimitsInFlight = true;
   const schedule = (ms) => { codexLimitsState.nextAttemptAt = Date.now() + ms; };
+  const authSig = codexAuthSig();
   const auth = readCodexAuth();
   if (!auth) {
     codexLimitsInFlight = false;
@@ -8629,11 +8898,13 @@ function refreshCodexLimits(done) {
       }
       schedule(CODEX_LIMITS_ERR_MS);
       codexLimitsState.status = /HTTP 401|HTTP 403/.test(err.message) ? 'expired' : 'error';
+      if (codexLimitsState.status === 'expired') latchCodexLogin('limits', authSig, err);
       codexLimitsState.error = 'codex plan limits fetch failed: ' + err.message;
       console.warn('[nightglass] ' + codexLimitsState.error);
       return done && done(codexLimitsState);
     }
     codexLimits429Streak = 0;
+    codexLoginLatches.limits = null; // the login works (for this call)
     let j = null;
     try { j = JSON.parse(body); } catch (_) {}
     const reading = normalizeCodexLimits(j);
@@ -8657,7 +8928,7 @@ function refreshCodexLimits(done) {
 // hand the last good reading to the payload merge; null while off.
 function codexLimitsForPayload(background) {
   if (!codexLimitsOwner || !codexUsageEnabled() || !CODEX_LIMITS_API_URL) return null;
-  const due = Date.now() >= (codexLimitsState.nextAttemptAt || 0);
+  const due = !codexLoginLatched('limits', Date.now()) && Date.now() >= (codexLimitsState.nextAttemptAt || 0);
   const bgOk = !background || (Date.now() - (codexLimitsState.fetchedAt || 0) >= BACKGROUND_METERS_MS);
   if (due && bgOk) refreshCodexLimits(); // async; the next poll picks it up
   return codexLimitsState.reading;
@@ -8690,7 +8961,7 @@ function resetCodexLimits(clear) {
 // only pokes chatgpt.com when the token totals are already stale.
 function codexUsageForPayload(background) {
   if (!codexUsageEnabled()) return { enabled: false };
-  const due = Date.now() >= (codexUsageState.nextAttemptAt || 0);
+  const due = !codexLoginLatched('usage', Date.now()) && Date.now() >= (codexUsageState.nextAttemptAt || 0);
   const bgOk = !background || (Date.now() - (codexUsageState.fetchedAt || 0) >= BACKGROUND_METERS_MS);
   if (due && bgOk) {
     refreshCodexUsage(); // async; next poll picks it up
@@ -10952,10 +11223,13 @@ function projectedLeftAtReset(b) {
 
 function metersForPayload(background) {
   if (!metersEnabled()) return { enabled: false };
-  const due = Date.now() >= (metersState.nextAttemptAt || 0);
+  // A rejected login that has not changed: no request at all (an fs.stat
+  // here notices a refreshed login and makes the check due at once).
+  const latched = metersLoginLatched(Date.now());
+  const due = !latched && Date.now() >= (metersState.nextAttemptAt || 0);
   const trayOn = trayDesired !== null ? trayDesired : readConfig().tray === true;
   const bgWindow = trayOn ? TRAY_METERS_MS : BACKGROUND_METERS_MS;
-  const bgOk = !background || (Date.now() - (metersState.fetchedAt || 0) >= bgWindow);
+  const bgOk = !background || metersLoginReleased || (Date.now() - (metersState.fetchedAt || 0) >= bgWindow);
   // Claude Code's status line keeps the windows the account has (5-hour and
   // weekly, or weekly alone without a 5-hour limit) live: while its readings
   // are fresh, ask the endpoint only every METERS_OBS_MS.
@@ -10995,7 +11269,9 @@ function metersForPayload(background) {
     hints: meterHintsForPayload(),
     error: metersState.status === 'rate-limited'
       ? metersRateLimitMessage((metersState.nextAttemptAt || 0) - now)
-      : metersState.error,
+      : metersState.status === 'expired' && metersLoginLatch
+        ? metersLoginRejectedMessage(metersLoginLatch, now)
+        : metersState.error,
   };
 }
 
@@ -13421,6 +13697,8 @@ function startServer(port, host, opts) {
         // gain the ChatGPT call until the user re-toggles here.
         writeConfig({ accountMeters: on, codexAccountUsage: on });
         console.log('[nightglass] account meters ' + (on ? 'enabled' : 'disabled') + ' from the dashboard');
+        clearMetersLoginLatch(); // off, or a deliberate fresh start
+        clearCodexLoginLatches();
         if (!on) {
           metersState.status = 'off';
           metersState.buckets = [];
@@ -13474,6 +13752,8 @@ function startServer(port, host, opts) {
         credCache = { at: 0, cred: null };
         meters429Streak = 0;
         metersState.nextAttemptAt = 0;
+        clearMetersLoginLatch(); // the user asked: one deliberate attempt
+        clearCodexLoginLatches();
         clearClaudeAccountBackoff();
         // Forced: the saved backoff (restored across a restart or live) is
         // cleared too, so a restart after this doesn't resurrect it.
@@ -13497,6 +13777,9 @@ function startServer(port, host, opts) {
         readJsonBody(req, 4096, (err, body) => {
           let accepted = 0;
           pollClaudeAccount(false);
+          // A Nightglass status line is in use (any session, any reading): the
+          // rate-limit hints never blame "another" status line then.
+          if (!err && body && typeof body === 'object' && !Array.isArray(body)) meterObsPostAt = Date.now();
           if (!err && body && typeof body === 'object' && metersEnabled() && !meterObsFromOldLogin(body, Date.now())) {
             const now = Date.now();
             // Additive optional {sid, api}: new reading vs redraw (see the
@@ -15813,7 +16096,7 @@ module.exports = {
   psQuote, trayScript, summarizeTrayOutput, integrationTargetExists, sameEntry, discordClaudeArt, DISCORD_DEFAULT_CLAUDE_ART,
   discordProviderArt, discordAntigravityArt, DISCORD_DEFAULT_CODEX_ART, DISCORD_DEFAULT_ANTIGRAVITY_ART,
   parseFile, parseEffortArgs, parseEffortStdout, mergeModes, annotateModes, discordIpcCandidates,
-  fmtMoney, parseEcbXml, currencyInfo, usableCurrency, statusLineToolName,
+  fmtMoney, parseEcbXml, currencyInfo, usableCurrency, statusLineToolName, statusLineScriptToken, statusLineForwardsToUs, newLoginLatch, loginLatchHolds,
   sqliteOpen, sqliteTable, pbFields, parseAntigravityFile, antigravityModel,
   readConfiguredUltracode, readConfiguredEffort, readModes, formatStatusline, statuslineObservations,
   parseCodexFile, mergeCodexRate, codexMetersFromSnapshot, codexLimitFamily, normalizeCodexLimits,

@@ -174,7 +174,7 @@ export function ConnectClaude({ expired, checking, onRecheck, err }) {
         <b className="ls-t">{expired ? 'Reconnect Claude to refresh official limits' : 'Connect Claude to see official limits'}</b>
         <p className="hint">
           {expired
-            ? <>Your saved Claude Code login looks stale. Start any Claude Code session (desktop, IDE or <code>claude</code> in a terminal) to refresh it. </>
+            ? <>Your saved Claude Code login looks stale. Start any Claude Code session (desktop, IDE or <code>claude</code> in a terminal) to refresh it; {BRAND} checks again by itself once it changes and doesn’t keep asking meanwhile. </>
             : <>No Claude Code login found. Sign in to Claude Code — desktop, IDE or <code>claude</code> in a terminal. </>}
           {BRAND} only reads the saved login; it never writes credentials.
         </p>
@@ -347,6 +347,11 @@ export function MeterChecks({ meters, statuslineCmd, hasStatusline, viewOnly }) 
   const part = obs && !obs.fresh && Array.isArray(obs.freshKeys) && obs.freshKeys.length
     ? liveWindows(obs, meters.noFiveHour) : null;
   const partWeekly = !!part && part.label === 'Weekly';
+  // No status-line reading has arrived at all: a common reason is that the
+  // sessions run in the Claude desktop app, which never runs a status line.
+  const noTerminal = !obs
+    ? <> Claude Code sends these readings to status lines only in terminal sessions — the Claude desktop app’s Code tab doesn’t run status lines.</>
+    : null;
   return (
     <div className="lim-why">
       <Btn size="sm" variant="ghost" iconRight={open ? 'up' : 'down'} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
@@ -374,11 +379,11 @@ export function MeterChecks({ meters, statuslineCmd, hasStatusline, viewOnly }) 
           {obs && obs.fresh ? (
             <p>{Live} {live.plural ? 'stay' : 'stays'} current anyway: Claude Code hands its status line {live.plural ? 'those numbers' : 'that number'} with every reply, and {BRAND}’s status line passes {live.plural ? 'them' : 'it'} on.</p>
           ) : !hasStatusline && !viewOnly ? ( // a setup command to run: not on a view-only phone
-            <p>Tip: on a Pro, Max or Ultra plan, make {BRAND} Claude Code’s status line and {live.phrase} {live.plural ? 'update' : 'updates'} from Claude Code itself, without asking Anthropic.{statuslineCmd ? <> Run <code>{statuslineCmd}</code> for the snippet.</> : null} Claude Code passes these readings to its status line only on claude.ai Pro, Max and Ultra plans, and only after a session’s first reply.</p>
+            <p>Tip: on a Pro, Max or Ultra plan, make {BRAND} Claude Code’s status line and {live.phrase} {live.plural ? 'update' : 'updates'} from Claude Code itself, without asking Anthropic.{statuslineCmd ? <> Run <code>{statuslineCmd}</code> for the snippet.</> : null} Claude Code passes these readings to its status line only on claude.ai Pro, Max and Ultra plans, and only after a session’s first reply.{noTerminal}</p>
           ) : hasStatusline && part ? (
             <p>{BRAND} is Claude Code’s status line, but only {part.phrase} from it is current: no {partWeekly ? '5-hour' : 'weekly'} reading has come in the last 10 minutes. Claude Code leaves a window out once it resets, until the session’s next reply{partWeekly ? ', and an account with no 5-hour limit never sends one' : ''}, so the usage check keeps its normal pace.</p>
           ) : hasStatusline ? (
-            <p>{BRAND} is Claude Code’s status line, but no reading has come from it in the last 10 minutes. Claude Code sends them only while a session is in use on a claude.ai Pro, Max or Ultra plan, after the session’s first reply; until then the meters rely on the usage check.</p>
+            <p>{BRAND} is Claude Code’s status line, but no reading has come from it in the last 10 minutes. Claude Code sends them only while a session is in use on a claude.ai Pro, Max or Ultra plan, after the session’s first reply; until then the meters rely on the usage check.{noTerminal}</p>
           ) : null}
           {c.recent && c.recent.length ? (
             <ul className="lw-list" aria-label="Recent usage checks">

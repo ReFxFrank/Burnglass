@@ -1,6 +1,6 @@
 #!/bin/bash
 # Anthropic rate-limits its usage endpoint per ACCOUNT (Claude Code, status-line
-# tools and widgets share it), so Burnglass:
+# tools and widgets share it), so Nightglass:
 #   - keeps a journal of its own usage checks (result, Retry-After, trigger,
 #     rate-limit headers) in payload.meters.checks;
 #   - takes Claude Code's 5-hour / weekly readings from the status line's stdin
@@ -8,7 +8,9 @@
 #     meters live, merge by maximum within a window (an idle session can't
 #     lower them, an older window is ignored), survive a 429 backoff, and while
 #     fresh stretch the endpoint cadence to METERS_OBS_MS;
-#   - after a 429, hints at other pollers (a non-Burnglass status line).
+#   - after a 429, hints at other pollers (a non-Nightglass status line) — but
+#     never at a status line that forwarded readings to Nightglass in the last
+#     day, nor at a wrapper script that pipes to our own --statusline.
 # Owns ports 4951 (mock Anthropic) + 4952 (server).
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -24,7 +26,7 @@ CL=$TMP/claude; PH=$TMP/home
 mkdir -p "$CL/projects/demo" "$PH"
 echo '{"accountMeters": true}' > "$PH/config.json"
 echo '{"claudeAiOauth":{"accessToken":"sk-test-oauth-token","expiresAt":9999999999999}}' > "$CL/.credentials.json"
-# A status-line tool that is not Burnglass (the hint names it after a 429).
+# A status-line tool that is not Nightglass (the hint names it after a 429).
 echo '{"statusLine":{"type":"command","command":"SECRET_TOKEN=abc npx -y ccstatusline@latest"}}' > "$CL/settings.json"
 
 node "$ROOT/test/mocks/mock-meters.js" $MOCKP >/dev/null 2>&1 & MOCK=$!
@@ -84,8 +86,10 @@ ok "$([ "$(jv e 'm.checks.limitHeaders.headers["retry-after"]')" = 600 ] && echo
 statusline "{\"rate_limits\":{\"five_hour\":{\"used_percentage\":45,\"resets_at\":$R5}}}" >/dev/null
 sleep 0.3; sum e2
 ok "$([ "$(jv e2 'B("five_hour").pct')" = 45 ] && [ "$(jv e2 'm.status')" = rate-limited ] && echo 1)" "E: during the backoff the 5-hour meter still moves (45)"
-sleep 0.5; sum e3
-ok "$([ "$(jv e3 'm.hints&&m.hints.statusLine')" = ccstatusline ] && echo 1)" "E: after a 429 the hints name the other status line (got $(jv e3 'm.hints'))"
+for _ in $(seq 1 25); do sleep 0.2; sum e3; [ "$(jv e3 'm.hints ? 1 : 0')" = 1 ] && break; done
+# settings.json names ccstatusline, but THIS server got readings from a
+# Nightglass --statusline (B-E): that is the status line in use — not blamed.
+ok "$([ "$(jv e3 'm.hints ? m.hints.statusLine : "no hints"')" = null ] && echo 1)" "E: after a 429, a status line that forwarded readings to Nightglass is not blamed (got $(jv e3 'm.hints'))"
 ok "$(grep -q 'SECRET_TOKEN\|abc npx' "$TMP/e3.json" && echo 0 || echo 1)" "E: the status-line command itself (and its env values) never reach the payload"
 curl -s "http://127.0.0.1:$MOCKP/mode?m=ok" >/dev/null
 
@@ -117,6 +121,75 @@ curl -s -X POST -H 'X-Pulse: 1' "http://127.0.0.1:$PORT/api/meters/recheck" >/de
 sum i3
 ok "$([ "$(jv i3 'B("five_hour").pct')" = 0.9 ] && [ "$(jv i3 'B("five_hour").source||null')" = null ] && echo 1)" "I: a fetch newer than every reading is authoritative (endpoint 0.9; got $(jv i3 'B("five_hour").pct'))"
 kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null; SRV=""
+
+# ---- J: which status line gets blamed after a 429 ------------------------------------
+# A fake profile (HOME + USERPROFILE): the status-line script lives under it,
+# as ~/.claude/<script> does for real. Containment: nothing below may resolve
+# os.homedir() to the developer's real profile.
+PROF=$TMP/profile; mkdir -p "$PROF/.claude"
+PROFW=$PROF; command -v cygpath >/dev/null 2>&1 && PROFW=$(cygpath -w "$PROF")
+GOT=$(HOME=$PROF USERPROFILE=$PROFW node -p "require('path').resolve(require('os').homedir())")
+WANT=$(node -p "require('path').resolve(process.argv[1])" "$PROF")
+if [ "$GOT" != "$WANT" ]; then echo "FAIL  J: os.homedir() is not the fake profile ($GOT) — refusing to run"; exit 1; fi
+# The owner's real shape: a wrapper that pipes stdin to our --statusline, then formats on its own.
+cat > "$PROF/.claude/statusline-command.sh" <<'SH'
+#!/bin/bash
+input=$(cat)
+echo "$input" | "/c/Users/you/AppData/Local/Programs/Pulse/pulse.exe" --statusline >/dev/null 2>&1
+echo "$input" | jq -r '.model.display_name'
+SH
+# A plain script that polls the usage endpoint itself (never executed here).
+cat > "$PROF/.claude/usage-line.sh" <<'SH'
+#!/bin/bash
+curl -s -H "Authorization: Bearer $(jq -r .claudeAiOauth.accessToken ~/.claude/.credentials.json)" https://api.anthropic.com/api/oauth/usage | jq -r .five_hour.utilization
+SH
+jstart() { # $1 = statusLine command
+  node -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({ statusLine: { type: "command", command: process.argv[2] } }))' "$CL/settings.json" "$1"
+  HOME=$PROF USERPROFILE=$PROFW CLAUDE_DIR=$CL CODEX_DIR=$TMP/nc PULSE_HOME=$PH PULSE_METERS_API=http://127.0.0.1:$MOCKP/usage \
+    PULSE_METERS_CACHE_MS=2000 PULSE_SUMMARY_MEMO_MS=0 PULSE_NO_TRAY_SPAWN=1 PULSE_NO_STRIP_SPAWN=1 \
+    node "$ROOT/server.js" --port $PORT --no-update-check >"$TMP/srv-j$2.log" 2>&1 & SRV=$!
+  for _ in $(seq 1 40); do curl -s -o /dev/null "http://127.0.0.1:$PORT/api/health" && break; sleep 0.1; done
+  curl -s "http://127.0.0.1:$MOCKP/mode?m=429&retry=600" >/dev/null
+  curl -s -X POST -H 'X-Pulse: 1' "http://127.0.0.1:$PORT/api/meters/recheck" >/dev/null
+  for _ in $(seq 1 25); do sleep 0.2; sum "j$2"; [ "$(jv "j$2" 'm.hints ? 1 : 0')" = 1 ] && break; done
+}
+jstop() { kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null; SRV=""; curl -s "http://127.0.0.1:$MOCKP/mode?m=ok" >/dev/null; }
+rm -f "$PH/meters-cache.json"
+jstart 'bash ~/.claude/statusline-command.sh' 1
+ok "$([ "$(jv j1 'm.status')" = rate-limited ] && [ "$(jv j1 'm.hints ? m.hints.statusLine : "no hints"')" = null ] && echo 1)" "J: a wrapper script that forwards to our --statusline is not blamed (got $(jv j1 'm.hints'))"
+jstop
+rm -f "$PH/meters-cache.json"
+jstart 'bash ~/.claude/usage-line.sh' 2
+ok "$([ "$(jv j2 'm.hints ? m.hints.statusLine : "no hints"')" = usage-line ] && echo 1)" "J: a plain script that polls the endpoint itself is still named (got $(jv j2 'm.hints'))"
+ok "$(grep -q 'api.anthropic.com\|jq -r' "$TMP/j2.json" "$TMP/srv-j2.log" && echo 0 || echo 1)" "J: the script's content never reaches the payload or the log"
+R=$(curl -s -X POST -H 'X-Pulse: 1' -H 'Content-Type: application/json' -d '{"sid":"0123456789abcdef","api":5}' "http://127.0.0.1:$PORT/api/meters/observe")
+sum j3
+ok "$([ "$(jv j3 'm.hints ? m.hints.statusLine : "no hints"')" = null ] && echo 1)" "J: ...but not once a Nightglass status line has posted to /api/meters/observe (any session; got $(jv j3 'm.hints'))"
+jstop
+rm -f "$PH/meters-cache.json"
+echo '{"statusLine":{"type":"command","command":"SECRET_TOKEN=abc npx -y ccstatusline@latest"}}' > "$CL/settings.json"
+# Unit checks of the script reader (fake profile via opts.home).
+mkdir -p "$TMP/outside"; cp "$PROF/.claude/statusline-command.sh" "$TMP/outside/fw.sh"
+printf '#!/bin/sh\n# --statusline is mentioned, but nothing runs Nightglass\nccusage statusline\n' > "$PROF/.claude/mention.sh"
+node -e 'process.stdout.write("x".repeat(70 * 1024) + "\npulse.exe --statusline\n")' > "$PROF/.claude/big.sh"
+printf 'cat | burnglass-linux --statusline > /dev/null\n' > "$PROF/.claude/fw-linux.sh"
+printf 'cat | nightglass-linux --statusline > /dev/null\n' > "$PROF/.claude/fw-ng.sh"
+printf 'cat | "C:/Users/you/AppData/Local/Programs/Pulse/pulse.exe" --statusline\n' > "$PROF/.claude/fw-pulse.sh"
+node -e '
+const S = require(process.argv[1] + "/server.js"); const prof = process.argv[2], out = process.argv[3]; let bad = 0;
+const t = (cmd, want, label) => { const got = S.statusLineForwardsToUs(cmd, { home: prof }); const p = got === want; if (!p) bad = 1; console.log((p ? "PASS" : "FAIL") + "  J: " + label + " -> " + got); };
+t("bash ~/.claude/statusline-command.sh", true, "the forwarder (bash ~/…)");
+t("~/.claude/fw-linux.sh", true, "a bare script path that pipes to burnglass-linux");
+t("~/.claude/fw-ng.sh", true, "a bare script path that pipes to nightglass-linux");
+t("~/.claude/fw-pulse.sh", true, "a script that pipes to an old pulse.exe");
+t("bash " + JSON.stringify(require("path").join(prof, ".claude", "statusline-command.sh")), true, "the forwarder by absolute path");
+t("bash ~/.claude/usage-line.sh", false, "a script that curls the endpoint");
+t("bash ~/.claude/mention.sh", false, "a script that only mentions --statusline");
+t("bash ~/.claude/big.sh", false, "a script over 64 KB is not read");
+t("bash " + JSON.stringify(require("path").join(out, "fw.sh")), false, "a script outside the profile is not read");
+t("bash ~/.claude/missing.sh", false, "a missing script");
+t("npx -y ccstatusline@latest", false, "a package runner");
+process.exit(bad);' "$ROOT" "$PROF" "$TMP/outside" || FAIL=1
 
 # ---- G: the status line never hangs without a server --------------------------------
 T0=$(date +%s%N)

@@ -108,7 +108,11 @@ analytics, no telemetry and no phone-home.
   export, and sent **only** to its own provider's endpoint.
 - Burnglass never mints or refreshes a token; it uses the login those tools already saved.
 - The saved meter reading (`~/.burnglass/meters-cache.json`) holds percentages and reset
-  times only, never a token. Turning meters off deletes it.
+  times only, never a token (after a rejected login also the credentials file's change
+  time and size, never its content). Turning meters off deletes it.
+- After a 429, the dashboard's **Why?** may read the script your Claude Code status line
+  runs (only a file under your profile, at most 64 KB) to see whether it hands off to
+  Burnglass's `--statusline`. Read-only; the content is never logged, stored or sent.
 - `~/.burnglass/accounts.json` (several Claude accounts) holds an opaque account id, the
   display fields above, your labels, when each account was signed in, and each account's
   last percentages. Never a token, nothing derived from one, never a raw email or account

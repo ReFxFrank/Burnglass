@@ -97,10 +97,12 @@ start() {
   # The other agents' folders point at empty temp dirs too: unset, a standalone
   # run reads this machine's real Gemini / Continue / Cline / Roo logs on every
   # (unmemoized) summary — never written, but slow and not this suite's data.
-  PULSE_HOME=$PH BURNGLASS_HOME=$PH CLAUDE_DIR=$CL CODEX_DIR=$TMP/nocodex \
+  PULSE_HOME=$PH BURNGLASS_HOME=$PH CLAUDE_DIR=$CL CODEX_DIR=${CXD:-$TMP/nocodex} \
+  PULSE_CODEX_USAGE_API=http://127.0.0.1:$MOCKP/wham/profiles/me PULSE_CODEX_LIMITS_API=http://127.0.0.1:$MOCKP/wham/usage \
   GEMINI_DIR=$TMP/noagent/gemini ANTIGRAVITY_DIR=$TMP/noagent/antigravity CONTINUE_DIR=$TMP/noagent/continue \
   CLINE_DIR=$TMP/noagent/cline ROO_DIR=$TMP/noagent/roo \
-  PULSE_METERS_API=http://127.0.0.1:$MOCKP/usage PULSE_METERS_CACHE_MS=$CADENCE \
+  PULSE_METERS_API=http://127.0.0.1:$MOCKP/usage PULSE_METERS_CACHE_MS=${CAD:-$CADENCE} \
+  PULSE_CODEX_USAGE_CACHE_MS=${CXCAD:-} PULSE_CODEX_LIMITS_CACHE_MS=${CXCAD:-} \
   PULSE_SUMMARY_MEMO_MS=0 PULSE_METER_PROJ_MIN_MS=1 \
   node "$ROOT/server.js" --port $PORT --no-update-check >"$TMP/srv-$N.log" 2>&1 &
   SRV=$!
@@ -416,8 +418,156 @@ ok "$(jv "$TMP/m2.json" 's.meters.status === "rate-limited" && /retrying now\./.
 mode "m=ok"
 stop
 
+# ---- N: a rejected login latches until the credentials change (2.7.5) --------------------------
+# Nightglass never refreshes a token, so after a 401 every retry with the same
+# saved login is a certain 401 that still spends the account's per-account
+# limit (a night of them earned hour-long 429s). N runs a 1 s cadence (error
+# wait 2 s) so a missing latch would show up as extra requests within seconds.
+cx() { curl -s "http://127.0.0.1:$MOCKP/count" > "$TMP/cnt.json"; jv "$TMP/cnt.json" 's.cx'; }
+bump() { node -e 'const f = process.argv[1]; const t = new Date(Date.now() + (+process.argv[2]) * 1000); require("fs").utimesSync(f, t, t);' "$1" "$2"; }
+CREDS=$CL/.credentials.json; export CREDS
+cp "$CREDS" "$TMP/creds.good"
+# The owner's case: the saved token is PAST its expiresAt (the mock's /usage
+# accepts this token again once it is back in ok mode — the expiry is only
+# what Nightglass reads locally). A rejection then latches hard.
+echo '{"claudeAiOauth":{"accessToken":"sk-test-oauth-token","expiresAt":1000}}' > "$CREDS"
+CXD=$TMP/codex; mkdir -p "$CXD"
+echo '{"tokens":{"access_token":"fake-cx-expired-token","account_id":"acc-x"}}' > "$CXD/auth.json"
+echo '{"accountMeters": true, "codexAccountUsage": true}' > "$PH/config.json"
+rm -f "$CACHE"
+CAD=1000
+mode "m=401"
+C0=$(count); X0=$(cx)
+start
+summary "$TMP/n0.json"; sleep 1; summary "$TMP/n1.json"
+ok "$(jv "$TMP/n1.json" 's.meters.status === "expired" ? 1 : 0')" "N: a 401 -> expired ($(jv "$TMP/n1.json" 's.meters.status'))"
+ok "$([ "$(count)" = "$((C0 + 1))" ] && echo 1 || echo 0)" "N: ...after exactly one request ($C0 -> $(count))"
+ok "$(jv "$CACHE" 'const st = require("fs").statSync(process.env.CREDS); s.expiredCreds && s.expiredCreds.mtime === st.mtimeMs && s.expiredCreds.size === st.size && s.expiredCreds.code === 401 ? 1 : 0')" \
+  "N: the latch is saved in meters-cache.json as the rejected file's mtime + size ($(jv "$CACHE" 'JSON.stringify(s && s.expiredCreds)'))"
+ok "$(grep -q 'fake-cx-expired\|sk-test-oauth' "$CACHE" && echo 0 || echo 1)" "N: ...and no token in it"
+ok "$([ "$(cx)" = "$((X0 + 2))" ] && echo 1 || echo 0)" "N: Codex: one 401 each from wham/profiles/me and wham/usage ($X0 -> $(cx))"
+sleep 3 # > the 2 s error wait: without the latch the next builds would ask again
+summary "$TMP/n2.json"; statusline; summary "$TMP/n3.json"; sleep 0.6; statusline; summary "$TMP/n4.json"
+ok "$([ "$(count)" = "$((C0 + 1))" ] && echo 1 || echo 0)" "N: no further request across payload builds and background ticks while the file is unchanged ($(count))"
+ok "$(jv "$TMP/n4.json" 's.meters.status === "expired" && s.meters.checks.day.total === 1 && s.meters.checks.recent[0].result === "login" ? 1 : 0')" \
+  "N: still expired, the journal holds the one rejected check ($(jv "$TMP/n4.json" 'JSON.stringify(s.meters.checks.day)'))"
+ok "$(jv "$TMP/n4.json" '/checks again by itself as soon as Claude Code refreshes its login/.test(s.meters.error) && /won.t keep asking/.test(s.meters.error) ? 1 : 0')" \
+  "N: the message says it checks again by itself and won't keep asking ($(jv "$TMP/n4.json" '(s.meters.error || "").slice(0, 90)'))"
+ok "$([ "$(cx)" = "$((X0 + 2))" ] && jv "$TMP/n4.json" 's.codexUsage.status === "expired" && /won.t keep asking/.test(s.codexUsage.error) && s.codexUsage.limits.status === "expired" ? 1 : 0' | grep -q 1 && echo 1 || echo 0)" \
+  "N: Codex is latched too: no further chatgpt.com request, both calls expired ($(cx); $(jv "$TMP/n4.json" 's.codexUsage.status + "/" + s.codexUsage.limits.status'))"
+bump "$CREDS" 5 # a Claude Code session refreshed the login (here: only the mtime moves)
+summary "$TMP/n5.json"; sleep 1; summary "$TMP/n6.json"; sleep 0.5; summary "$TMP/n6b.json"
+ok "$([ "$(count)" = "$((C0 + 2))" ] && echo 1 || echo 0)" "N: a changed credentials file -> exactly one new request ($(count)), then latched again"
+ok "$(jv "$CACHE" 'const st = require("fs").statSync(process.env.CREDS); s.expiredCreds && s.expiredCreds.mtime === st.mtimeMs ? 1 : 0')" "N: ...on the new fingerprint"
+ok "$([ "$(cx)" = "$((X0 + 2))" ] && echo 1 || echo 0)" "N: (Codex untouched: its own auth.json did not change; $(cx))"
+bump "$CXD/auth.json" 5
+summary "$TMP/n6c.json"; sleep 1; summary "$TMP/n6d.json"
+ok "$([ "$(cx)" = "$((X0 + 4))" ] && echo 1 || echo 0)" "N: Codex: a changed auth.json -> one more request per call ($(cx))"
+recheck "$TMP/n7.json"
+ok "$([ "$(count)" = "$((C0 + 3))" ] && echo 1 || echo 0)" "N: Recheck now asks once even though nothing changed ($(count))"
+summary "$TMP/n7b.json"; sleep 0.5; summary "$TMP/n7c.json"
+ok "$([ "$(count)" = "$((C0 + 3))" ] && echo 1 || echo 0)" "N: ...and latches again ($(count))"
+stop
+start
+summary "$TMP/n8.json"; sleep 1.5; summary "$TMP/n9.json"; statusline; sleep 0.5; summary "$TMP/n9b.json"
+ok "$([ "$(count)" = "$((C0 + 3))" ] && echo 1 || echo 0)" "N: restart with the SAME rejected file -> no request ($(count))"
+ok "$(jv "$TMP/n8.json" 's.meters.status === "expired" && /checks again by itself/.test(s.meters.error) ? 1 : 0')" "N: ...the first payload is already 'expired' ($(jv "$TMP/n8.json" 's.meters.status'))"
+ok "$(grep -q 'still the rejected one' "$TMP/srv-$N.log" && echo 1 || echo 0)" "N: ...and the log says why"
+stop
+bump "$CREDS" 10
+start
+summary "$TMP/n10.json"; sleep 1; summary "$TMP/n11.json"
+ok "$([ "$(count)" = "$((C0 + 4))" ] && echo 1 || echo 0)" "N: restart after the file changed -> one request ($(count))"
+mode "m=ok"
+bump "$CREDS" 15 # the refreshed login works
+summary "$TMP/n12.json"; sleep 1; summary "$TMP/n13.json"
+ok "$(jv "$TMP/n13.json" 's.meters.status === "ok" ? 1 : 0')" "N: a working login after a refresh -> ok ($(jv "$TMP/n13.json" 's.meters.status'))"
+ok "$(jv "$CACHE" 's && s.expiredCreds === undefined && s.buckets.length > 0 ? 1 : 0')" "N: a good fetch drops the saved latch"
+cp "$CACHE" "$TMP/snap-n.json"
+stop
+
+# ---- N2: a token that is NOT past its expiresAt backs off instead of latching hard --------------
+# A 401 on a still-valid token (a proxy, an auth incident, a one-off rejection)
+# must recover by itself: 5 min, doubling to an hour — and a changed file still
+# releases it at once. The 5-minute wait is far longer than this section, so
+# "no request within it" is checked, and the end of the wait by hand-writing it.
+cp "$TMP/creds.good" "$CREDS" # expiresAt far in the future
+echo '{"accountMeters": true}' > "$PH/config.json"
+rm -f "$CACHE"
+mode "m=401"
+C0=$(count)
+start
+summary "$TMP/v0.json"; sleep 1; summary "$TMP/v1.json"
+ok "$([ "$(count)" = "$((C0 + 1))" ] && jv "$TMP/v1.json" 's.meters.status === "expired" ? 1 : 0' | grep -q 1 && echo 1 || echo 0)" \
+  "N2: a 401 on a not-yet-expired token -> expired after one request ($(count); $(jv "$TMP/v1.json" 's.meters.status'))"
+ok "$(jv "$TMP/v1.json" '/has not expired yet/.test(s.meters.error) && /next check in ~[45]m/.test(s.meters.error) && /won.t keep asking/.test(s.meters.error) ? 1 : 0')" \
+  "N2: the message says it backs off and checks again in ~5m ($(jv "$TMP/v1.json" '(s.meters.error || "").slice(0, 160)'))"
+ok "$(jv "$CACHE" 'const st = require("fs").statSync(process.env.CREDS); const e = s && s.expiredCreds; e && e.kind === "valid" && e.streak === 1 && e.until > now + 4 * 60e3 && e.until <= now + 5 * 60e3 && e.mtime === st.mtimeMs && e.size === st.size ? 1 : 0')" \
+  "N2: saved as a 5-minute backoff on this file ($(jv "$CACHE" 'JSON.stringify(s && s.expiredCreds && Object.assign({}, s.expiredCreds, { until: s.expiredCreds.until - now }))'))"
+sleep 3; summary "$TMP/v2.json"; statusline; summary "$TMP/v3.json"
+ok "$([ "$(count)" = "$((C0 + 1))" ] && echo 1 || echo 0)" "N2: no further request inside the backoff ($(count))"
+bump "$CREDS" 5
+summary "$TMP/v4.json"; sleep 1; summary "$TMP/v5.json"
+ok "$([ "$(count)" = "$((C0 + 2))" ] && echo 1 || echo 0)" "N2: a changed credentials file releases the backoff at once ($(count))"
+ok "$(jv "$CACHE" 's && s.expiredCreds && s.expiredCreds.kind === "valid" && s.expiredCreds.streak === 1 ? 1 : 0')" "N2: ...a new file starts the backoff over (streak $(jv "$CACHE" 's && s.expiredCreds && s.expiredCreds.streak'))"
+stop
+start
+summary "$TMP/v6.json"; sleep 1; summary "$TMP/v7.json"
+ok "$([ "$(count)" = "$((C0 + 2))" ] && jv "$TMP/v7.json" 's.meters.status === "expired" && /has not expired yet/.test(s.meters.error) ? 1 : 0' | grep -q 1 && echo 1 || echo 0)" \
+  "N2: a restart inside the backoff, same file -> no request, still expired ($(count))"
+stop
+# The backoff's end passed while the server was down (hand-written: 5 minutes
+# are too long to wait) -> one check at once (the doubling itself is checked
+# in-process below: a backoff that ended while the server was down starts over).
+node -e 'const f = process.argv[1]; const j = JSON.parse(require("fs").readFileSync(f, "utf8")); j.expiredCreds.until = Date.now() - 1000; require("fs").writeFileSync(f, JSON.stringify(j));' "$CACHE"
+start
+summary "$TMP/v8.json"; sleep 1; summary "$TMP/v9.json"
+ok "$([ "$(count)" = "$((C0 + 3))" ] && echo 1 || echo 0)" "N2: once the backoff ran out -> one request ($(count))"
+stop
+node -e 'const f = process.argv[1]; const j = JSON.parse(require("fs").readFileSync(f, "utf8")); j.expiredCreds.until = Date.now() + 120e3; require("fs").writeFileSync(f, JSON.stringify(j));' "$CACHE"
+bump "$CREDS" 10
+start
+summary "$TMP/v10.json"; sleep 1; summary "$TMP/v11.json"
+ok "$([ "$(count)" = "$((C0 + 4))" ] && echo 1 || echo 0)" "N2: a restart after the file changed asks at once, even inside a saved backoff ($(count))"
+stop
+node -e '
+const S = require(process.argv[1] + "/server.js"); let bad = 0, l = null; const now = 1e12, w = [];
+for (let i = 0; i < 6; i++) { l = S.newLoginLatch(l, null, "1:2", 401, now, "valid"); w.push((l.until - now) / 60e3); }
+const want = [5, 10, 20, 40, 60, 60].join();
+console.log((w.join() === want ? "PASS" : "FAIL") + "  N2: the backoff doubles 5 -> 60 min and stays at an hour (" + w.join() + ")"); if (w.join() !== want) bad = 1;
+const h = S.newLoginLatch(l, "1:2", "1:2", 401, now, "valid");
+const p = h.kind === "file" && h.until === null && S.loginLatchHolds(h, "1:2", now + 864e5) && !S.loginLatchHolds(h, "1:3", now);
+console.log((p ? "PASS" : "FAIL") + "  N2: a hard latch (expired token) holds until the file changes"); if (!p) bad = 1;
+process.exit(bad);' "$ROOT" || FAIL=1
+mode "m=ok"
+cp "$TMP/creds.good" "$CREDS"
+
+# ---- N3: the two chatgpt.com calls latch separately ----------------------------------------------
+# wham/usage answers 403 while wham/profiles/me works: the token totals must
+# keep refreshing on their own cadence (one latch per call; the 403 must not
+# freeze them, and the working call's success must not release the other).
+cxc() { curl -s "http://127.0.0.1:$MOCKP/count" > "$TMP/cnt.json"; jv "$TMP/cnt.json" "s.$1"; }
+echo '{"accountMeters": true, "codexAccountUsage": true}' > "$PH/config.json"
+rm -f "$CACHE"
+curl -s "http://127.0.0.1:$MOCKP/mode?cx=split" >/dev/null
+P0=$(cxc cxp); U0=$(cxc cxu)
+CXCAD=1000 start
+for _ in $(seq 1 14); do summary "$TMP/x.json"; sleep 0.5; done
+P1=$(cxc cxp); U1=$(cxc cxu)
+ok "$([ $((U1 - U0)) = 1 ] && echo 1 || echo 0)" "N3: wham/usage: one 403, then latched ($((U1 - U0)) request(s))"
+ok "$([ $((P1 - P0)) -ge 3 ] && echo 1 || echo 0)" "N3: wham/profiles/me keeps its 1 s cadence meanwhile ($((P1 - P0)) requests in ~7 s)"
+ok "$(jv "$TMP/x.json" 's.codexUsage.status === "ok" && s.codexUsage.limits.status === "expired" && now - s.codexUsage.fetchedAt < 3000 ? 1 : 0')" \
+  "N3: token totals ok and fresh, plan limits expired ($(jv "$TMP/x.json" 's.codexUsage.status + "/" + s.codexUsage.limits.status + " fetched " + (now - s.codexUsage.fetchedAt) + " ms ago"'))"
+bump "$CXD/auth.json" 20
+for _ in $(seq 1 4); do summary "$TMP/x.json"; sleep 0.5; done
+ok "$([ $(($(cxc cxu) - U1)) = 1 ] && echo 1 || echo 0)" "N3: a changed auth.json -> wham/usage asks once more ($(($(cxc cxu) - U1)))"
+stop
+curl -s "http://127.0.0.1:$MOCKP/mode?cx=401" >/dev/null
+echo '{"accountMeters": true}' > "$PH/config.json"
+unset CAD CXD
+
 # ---- secrets ------------------------------------------------------------------------------------
-if grep -l "sk-test-oauth-token\|sk-test-EXPIRED-token" "$TMP"/srv-*.log "$TMP"/snap-*.json "$CACHE" 2>/dev/null | grep -q .; then LEAK=0; else LEAK=1; fi
+if grep -l "sk-test-oauth-token\|sk-test-EXPIRED-token\|fake-cx-expired-token" "$TMP"/srv-*.log "$TMP"/snap-*.json "$CACHE" 2>/dev/null | grep -q .; then LEAK=0; else LEAK=1; fi
 ok "$LEAK" "the fake OAuth token never appears in a cache file or a server log"
 ok "$(ls "$TMP"/snap-*.json 2>/dev/null | wc -l | awk '{print ($1 >= 3) ? 1 : 0}')" "(token check covered the saved snapshots)"
 ok "$(ls "$PH" | grep -c '\.tmp$' | awk '{print ($1 == 0) ? 1 : 0}')" "no temp files left in the home"

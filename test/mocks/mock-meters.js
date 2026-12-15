@@ -5,11 +5,18 @@
 //                           ok (the /usage-ok body) | 429 (+ Retry-After) | 500
 //                           | proto (the ok body plus top-level "__proto__"
 //                           and "constructor" keys, as raw JSON text)
-//   /mode?m=ok|429|500|proto[&retry=<seconds>]   switch the /usage mode
-//   /count                  {"hits": n} — requests seen on /usage* so far
+//                           | 401 (a rejected login, whatever the token)
+//   /mode?m=ok|429|500|proto|401[&retry=<seconds>]   switch the /usage mode
+//   /mode?cx=401|split      switch the Codex mode (alone: /usage's mode is kept)
+//   /wham/profiles/me, /wham/usage   ChatGPT's Codex endpoints: 401 both (cx=401,
+//                           the default) | split: profiles/me 200, usage 403
+//   /count                  {"hits": n, "cx": n, "cxp": n, "cxu": n} — requests
+//                           seen on /usage*, /wham/* (and per Codex endpoint)
 const http = require('http');
 const PORT = parseInt(process.argv[2], 10) || 4870;
 let hits = 0;
+let cx = 0, cxp = 0, cxu = 0;
+let cxMode = '401';
 let mode = 'ok';
 let retryAfter = null;
 
@@ -57,16 +64,31 @@ http.createServer((q, s) => {
   const auth = q.headers['authorization'] || '';
   if (u.pathname === '/count') {
     s.writeHead(200, { 'Content-Type': 'application/json' });
-    s.end(JSON.stringify({ hits }));
+    s.end(JSON.stringify({ hits, cx, cxp, cxu }));
     return;
   }
   if (u.pathname === '/mode') {
-    mode = u.searchParams.get('m') || 'ok';
-    retryAfter = u.searchParams.get('retry');
+    if (u.searchParams.has('cx')) cxMode = u.searchParams.get('cx') || '401';
+    if (u.searchParams.has('m') || !u.searchParams.has('cx')) {
+      mode = u.searchParams.get('m') || 'ok';
+      retryAfter = u.searchParams.get('retry');
+    }
     s.writeHead(200); s.end(mode);
     return;
   }
   if (u.pathname.startsWith('/usage')) hits++;
+  if (u.pathname.startsWith('/wham/')) {
+    cx++;
+    if (u.pathname === '/wham/profiles/me') cxp++; else cxu++;
+    if (cxMode === 'split' && u.pathname === '/wham/profiles/me') {
+      s.writeHead(200, { 'Content-Type': 'application/json' });
+      s.end(JSON.stringify({ stats: { lifetime_tokens: 1234, peak_daily_tokens: 99, daily_usage_buckets: [] } }));
+      return;
+    }
+    if (cxMode === 'split') { s.writeHead(403); s.end('{"detail":"forbidden"}'); return; }
+    s.writeHead(401); s.end('{"detail":"token expired"}'); return;
+  }
+  if (u.pathname === '/usage' && mode === '401') { s.writeHead(401); s.end('{"error":{"type":"authentication_error"}}'); return; }
   if (u.pathname === '/usage-ok' || (u.pathname === '/usage' && (mode === 'ok' || mode === 'proto'))) {
     if (auth !== 'Bearer sk-test-oauth-token') { s.writeHead(401); s.end('{"error":"bad token"}'); return; }
     s.writeHead(200, { 'Content-Type': 'application/json' });

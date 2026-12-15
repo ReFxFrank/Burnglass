@@ -218,7 +218,7 @@ suites; they are listed in `CLAUDE.md`.
 | `history/YYYY-MM.json` | Sealed daily totals, one file per month. |
 | `burnglass.log` | The server log, written when Burnglass runs in the background (the Windows exe) or restarts after an update; from a terminal it prints to the console instead. **System** shows the latest lines either way. |
 | `server.json` | The running server's port and pid, so `--statusline` and `--summary` can find it. |
-| `meters-cache.json` | The last good account-meter reading (percentages and reset times, never a token), tagged with the Claude account it belongs to. Deleted when you turn meters off. |
+| `meters-cache.json` | The last good account-meter reading (percentages and reset times, never a token), tagged with the Claude account it belongs to, plus any active backoff and, after a rejected login, the rejected credentials file's change time and size (`expiredCreds`). Deleted when you turn meters off. |
 | `accounts.json` | The Claude accounts seen on this machine: opaque ids, display name, masked email, plan word (from Claude Code's account block, or `subscriptionType` in its credentials file), your labels and plan costs, which account Claude Desktop uses (your setting), when each was signed in, and each account's last good limits reading. Never a token. |
 | `fx-rates.json` | The last ECB exchange rates, written only while a non-USD currency uses them. |
 | `meshy.json` | Meshy task history (credits and task types, never your prompts). |
