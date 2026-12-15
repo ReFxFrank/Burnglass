@@ -8,8 +8,8 @@
 
 // The executable users double-click to start the server again. A DEFAULT only:
 // prefer payload.exeName, the running exe's real filename — a self-updated v1
-// install is still called pulse.exe (null when running from source).
-export const EXE_NAME = 'burnglass.exe';
+// install is still called pulse.exe or burnglass.exe (null when running from source).
+export const EXE_NAME = 'nightglass.exe';
 
 // The running exe's own file name when the server reports one (a self-updated
 // v1 install is still pulse.exe), else the default. `data` may be null
@@ -25,11 +25,11 @@ export function exeName(data) {
 //     on every OS — the same command the server's own log prints;
 //   - a packaged Windows exe (its name ends in .exe): the bare file name, which
 //     cmd runs from the exe's folder; double-click + shortcuts apply;
-//   - a packaged Linux/macOS binary (burnglass-linux / -macos): `./<name>`,
+//   - a packaged Linux/macOS binary (nightglass-linux / -macos): `./<name>`,
 //     as the README runs it — it is not on PATH;
 //   - no payload yet: the Windows default (the unreachable page adds the
 //     source form itself).
-// A name with spaces or shell characters — a browser's "burnglass (1).exe" —
+// A name with spaces or shell characters — a browser's "nightglass (1).exe" —
 // is quoted so the command still works when pasted.
 // Returns { cmd, file, source, windows, shortcuts }: `cmd` = the command
 // prefix for a CLI flag, `file` = the file to double-click (null from

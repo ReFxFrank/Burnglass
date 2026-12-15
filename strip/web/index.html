@@ -1,9 +1,9 @@
 <!DOCTYPE html>
 <!--
-  Burnglass Strip popover UI (formerly Pulse Strip).
+  Nightglass Strip popover UI (formerly Burnglass Strip, formerly Pulse Strip).
   Adapted from openusage-windows (https://github.com/rebers/openusage) tray/web/index.html,
   MIT License, Copyright (c) 2026 Robin Ebers. See strip/LICENSE-openusage.
-  Restyled for Burnglass (dark-only, the "Glass" palette) to match the dashboard: spend by SOURCE
+  Restyled for Nightglass (dark-only, the Observatory palette: graphite + violet) to match the dashboard: spend by SOURCE
   in the dashboard's source colours, usage windows as "% used" on the dashboard's meter bar.
   OpenUsage name/logo removed per its trademark policy.
 -->
@@ -11,34 +11,34 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Burnglass</title>
+<title>Nightglass</title>
 <style>
-/* ---- Burnglass design tokens (dark-only). Surfaces, ink, status, meters and the source series are
-   the dashboard's Command Center dark set (web/src/styles.css); the accent is the "Glass" ice-cyan.
-   Amber/red mean status only; source colours mean sources only; the ember orange lives in the logo
+/* ---- Nightglass design tokens (dark-only). Surfaces, ink, status, meters and the source series are
+   the dashboard's Observatory dark set (web/src/styles.css); the accent is the Observatory violet.
+   Amber/red mean status only; source colours mean sources only; the mint point lives in the logo
    mark, never here. ---- */
 :root{
   --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 
-  --tray:#0a0b0f;                 /* popover page (--bg); the host's Backdrop matches it */
-  --card:#12141a;                 /* cards (--panel) */
-  --card-line:#22252f;            /* card edge (--line) */
-  --segbg:#171a22;                /* segmented control trough (--panel-2) */
-  --hover:#1a1d26;
+  --tray:#0b0b0f;                 /* popover page (--bg); the host's Backdrop matches it */
+  --card:#121218;                 /* cards (--panel) */
+  --card-line:#1f1f27;            /* card edge (--line) */
+  --segbg:#17171e;                /* segmented control trough (--panel-2) */
+  --hover:#16161d;
   --hair:rgba(255,255,255,.08);
 
-  --text:#edeff5;
-  --text2:#b4b8c6;
-  --text3:#8d92a4;
-  --text4:#5f6475;
+  --text:#ededf2;
+  --text2:#a7a7b6;
+  --text3:#82829a;
+  --text4:#5c5c70;
 
-  --accent:#4cd4f7;               /* Glass ice */
-  --axis:#2e323e;                 /* chart axis line (--axis) */
-  --m-track:#18252c;              /* meter track + donut ring (--m-track) */
-  --m-fill:#4cd4f7;               /* meter fill below the lowest alert threshold (--m-fill) */
-  --warn:#f2aa3c;                 /* meter at/above the lowest threshold */
-  --crit:#f47171;                 /* meter at/above the highest threshold */
-  --seg-on-bg:#1e212b;            /* --panel-3 */
+  --accent:#8f7dff;               /* Observatory violet */
+  --axis:#2a2a34;                 /* chart axis line (--axis) */
+  --m-track:#1e1e27;              /* meter track + donut ring (--m-track) */
+  --m-fill:#8f7dff;               /* meter fill below the lowest alert threshold (--m-fill) */
+  --warn:#ffb547;                 /* meter at/above the lowest threshold */
+  --crit:#ff5d73;                 /* meter at/above the highest threshold */
+  --seg-on-bg:#1e1e27;            /* --panel-3 */
   --seg-on-shadow:0 1px 2px rgba(0,0,0,.35);
 
   /* density */
@@ -216,9 +216,8 @@ body.preopen #app, body.preopen #app *{animation-play-state:paused !important}
 .footer .spacer{flex:1}
 .brand{display:flex;align-items:center;gap:6px;min-width:0}
 .brand img{width:16px;height:16px;flex:0 0 auto;display:block}
-/* Wordmark: "Burn" in ink, "glass" in the accent (brand rule 4). */
-.brand .wm{font-size:13px;font-weight:620;letter-spacing:-.018em;color:var(--text)}
-.brand .wm em{font-style:normal;color:var(--accent)}
+/* Wordmark: the outlined lowercase "nightglass" (icons/nightglass-wordmark.svg, ink #ededf2 = --text). */
+.brand .wm{height:11.8px;width:auto;flex:0 0 auto;display:block}
 .footer .dash{border:0;background:transparent;color:var(--text2);font-family:inherit;font-size:12px;
   font-weight:600;padding:4px 8px;border-radius:6px;cursor:default}
 .footer .dash:hover{background:var(--hover);color:var(--accent)}
@@ -327,8 +326,8 @@ function mark(node, providerId){ // monochrome provider glyph via CSS mask, or l
 // sends each source's colour already assigned (by its position in the server's allSources, like the
 // dashboard's makeColorMap); this table is for a payload saved by an older strip, and the check
 // below rejects anything that is not a plain #rrggbb.
-const SERIES = ["#3987e5","#d95926","#199e70","#c98500","#d55181","#008300"];
-const OTHER_COLOR = "#8d92a4"; // --text3: the merged "Other" slice is not a source
+const SERIES = ["#8f7dff","#1fa7d8","#e0569b","#c99212","#12a587","#e0702e"];
+const OTHER_COLOR = "#82829a"; // --text3: the merged "Other" slice is not a source
 const safeColor = (c,i)=> /^#[0-9a-f]{6}$/i.test(String(c||"")) ? c : SERIES[i%SERIES.length];
 
 /* ---------- display currency ---------- */
@@ -705,7 +704,7 @@ function renderApp(providers, errors){
     const ids=new Set((providers||[]).map(p=>p.providerId));
     const errs=actionableErrors(errors, ids);
     if((!providers || providers.length===0) && errs.length===0){
-      const e=el("div","empty"); e.textContent="No usage yet — Burnglass is watching your local logs."; app.appendChild(e);
+      const e=el("div","empty"); e.textContent="No usage yet — Nightglass is watching your local logs."; app.appendChild(e);
     } else {
       if(hasSpend()) app.appendChild(spendCard());
       for(const p of providers) app.appendChild(providerSection(p));
@@ -722,7 +721,7 @@ function footer(){
   const f=el("div","footer");
   f.appendChild(brandMark());
   f.appendChild(el("div","spacer"));
-  const d=el("button","dash"); d.textContent="Open dashboard →"; d.title="Open the Burnglass dashboard";
+  const d=el("button","dash"); d.textContent="Open dashboard →"; d.title="Open the Nightglass dashboard";
   d.onclick=()=>{ try{ window.chrome.webview.postMessage({open:"dashboard"}); }catch(e){} };
   f.appendChild(d);
   return f;
@@ -733,12 +732,11 @@ function footer(){
 function brandMark(){
   const b=el("span","brand");
   const img=el("img");
-  img.src="icons/burnglass-16.svg";
-  img.srcset="icons/burnglass-16.svg 1x, icons/burnglass-20.svg 1.25x, icons/burnglass-24.svg 1.5x, icons/burnglass-32.svg 2x";
+  img.src="icons/nightglass-16.svg";
+  img.srcset="icons/nightglass-16.svg 1x, icons/nightglass-20.svg 1.25x, icons/nightglass-24.svg 1.5x, icons/nightglass-32.svg 2x";
   img.width=16; img.height=16; img.alt="";
   b.appendChild(img);
-  const wm=el("span","wm"); wm.textContent="Burn";
-  const g=el("em"); g.textContent="glass"; wm.appendChild(g);
+  const wm=el("img","wm"); wm.src="icons/nightglass-wordmark.svg"; wm.alt="Nightglass"; wm.height=12;
   b.appendChild(wm);
   return b;
 }
@@ -758,7 +756,7 @@ window.renderData = function(payload){
 };
 
 /* ---------- standalone preview sample (ignored when the host injects real data) ---------- */
-// Demo payload used when the page is opened directly (and by `burnglass-strip --shots` for the
+// Demo payload used when the page is opened directly (and by `nightglass-strip --shots` for the
 // README). Same shape SummaryTransform.ToUi emits; numbers are illustrative.
 const SAMPLE=(()=>{
   const now=Date.now(), iso=ms=>new Date(now+ms).toISOString(), H=3600e3, D=24*H;

@@ -1,5 +1,5 @@
 /* =============================================================================
-   Burnglass · "Observatory" — tokens, base, frame and shared primitives.
+   Nightglass · "Observatory" — tokens, base, frame and shared primitives.
    Section styles live in src/sections/<Name>.css, scoped under .sec-<id>;
    primitives are defined here once and never redefined per section.
 
@@ -85,7 +85,8 @@
   --dur-1: 120ms; --dur-2: 200ms; --ease: cubic-bezier(.2, .7, .2, 1);
 
   /* ---- brand paints: the logo mark ONLY — never UI state, series or text ------ */
-  --brand-ice: #4cd4f7; --brand-ember: #f9601f; --brand-tile: #0d2a36;
+  --brand-ring: #8f7dff; --brand-point: #4fe0a6; --brand-lens: #121218;
+  --brand-tile: #121218; --brand-tile-end: #0b0b0f; --brand-tile-lift: #1e1e28; --brand-lens-hi: #1f1a38;
 }
 
 /* ---- DARK (default) ------------------------------------------------------------- */
@@ -133,6 +134,7 @@
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
     color-scheme: light;
+    --brand-ring: #5b45d6; --brand-point: #0e8a5f; --brand-lens: #f3f1ff;
     --bg: #f5f5f8;      --rail: #ededf2;      --panel: #ffffff;
     --panel-2: #f7f7fa; --panel-3: #eeeef3;   --hover: #f2f2f6;
     --line: #e4e4ec;    --line-2: #d2d2dd;
@@ -160,6 +162,7 @@
 /* ---- LIGHT (forced) ------------------------------------------------------------------ */
 :root[data-theme="light"] {
   color-scheme: light;
+  --brand-ring: #5b45d6; --brand-point: #0e8a5f; --brand-lens: #f3f1ff;
   --bg: #f5f5f8;      --rail: #ededf2;      --panel: #ffffff;
   --panel-2: #f7f7fa; --panel-3: #eeeef3;   --hover: #f2f2f6;
   --line: #e4e4ec;    --line-2: #d2d2dd;
@@ -278,7 +281,6 @@ code, .code {
 }
 .rail-in::-webkit-scrollbar { width: 0; height: 0; }
 .rail-mark { display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--r-sm); flex: none; }
-.rail-mark .bmark { border-radius: 9px; box-shadow: 0 0 0 1px var(--line-2); }
 .rnav { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .rnav a, .rbtn {
   position: relative; display: grid; place-items: center; width: 40px; height: 40px; flex: none; padding: 0;
@@ -318,9 +320,11 @@ a.avatar:hover { border-color: var(--accent-line); }
 /* ---- brand lockup (top bar + mobile header) ---- */
 .brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .bmark { display: block; flex: none; user-select: none; }
+.bmark .bm-lens { fill: var(--brand-lens); }
+.bmark .bm-ring { fill: var(--brand-ring); }
+.bmark .bm-point { fill: var(--brand-point); }
 .wm { display: block; flex: none; overflow: visible; }
 .wm .wm-i { fill: var(--text); }
-.wm .wm-g { fill: var(--accent); }
 .brand-name { margin: 0; line-height: 0; }
 .brand-name .wm { margin: 1px 0 3px; }
 /* Sub-line parts WRAP, never ellipsize: the version (v2.0.0-rc.1) must stay whole
@@ -558,7 +562,6 @@ a.avatar:hover { border-color: var(--accent-line); }
 .paths { font-family: var(--font-mono); font-size: 11px; overflow-wrap: anywhere; word-break: break-all; color: var(--text-3); }
 .foot-r { text-align: right; white-space: nowrap; font: var(--fw-med) var(--fs-2xs)/18px var(--font-mono); }
 .foot-brand { display: inline-flex; align-items: center; gap: 8px; color: var(--text-2); }
-.foot-brand .bmark { border-radius: 5px; }
 .foot-r a { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); }
 .foot-r a:hover { color: var(--text); }
 

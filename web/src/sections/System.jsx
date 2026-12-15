@@ -35,7 +35,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Section, Panel, Btn, Badge, Switch, Seg, Field, Input, InfoTip, StopButton, cx } from '../ui.jsx';
 import { Icon } from '../icons.jsx';
 import {
-  BRAND, FORMER_BRAND, STRIP_EXE_NAME, exeName, launchInfo, homePath, BP, ago, clockTime, dur, hm, postJson, useLogs, useMedia,
+  BRAND, FORMER_BRAND, FORMER_BRANDS, STRIP_EXE_NAME, exeName, launchInfo, homePath, BP, ago, clockTime, dur, hm, postJson, useLogs, useMedia,
   setDisplayCurrency, requestRefresh,
   providerWord, money, formatReset, apiExcluded,
 } from '../lib.js';
@@ -338,12 +338,10 @@ function ServerColumn({ data, gfx, theme, onStopped, host }) {
             <dt>Data folder</dt>
             <dd className="sys-home">
               <span className="mono" title={data.home}>{data.home}</span>
-              {data.homeMigration && data.homeMigration.status === 'migrated' && data.homeMigration.from ? (
-                <InfoTip
-                  label="About the data folder"
-                  text={`Copied from ${data.homeMigration.from}${data.homeMigration.at ? ' on ' + new Date(data.homeMigration.at).toLocaleDateString() : ''} when ${BRAND} replaced ${FORMER_BRAND}. The old folder is kept as a backup and never deleted.`}
-                />
-              ) : null}
+              <InfoTip
+                label="About the data folder"
+                text={`The folder keeps its ${FORMER_BRAND} name on purpose: ${BRAND} reads the same settings, history and paired phones, so nothing was moved or renamed.${data.homeMigration && data.homeMigration.status === 'migrated' && data.homeMigration.from ? ` Copied from ${data.homeMigration.from}${data.homeMigration.at ? ' on ' + new Date(data.homeMigration.at).toLocaleDateString() : ''} when ${BRAND} replaced ${FORMER_BRANDS[1]}; the old folder is kept as a backup and never deleted.` : ''}`}
+              />
             </dd>
           </>
         ) : null}

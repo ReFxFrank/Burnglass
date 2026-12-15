@@ -1,4 +1,4 @@
 @echo off
-REM Burnglass - launcher (Windows). Forwards all args to server.js.
-REM Usage: burnglass.cmd [--port N] [--summary] [--inspect-schema]
-node "%~dp0server.js" %*
+REM Burnglass was renamed Nightglass. This shim keeps old scripts and
+REM shortcuts working - it runs the same server as nightglass.cmd.
+call "%~dp0nightglass.cmd" %*

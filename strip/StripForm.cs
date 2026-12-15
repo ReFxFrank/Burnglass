@@ -1,6 +1,6 @@
 // Ported from CheesyPoofs346/openusage-windows (tray/) under the MIT License,
 // Copyright (c) 2026 Robin Ebers. Renamed per that project's trademark policy;
-// adapted to be fed by Burnglass's (formerly Pulse's) local /api/summary. See strip/LICENSE-openusage.
+// adapted to be fed by Nightglass's (formerly Burnglass's / Pulse's) local /api/summary. See strip/LICENSE-openusage.
 
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
@@ -9,7 +9,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 
-namespace BurnglassStrip;
+namespace NightglassStrip;
 
 // The macOS "menu-bar pin" strip, recreated on the Windows taskbar. A borderless, per-pixel-alpha
 // (layered) always-on-top window that draws the pinned provider metrics directly onto the taskbar —
@@ -36,8 +36,8 @@ sealed class StripForm : Form
     }
 
     // Status ink for a tinted usage number: the dashboard's --warn / --crit (dark).
-    private static readonly Brush WarnInk = new SolidBrush(Color.FromArgb(0xf2, 0xaa, 0x3c));
-    private static readonly Brush CritInk = new SolidBrush(Color.FromArgb(0xf4, 0x71, 0x71));
+    private static readonly Brush WarnInk = new SolidBrush(Color.FromArgb(0xff, 0xb5, 0x47));
+    private static readonly Brush CritInk = new SolidBrush(Color.FromArgb(0xff, 0x5d, 0x73));
     private static Brush ToneInk(int tone, Brush plain) => tone >= 2 ? CritInk : tone == 1 ? WarnInk : plain;
     private List<Cell> _cells = new();
 
@@ -46,7 +46,7 @@ sealed class StripForm : Form
     private bool _flipping;
     private float _flipProgress;
 
-    /// Whether the strip currently has any provider metrics to show (vs. the "Burnglass" resting state).
+    /// Whether the strip currently has any provider metrics to show (vs. the "Nightglass" resting state).
     public bool HasCells => _cells.Count > 0;
 
     private int _anchorRight;   // the strip grows leftward from this x (kept near the tray)
@@ -58,7 +58,7 @@ sealed class StripForm : Form
     private bool _moved;
 
     private const int Height_ = 40;
-    private const string RestingText = "Burnglass";
+    private const string RestingText = "Nightglass";
     // State lives in the app home (AppPaths): reads fall back to the Pulse-era copy, writes never
     // touch it.
     private const string PosName = "strip.json";

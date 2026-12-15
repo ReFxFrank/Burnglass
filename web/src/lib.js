@@ -9,24 +9,27 @@ import { effortLabel as effortName } from './effort.js';
 // =============================================================================
 
 // ---- brand -------------------------------------------------------------------
-// The ONE place the product name lives (Burnglass was called Pulse up to
-// v1.34): every visible product name in the UI reads this constant, never a
-// string literal. The server also reports it as payload.brand.
-export const BRAND = 'Burnglass';
-// The pre-2.0 name — ONLY for copy about the rename itself (the one-time
-// "settings were copied" notice). Everything else says BRAND.
-export const FORMER_BRAND = 'Pulse';
+// The ONE place the product name lives (Nightglass was Burnglass in 2.0–2.7
+// and Pulse up to v1.34): every visible product name in the UI reads this
+// constant, never a string literal. The server also reports it as payload.brand.
+export const BRAND = 'Nightglass';
+// The previous name — ONLY for copy about the rename itself (the one-time
+// "Burnglass is now Nightglass" notice, the data-folder tip). Everything else
+// says BRAND. FORMER_BRANDS lists every earlier name, newest first.
+export const FORMER_BRAND = 'Burnglass';
+export const FORMER_BRANDS = ['Burnglass', 'Pulse'];
 // The exe users double-click to start the server again (EXE_NAME, a DEFAULT
 // only), the running exe's own file name (exeName(data) — a self-updated v1
-// install is still pulse.exe) and the COMMAND that runs this server
-// (launchInfo(data).cmd: `node server.js` from source, `./burnglass-linux`
-// on Linux, `burnglass.exe` on Windows) live in the pure notices.js, so a
+// install is still pulse.exe or burnglass.exe) and the COMMAND that runs this server
+// (launchInfo(data).cmd: `node server.js` from source, `./nightglass-linux`
+// on Linux, `nightglass.exe` on Windows) live in the pure notices.js, so a
 // Node test can import them without React.
 export { EXE_NAME, exeName, launchInfo } from './notices.js';
 // The Windows taskbar-strip companion's executable (System panel help copy).
-export const STRIP_EXE_NAME = 'burnglass-strip.exe';
+export const STRIP_EXE_NAME = 'nightglass-strip.exe';
 // A path inside the server's REAL home folder (payload.home: ~/.burnglass, a
-// pinned BURNGLASS_HOME/PULSE_HOME, or ~/.pulse while a failed move is retried).
+// pinned NIGHTGLASS_HOME/BURNGLASS_HOME/PULSE_HOME, or ~/.pulse while a failed move
+// is retried). The folder keeps its Burnglass-era name on purpose.
 // Never hard-code ~/.pulse or ~/.burnglass in copy — use this. Joins with the
 // home's own separator so a Windows path stays a Windows path.
 export function homePath(data, sub) {
@@ -516,7 +519,7 @@ export function useSummary(intervalMs = 10000, sources = null) {
   return state;
 }
 
-// POST to a Pulse mutation endpoint. The X-Pulse header is required by the
+// POST to a mutation endpoint. The X-Pulse header is required by the
 // server's cross-site guard (it forces a CORS preflight for foreign origins).
 // `body` (optional) is sent as JSON. Anything secret — the Meshy API key — MUST
 // travel this way and never as a query parameter: a URL ends up in the server
@@ -595,6 +598,13 @@ export function writePeriod(key) { if (key) lsSet(PERIOD_KEY, key); }
 const HOME_NOTICE_KEY = 'pulse-home-notice';
 export function homeNoticeDismissed(at) { return lsGet(HOME_NOTICE_KEY) === String(at); }
 export function dismissHomeNotice(at) { lsSet(HOME_NOTICE_KEY, String(at)); }
+
+// The one-time "Burnglass is now Nightglass" notice (payload.rename = {from, at}):
+// remembers the dismissed marker's timestamp. The key keeps the frozen `pulse-`
+// prefix like every other stored key.
+const RENAME_NOTICE_KEY = 'pulse-rename-notice';
+export function renameNoticeDismissed(at) { return lsGet(RENAME_NOTICE_KEY) === String(at); }
+export function dismissRenameNotice(at) { lsSet(RENAME_NOTICE_KEY, String(at)); }
 
 // Per-issue dismissals of page-level fix-it notices (a Claude Code status line /
 // effort hook running a file that no longer exists): JSON {signature: ms},

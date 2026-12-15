@@ -19,7 +19,7 @@
 // =============================================================================
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import {
-  BRAND, FORMER_BRAND, exeName, launchInfo, homeNoticeDismissed, dismissHomeNotice, noticeDismissed, dismissNotice, useSummary, makeColorMap, srcLabel, money, num, clockTime, hm,
+  BRAND, FORMER_BRAND, FORMER_BRANDS, exeName, launchInfo, homeNoticeDismissed, dismissHomeNotice, renameNoticeDismissed, dismissRenameNotice, noticeDismissed, dismissNotice, useSummary, makeColorMap, srcLabel, money, num, clockTime, hm,
   alertThresholds, readGraphicsMode, effectiveLite, applyGraphicsMode, useTheme, motionReduced,
   readSourceFilter, writeSourceFilter, readPeriod, writePeriod,
   fireAlertNotifications, requestAlertPermission, notifyPermission,
@@ -396,26 +396,46 @@ export default function App() {
 }
 
 // ---- rename / home notices (page-level) ---------------------------------------------
+// payload.rename = {from, at}: the one-time "Burnglass is now Nightglass" notice
+// (the server writes its marker on the first Nightglass start of an existing
+// home and reports it for 14 days; a fresh install reports nothing). Dismissal
+// is stored under pulse-rename-notice. Never shown on a paired phone.
 // payload.homeMigration: the one-time ~/.pulse → ~/.burnglass copy. A success
 // shows a dismissible notice for two weeks; a failure (the server keeps
 // running on the old folder and retries next start) shows until it heals.
 // payload.integrations: Claude Code's status line / effort hook pointing at an
-// exe that no longer exists — Burnglass never edits ~/.claude, so it says so.
+// exe that no longer exists — Nightglass never edits ~/.claude, so it says so.
 // ONE bar per missing file (the documented effort hook is registered under two
 // hook events, so the payload repeats it; notices.integrationIssues groups
 // them), each dismissible: its signature is stored under
 // pulse-dismissed-notices, so a dismissed issue stays hidden on reload while a
 // different one still shows. The System panel keeps listing it "(missing)".
 const HOME_NOTICE_MS = 14 * 86400000;
+const PULSE_NAME = FORMER_BRANDS[1]; // the pre-2.0 name, for the ~/.pulse copy notices
 function HomeNotices({ data }) {
   const mig = data.homeMigration;
+  const ren = data.rename;
+  const phoneView = !!(data.access && data.access.mode === 'phone');
   const [hidden, setHidden] = useState(null); // the `at` dismissed this session
+  const [hiddenRename, setHiddenRename] = useState(null);
   const [hiddenSigs, setHiddenSigs] = useState(() => new Set()); // issues dismissed this session
   const bars = [];
+  if (!phoneView && ren && ren.at && Date.now() - ren.at < HOME_NOTICE_MS
+    && hiddenRename !== ren.at && !renameNoticeDismissed(ren.at)) {
+    bars.push(
+      <WarnBar
+        key="rename"
+        tone="info"
+        action={<Btn size="sm" variant="ghost" onClick={() => { dismissRenameNotice(ren.at); setHiddenRename(ren.at); }}>Dismiss</Btn>}
+      >
+        {ren.from || FORMER_BRAND} is now {BRAND}. Same data folder, same settings — nothing moved.
+      </WarnBar>,
+    );
+  }
   if (mig && mig.status === 'failed') {
     bars.push(
       <WarnBar key="mig-failed">
-        {BRAND} couldn’t copy your {FORMER_BRAND} settings into its own folder{mig.error ? <> ({mig.error})</> : null}. It keeps
+        {BRAND} couldn’t copy your {PULSE_NAME} settings into its own folder{mig.error ? <> ({mig.error})</> : null}. It keeps
         using <code>{mig.from}</code> for now and tries again at the next start. Nothing was lost.
       </WarnBar>,
     );
@@ -427,7 +447,7 @@ function HomeNotices({ data }) {
         tone="info"
         action={<Btn size="sm" variant="ghost" onClick={() => { dismissHomeNotice(mig.at); setHidden(mig.at); }}>Dismiss</Btn>}
       >
-        {FORMER_BRAND} is now {BRAND}. Your settings and history were copied from <code>{mig.from}</code> to{' '}
+        {PULSE_NAME} is now {BRAND}. Your settings and history were copied from <code>{mig.from}</code> to{' '}
         <code>{data.home}</code>. The old folder stays as a backup and is never deleted.
       </WarnBar>,
     );
@@ -469,7 +489,7 @@ function HomeNotices({ data }) {
 // clipped when a part starts a line (styles.css .bs).
 function BrandSub({ version, children }) {
   return (
-    <div className="brand-sub" title={version ? `${BRAND} v${version}` : undefined}>
+    <div className="brand-sub" title={version ? `${BRAND} v${version} — Every agent, under one glass` : undefined}>
       <span className="bs">{children}</span>
     </div>
   );
@@ -937,7 +957,7 @@ function Footer({ data }) {
 }
 
 // ---- whole-page states (no payload yet / stopped) -------------------------------------------------
-// icon="brand" shows the Burnglass mark (loading); any other icon sits in a
+// icon="brand" shows the Nightglass mark (loading); any other icon sits in a
 // neutral tile, or an amber one with tone="warn" (the server can't be reached).
 function PageState({ icon, tone, title, children }) {
   return (

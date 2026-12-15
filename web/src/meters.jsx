@@ -314,9 +314,9 @@ const CODEX_REACHED = {
 };
 
 // ---- why rate-limited: the usage-check journal + other pollers --------------------
-// payload.meters.checks (every check Burnglass made: result, the wait Anthropic
+// payload.meters.checks (every check Nightglass made: result, the wait Anthropic
 // asked for, what triggered it), .observed (Claude Code status-line readings in
-// use) and .hints (a non-Burnglass status line / an OpenUsage tray, after a 429).
+// use) and .hints (a non-Nightglass status line / an OpenUsage tray, after a 429).
 const CHECK_WORD = { ok: 'OK', limited: 'rate-limited', login: 'login rejected', error: 'failed' };
 const TRIGGER_WORD = { dashboard: 'dashboard open', background: 'background', recheck: 'Recheck', enable: 'turned on' };
 const mins = (ms) => Math.round(ms / 60000);

@@ -1,6 +1,6 @@
 // Ported from CheesyPoofs346/openusage-windows (tray/) under the MIT License,
 // Copyright (c) 2026 Robin Ebers. Renamed per that project's trademark policy;
-// adapted to be fed by Burnglass's (formerly Pulse's) local /api/summary. See strip/LICENSE-openusage.
+// adapted to be fed by Nightglass's (formerly Burnglass's / Pulse's) local /api/summary. See strip/LICENSE-openusage.
 
 using System.Drawing.Drawing2D;
 using System.Globalization;
@@ -12,11 +12,11 @@ using System.Text.Json.Nodes;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
-namespace BurnglassStrip;
+namespace NightglassStrip;
 
-// Burnglass Strip host for Windows. A borderless strip painted onto the taskbar band; a left-click pops
+// Nightglass Strip host for Windows. A borderless strip painted onto the taskbar band; a left-click pops
 // a borderless, rounded WebView2 window (web/index.html) rendering the popover UI, fed by the running
-// Burnglass server's local HTTP API instead of the upstream Swift engine.
+// Nightglass server's local HTTP API instead of the upstream Swift engine.
 static class Program
 {
     [STAThread]
@@ -25,7 +25,7 @@ static class Program
         ApplicationConfiguration.Initialize();
 
         // Headless end-to-end check: show the popover, fetch + render real data, write what the
-        // WebView actually rendered to %TEMP%\burnglass_strip_selftest.json, then exit. Verifies the full
+        // WebView actually rendered to %TEMP%\nightglass_strip_selftest.json, then exit. Verifies the full
         // path (window → HTTP API → transform → DOM) without a human clicking the strip.
         if (args.Contains("--selftest"))
         {
@@ -54,12 +54,12 @@ static class Program
                 ? File.ReadAllText(args[at + 1])
                 : (ServerApi.FetchSummary() is string s ? SummaryTransform.ToUi(s) : "[]");
             strip.SetData(stripJson);
-            strip.RenderToFile(Path.Combine(Path.GetTempPath(), "burnglass_striptest_usage.png"), showPrice: false);
-            strip.RenderToFile(Path.Combine(Path.GetTempPath(), "burnglass_striptest_price.png"), showPrice: true);
+            strip.RenderToFile(Path.Combine(Path.GetTempPath(), "nightglass_striptest_usage.png"), showPrice: false);
+            strip.RenderToFile(Path.Combine(Path.GetTempPath(), "nightglass_striptest_price.png"), showPrice: true);
             return;
         }
 
-        // FROZEN name (predates the rename): a Pulse-era pulse-strip.exe and a new burnglass-strip.exe
+        // FROZEN name (predates the rename): a Pulse-era pulse-strip.exe, a Burnglass-era burnglass-strip.exe and a nightglass-strip.exe
         // must exclude each other, or both would paint the taskbar.
         using var mutex = new Mutex(true, "PulseStrip_SingleInstance", out bool isNew);
         if (!isNew) return; // already running
@@ -180,7 +180,7 @@ sealed class AppHost : IDisposable
 
     // Heartbeat against the cheap statusline feed. Unreachable server (no live server.json, or a dead
     // port) → retry every 30s with the strip resting on last-good cells (a fresh install with no cache
-    // shows the "Burnglass" resting state); 40 consecutive failures → clean exit.
+    // shows the "Nightglass" resting state); 40 consecutive failures → clean exit.
     // stripEnabled:false in the feed (the dashboard toggle turned the strip off) → clean exit.
     private void StatusTick()
     {
@@ -264,8 +264,9 @@ sealed class AppHost : IDisposable
 /// Where the strip keeps its state. Burnglass 2.0 moved the server's home from ~/.pulse to
 /// ~/.burnglass (a one-time COPY the server makes on its first start; ~/.pulse stays as a backup).
 /// Resolution mirrors the server's:
-///   1. BURNGLASS_HOME, else its permanent alias PULSE_HOME — verbatim, never mixed with ~/.pulse
-///      (the server passes BURNGLASS_HOME when it launches the strip);
+///   1. NIGHTGLASS_HOME, else BURNGLASS_HOME, else the permanent alias PULSE_HOME — verbatim, never mixed with ~/.pulse
+///      (the server passes BURNGLASS_HOME when it launches the strip; the data folder keeps its
+///      ~/.burnglass name after the Nightglass rename on purpose);
 ///   2. ~/.burnglass when it exists;
 ///   3. ~/.pulse when THAT exists — a Pulse 1.x server, or one that has not migrated yet. Creating
 ///      ~/.burnglass here instead would make the server skip its one-time copy of the user's data;
@@ -287,7 +288,9 @@ static class AppPaths
         string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         LegacyHome = Path.Combine(profile, ".pulse");
         NewHome = Path.Combine(profile, ".burnglass");
-        string? env = Environment.GetEnvironmentVariable("BURNGLASS_HOME");
+        // NIGHTGLASS_HOME > BURNGLASS_HOME > PULSE_HOME; an empty value never masks a later one.
+        string? env = Environment.GetEnvironmentVariable("NIGHTGLASS_HOME");
+        if (string.IsNullOrWhiteSpace(env)) env = Environment.GetEnvironmentVariable("BURNGLASS_HOME");
         if (string.IsNullOrWhiteSpace(env)) env = Environment.GetEnvironmentVariable("PULSE_HOME");
         if (!string.IsNullOrWhiteSpace(env))
         {
@@ -303,7 +306,7 @@ static class AppPaths
     private static readonly Lazy<bool> HomeIsLegacyLazy;
 
     /// The home IS the Pulse-era ~/.pulse: picked because only ~/.pulse exists, OR pinned there by
-    /// BURNGLASS_HOME / PULSE_HOME (the server does exactly that after a failed migration, and a user
+    /// NIGHTGLASS_HOME / BURNGLASS_HOME / PULSE_HOME (the server does exactly that after a failed migration, and a user
     /// may pin PULSE_HOME to it). Decided by the folder itself, links followed: being pinned says
     /// nothing about WHICH folder the home is.
     public static bool HomeIsLegacy => HomeIsLegacyLazy.Value;
@@ -690,7 +693,7 @@ static class SummaryTransform
     /// The dashboard's categorical source series, DARK values (web/src/styles.css --s1…--s6; the
     /// popover is dark-only). Assigned by position in the server's allSources, like lib.js
     /// makeColorMap, so every source wears the same colour here as on the dashboard.
-    internal static readonly string[] SourceSeries = { "#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300" };
+    internal static readonly string[] SourceSeries = { "#8f7dff", "#1fa7d8", "#e0569b", "#c99212", "#12a587", "#e0702e" };
 
     /// The dashboard's built-in source labels (web/src/lib.js SOURCE_LABELS). A custom source's own
     /// label (payload.sourceMeta) wins; an unknown key shows raw — lib.js srcLabel.
@@ -821,7 +824,7 @@ static class SummaryTransform
             {
                 ["providerId"] = "claude",
                 ["displayName"] = "Claude",
-                ["message"] = "No Claude Code session found — sign in with Claude Code and Burnglass picks it up."
+                ["message"] = "No Claude Code session found — sign in with Claude Code and Nightglass picks it up."
             });
         }
 
@@ -1084,10 +1087,10 @@ sealed class PopoverForm : Form
     private int Margin_ => (int)MathF.Round(MarginCss * Dpi);
 
     // Popover backdrop = the page's own background (--tray in web/index.html, the Command Center
-    // dark --bg #0a0b0f), so nothing ever flashes a mismatched box. Dark-only.
-    private static readonly Color Backdrop = Color.FromArgb(0x0a, 0x0b, 0x0f);
-    // The page's --card-line (#22252f) as a COLORREF (0x00BBGGRR): the 1 px border Windows 11 draws.
-    private const int BorderColorRef = 0x002F2522;
+    // dark --bg #0b0b0f), so nothing ever flashes a mismatched box. Dark-only.
+    private static readonly Color Backdrop = Color.FromArgb(0x0b, 0x0b, 0x0f);
+    // The page's --card-line (#1f1f27, the dashboard's --line) as a COLORREF (0x00BBGGRR): the 1 px border Windows 11 draws.
+    private const int BorderColorRef = 0x00271F1F;
 
     // Windows 11 (build 22000+): DWM rounds the corners (anti-aliased) and draws the flyout's border
     // and shadow itself (OnHandleCreated). Windows 10 keeps the GDI region + class drop shadow.
@@ -1599,10 +1602,10 @@ sealed class PopoverForm : Form
                 "height:document.body.scrollHeight,textLen:document.body.innerText.length})");
             try
             {
-                File.WriteAllText(Path.Combine(Path.GetTempPath(), "burnglass_strip_selftest.json"),
+                File.WriteAllText(Path.Combine(Path.GetTempPath(), "nightglass_strip_selftest.json"),
                     probe ?? "null");
                 // Capture what the WebView actually paints, so the popover can be inspected headlessly.
-                var png = Path.Combine(Path.GetTempPath(), "burnglass_strip_selftest.png");
+                var png = Path.Combine(Path.GetTempPath(), "nightglass_strip_selftest.png");
                 using (var fs = File.Create(png))
                 {
                     await _web.CoreWebView2.CapturePreviewAsync(

@@ -2,7 +2,8 @@
 'use strict';
 
 /*
- * Burnglass (formerly Pulse) — a local, zero-dependency usage dashboard for
+ * Nightglass (formerly Burnglass, and Pulse before that) — a local,
+ * zero-dependency usage dashboard for
  * Claude Code, OpenAI Codex and other coding agents.
  *
  * Reads the newline-delimited JSON session logs Claude Code writes under
@@ -18,7 +19,7 @@
  *   - api.github.com — version check + community-reach counters (PUBLIC repo
  *     numbers read IN, nothing sent OUT), and — on the start right after a
  *     one-click update, packaged Windows exe only — that release's strip
- *     asset (the Burnglass Strip is refreshed to the server's version).
+ *     asset (the Nightglass Strip is refreshed to the server's version).
  *     Opt-out for all of it: --no-update-check.
  *   - api.anthropic.com — Claude account limit meters. Opt-in.
  *   - api.anthropic.com/v1/organizations/… — a Console organization's API
@@ -30,22 +31,28 @@
  *   - api.meshy.ai — Meshy 3D credit balance + task credit usage. Opt-in
  *     TWICE (config `meshy: true` AND a stored `meshyApiKey`).
  *   The Meshy API key and the Anthropic Admin API key are the only
- *   credentials Burnglass stores (both pasted by the user): header-only,
+ *   credentials Nightglass stores (both pasted by the user): header-only,
  *   never logged, never in a payload, never in a URL, each sent to its own
  *   provider's host and nowhere else.
  *   - the Discord desktop client's LOCAL socket (opt-in; not the network).
  *
- * FROZEN COMPATIBILITY IDENTIFIERS (the product was called Pulse up to v1.34;
- * these still say "pulse" ON PURPOSE — old and new processes, companions and
- * browser tabs meet each other during every upgrade): the `X-Pulse: 1`
- * mutation header (X-Burnglass is accepted too, but requestShutdown SENDS
- * X-Pulse so v2 can stop a running v1), the `PulseTray<port>` and
+ * FROZEN COMPATIBILITY IDENTIFIERS (the product was called Pulse up to v1.34
+ * and Burnglass in 2.0–2.7; these still say "pulse" / "burnglass" ON PURPOSE
+ * — old and new processes, companions and browser tabs meet each other during
+ * every upgrade): the `X-Pulse: 1` mutation header (X-Burnglass and
+ * X-Nightglass are accepted too, but requestShutdown SENDS X-Pulse so a new
+ * server can stop a running v1), the `PulseTray<port>` and
  * `PulseStrip_SingleInstance` mutexes, the HKCU Run value name `Pulse`, the
  * `pulse-*` localStorage keys, the Discord client id + `pulse` asset key,
- * every CLI flag, the /api response shapes, port 4747, the PULSE_* env vars
- * (BURNGLASS_* aliases win), the PULSE_VERSION constant name (make-exe greps
- * it) and the v1 release-asset names (pulse.exe / pulse-linux / pulse-macos
- * must stay on every 2.x release: v1.x self-updaters match them exactly).
+ * every CLI flag, the /api response shapes, port 4747, the data folder
+ * ~/.burnglass and every file name in it, the PULSE_* / BURNGLASS_* env vars
+ * (NIGHTGLASS_* > BURNGLASS_* > PULSE_*), the `burnglass_phone*` cookies, the
+ * PULSE_VERSION constant name (make-exe greps it) and the older release-asset
+ * names (pulse.exe / pulse-linux / pulse-macos and burnglass.exe /
+ * burnglass-linux / burnglass-macos / burnglass-strip.exe must stay on every
+ * release: v1.x and v2.x self-updaters match them exactly). Never create a
+ * GitHub repo named claudeusage, Pulse-Usage-Monitor or Burnglass under
+ * ReFxFrank — that drops the rename redirect the installed base depends on.
  */
 
 const fs = require('fs');
@@ -60,14 +67,35 @@ const zlib = require('zlib'); // zstdDecompressSync (Node >= 22.15 / 23.8) for c
 // Version — keep in sync with package.json (build/make-exe.mjs enforces this).
 // The constant keeps its v1 NAME: make-exe's drift check greps for it.
 const PULSE_VERSION = '2.7.4';
-const BRAND = 'Burnglass';
+// Product name (Burnglass in 2.0–2.7, Pulse up to v1.34). Must equal web/src
+// lib.js BRAND; sent as payload.brand and /api/health brand. BRAND_SLUG is the
+// lowercase file / exe / User-Agent form. The data folder keeps its Burnglass
+// name (~/.burnglass) on purpose — see HOME.
+const BRAND = 'Nightglass';
+const BRAND_SLUG = 'nightglass';
+const FORMER_BRAND = 'Burnglass';
+const FORMER_BRANDS = ['Burnglass', 'Pulse'];
+// Exe base names, newest first. Every list of exe / asset / strip names below
+// is built from this ONE list (a missed name is how upgrade bugs happen); the
+// older names are kept forever — installed copies keep their own file name.
+const EXE_BASES = [BRAND_SLUG, 'burnglass', 'pulse'];
+// A product name another of our servers reported (/api/health, /api/summary):
+// plain letters/digits/spaces only, else null — it is printed to terminals.
+function cleanBrand(v) { return typeof v === 'string' && /^[A-Za-z][A-Za-z0-9 ]{0,31}$/.test(v) ? v : null; }
+// The strip exe under each name (nightglass-strip.exe first). Drives
+// findPulseStrip, the launch dedupe, the post-update refresh, stopStrips,
+// cleanupStripLeftovers and --uninstall.
+const STRIP_NAMES = EXE_BASES.map((b) => b + '-strip.exe');
 
-// BURNGLASS_<NAME> wins; PULSE_<NAME> (the v1 spelling) stays a permanent,
-// silent alias so no user setup or test harness breaks. An empty value counts
-// as unset, so `BURNGLASS_X=` can never mask a real PULSE_X.
+// NIGHTGLASS_<NAME> wins, then BURNGLASS_<NAME>, then PULSE_<NAME> (the v1
+// spelling): both older prefixes stay permanent, silent aliases so no user
+// setup or test harness breaks. An empty value counts as unset, so
+// `NIGHTGLASS_X=` / `BURNGLASS_X=` can never mask a real later spelling.
 function envv(name) {
-  const v = process.env['BURNGLASS_' + name];
-  if (v !== undefined && v !== '') return v;
+  for (const prefix of ['NIGHTGLASS_', 'BURNGLASS_']) {
+    const v = process.env[prefix + name];
+    if (v !== undefined && v !== '') return v;
+  }
   return process.env['PULSE_' + name];
 }
 const SERVER_START = Date.now();
@@ -153,9 +181,9 @@ function rotateLogFile() {
 }
 
 // ---------------------------------------------------------------------------
-// HOME — ~/.burnglass is the ONLY place Burnglass writes (config, logs,
+// HOME — ~/.burnglass is the ONLY place Nightglass writes (config, logs,
 // history, caches, effort sidecar). Resolution, first match wins:
-//   1. BURNGLASS_HOME, else PULSE_HOME (v1 alias) — the user pinned it: used
+//   1. NIGHTGLASS_HOME, else BURNGLASS_HOME, else PULSE_HOME (aliases) — the user pinned it: used
 //      VERBATIM, never migrated, and no legacy compat reads/writes apply.
 //   2. ~/.burnglass when it exists.
 //   3. ~/.pulse (Pulse <= 1.34) when only IT exists and holds Pulse files
@@ -335,13 +363,13 @@ function writeConfig(patch) {
     fs.writeFileSync(configFilePath(), JSON.stringify(next, null, 2) + '\n', hasKey ? { mode: 0o600 } : undefined);
     if (hasKey && process.platform !== 'win32') {
       try { if (fs.statSync(configFilePath()).mode & 0o077) fs.chmodSync(configFilePath(), 0o600); }
-      catch (e) { console.warn('[burnglass] could not make config.json user-only: ' + e.message); }
+      catch (e) { console.warn('[nightglass] could not make config.json user-only: ' + e.message); }
     }
     wrote = true;
     configWriteError = null;
   } catch (e) {
     configWriteError = (e && e.code) || (e && e.message) || 'error';
-    console.warn('[burnglass] could not write config: ' + e.message);
+    console.warn('[nightglass] could not write config: ' + e.message);
   }
   // Clearing or changing the Meshy key must not leave the OLD plaintext key
   // behind in the v1 home, where a stale v1 copy would keep using it.
@@ -502,6 +530,7 @@ function adoptHome(dir) {
   summaryMemo = { at: 0, payload: null };
   statuslineMemo = { at: 0, data: null };
   stripMemo = { at: 0, key: null, path: null };
+  renameMarker = { loaded: false, value: null };
 }
 function migrateHome() {
   if (explicitHome()) { homeMigration = null; return; }
@@ -559,11 +588,11 @@ function migrateHome() {
     adoptHome(next);
     if (copied.length) {
       homeMigration = { status: 'migrated', from: legacy, at, by: PULSE_VERSION, justNow: true, copied: copied.length };
-      console.log('[burnglass] moved your settings and history: copied ' + copied.length + ' item(s) from ' +
+      console.log('[nightglass] moved your settings and history: copied ' + copied.length + ' item(s) from ' +
         legacy + ' to ' + next + ' (the old folder is kept, untouched, as a backup)');
     } else {
       homeMigration = null; // nothing moved — never claim it did
-      console.log('[burnglass] now using ' + next + ' (' + legacy + ' held no settings or history to copy; it is left untouched)');
+      console.log('[nightglass] now using ' + next + ' (' + legacy + ' held no settings or history to copy; it is left untouched)');
     }
     scrubLegacyMeshyKeyIfCopied();
   } catch (e) {
@@ -571,7 +600,7 @@ function migrateHome() {
     if (isDir(next)) { adoptHome(next); homeMigration = readMigrationMarker(next); return; } // a racing peer won
     adoptHome(legacy); // degraded: fully working on ~/.pulse, retried next start
     homeMigration = { status: 'failed', from: legacy, error: (e && e.message) || String(e) };
-    console.warn('[burnglass] could not move ' + legacy + ' to ' + next + ' (' + homeMigration.error +
+    console.warn('[nightglass] could not move ' + legacy + ' to ' + next + ' (' + homeMigration.error +
       ') — running from the old folder for now; retried on the next start.');
   }
 }
@@ -609,11 +638,11 @@ function scrubLegacyMeshyKey(onlyIf) {
     }
   } catch (e) {
     try { fs.unlinkSync(tmp); } catch (_) {}
-    console.warn('[burnglass] could not remove the Meshy API key from ' + f + ': ' + e.message +
+    console.warn('[nightglass] could not remove the Meshy API key from ' + f + ': ' + e.message +
       ' — delete the "meshyApiKey" line there yourself.');
     return false;
   }
-  console.log('[burnglass] removed the Meshy API key from the old ' + f + ' (it now lives only in ' + configFilePath() + ')');
+  console.log('[nightglass] removed the Meshy API key from the old ' + f + ' (it now lives only in ' + configFilePath() + ')');
   return true;
 }
 function scrubLegacyMeshyKeyIfCopied() {
@@ -632,6 +661,60 @@ function refreshLegacyTrayScript(port) {
   const next = trayScript(port);
   try { if (fs.readFileSync(f, 'utf8') === next) return; } catch (_) {}
   try { fs.writeFileSync(f, next); } catch (_) {}
+}
+
+// RENAME NOTICE (Burnglass → Nightglass). The data folder keeps its Burnglass
+// name, so nothing moves: the dashboard only says so once. On the first
+// Nightglass start of a home that already holds Burnglass data (config.json
+// or history/) and no marker, the port owner writes
+// <home>/renamed-to-nightglass.json {from:'Burnglass', at, by}; a fresh home
+// (or one a Pulse → home copy filled in THIS start — that user gets the Pulse
+// notice instead) gets the same marker with fresh:true and shows nothing.
+// payload.rename = {from, at} while a non-fresh marker is ≤ 14 days old.
+// Never written when the live home IS ~/.pulse (degraded, pinned or linked —
+// rule 3b): rename stays null there. Short-lived commands only READ it.
+const RENAME_MARKER = 'renamed-to-' + BRAND_SLUG + '.json';
+const RENAME_NOTICE_MS = 14 * 86400 * 1000;
+let renameMarker = { loaded: false, value: null }; // value = {from, at, fresh}
+function readRenameMarker(home) {
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(home, RENAME_MARKER), 'utf8'));
+    if (!j || typeof j !== 'object' || Array.isArray(j)) return null;
+    const at = +j.at;
+    if (!Number.isFinite(at) || at <= 0) return null;
+    const from = FORMER_BRANDS.includes(j.from) ? j.from : FORMER_BRAND;
+    return { from, at, fresh: j.fresh === true };
+  } catch (_) { return null; }
+}
+function noteRename() {
+  const home = appHome();
+  renameMarker = { loaded: true, value: readRenameMarker(home) };
+  if (renameMarker.value) return;
+  if (sameEntry(home, legacyHomePath())) return; // never a new file in ~/.pulse
+  const fresh = !!(homeMigration && homeMigration.justNow) ||
+    !(isFileAt(path.join(home, 'config.json')) || isDir(path.join(home, 'history')));
+  const rec = { from: FORMER_BRAND, at: Date.now(), by: PULSE_VERSION };
+  if (fresh) rec.fresh = true;
+  try {
+    fs.mkdirSync(home, { recursive: true });
+    // 'wx': a racing peer's marker wins (read back below).
+    fs.writeFileSync(path.join(home, RENAME_MARKER), JSON.stringify(rec, null, 2) + '\n', { flag: 'wx' });
+    renameMarker.value = { from: rec.from, at: rec.at, fresh };
+    if (!fresh) console.log('[nightglass] ' + FORMER_BRAND + ' is now ' + BRAND + ' — same data folder (' + homeLabel() + '), nothing moved.');
+  } catch (e) {
+    renameMarker.value = readRenameMarker(home);
+    if (!renameMarker.value && !(e && e.code === 'EEXIST')) {
+      console.warn('[nightglass] could not write ' + RENAME_MARKER + ' (' + ((e && e.code) || errMsg(e)) + ') — the rename notice is skipped.');
+    }
+  }
+}
+function renameForPayload(now) {
+  if (!renameMarker.loaded) renameMarker = { loaded: true, value: readRenameMarker(appHome()) };
+  const m = renameMarker.value;
+  if (!m || m.fresh) return null;
+  const t = now || Date.now();
+  if (t - m.at > RENAME_NOTICE_MS || m.at - t > 86400 * 1000) return null;
+  return { from: m.from, at: m.at };
 }
 
 // Wrap a callback so multiple emission paths (stream error + end, request
@@ -923,8 +1006,8 @@ function logUnknownModel(model, borrowedFrom) {
   if (model && !_unknownModels.has(model)) {
     _unknownModels.add(model);
     console.warn(borrowedFrom
-      ? `[burnglass] unknown model "${model}" — priced as "${borrowedFrom}" (closest known row). Add it to PRICING.`
-      : `[burnglass] unknown model "${model}" — using __default__ pricing. Add it to PRICING.`);
+      ? `[nightglass] unknown model "${model}" — priced as "${borrowedFrom}" (closest known row). Add it to PRICING.`
+      : `[nightglass] unknown model "${model}" — using __default__ pricing. Add it to PRICING.`);
   }
 }
 
@@ -1255,7 +1338,7 @@ function standardCostForEntry(e) {
 // background completion windows (beta 2026-11-17: 2 h = −30%, 8 h = −40% on
 // GPT-6.2 Astra/Sol, GPT-6.1 Terra, GPT-6 Luna), and Codex's rule that GPT-6.1
 // Sol usage drawn from a SUBSCRIPTION has no long-context surcharge —
-// Burnglass prices every row at API list, so a >272K 6.1 Sol turn still
+// Nightglass prices every row at API list, so a >272K 6.1 Sol turn still
 // shows 2×/1.5×.
 const GPT56_SOL = {
   // List price $5/$30 (cached $0.50). OpenAI ran a $4/$20 (cached $0.40)
@@ -1863,8 +1946,8 @@ function codexRolloutFiles() {
 // GEMINI_CLI_HOME, else the OS home: GEMINI_CLI_HOME is Gemini CLI's OWN
 // variable and names the folder it creates `.gemini` INSIDE (gemini-cli
 // paths.ts homedir(), since 2026-01-07; an empty value counts as unset, as
-// there). Burnglass used to read it as the .gemini folder itself, so a
-// relocated Gemini CLI was never found. GEMINI_DIR is Burnglass's own override
+// there). Nightglass used to read it as the .gemini folder itself, so a
+// relocated Gemini CLI was never found. GEMINI_DIR is Nightglass's own override
 // and pins the `.gemini` folder itself.
 function geminiHome() { return process.env.GEMINI_CLI_HOME || os.homedir(); }
 function geminiDir() { return process.env.GEMINI_DIR || path.join(geminiHome(), '.gemini'); }
@@ -1975,7 +2058,7 @@ function customSourcesConfig() {
       const k = JSON.stringify(row.name);
       if (!customSourceWarned.has(k)) {
         customSourceWarned.add(k);
-        console.warn('[burnglass] customSources: dropped ' + k + ' — ' + why);
+        console.warn('[nightglass] customSources: dropped ' + k + ' — ' + why);
       }
       continue;
     }
@@ -2704,7 +2787,7 @@ function readCodexZst(f) {
   if (typeof zlib.zstdDecompressSync !== 'function') {
     if (!zstdMissingWarned) {
       zstdMissingWarned = true;
-      console.warn(`[burnglass] compressed Codex rollouts (*.jsonl.zst) skipped — reading them needs Node >= 22.15 or >= 23.8 (running ${process.version})`);
+      console.warn(`[nightglass] compressed Codex rollouts (*.jsonl.zst) skipped — reading them needs Node >= 22.15 or >= 23.8 (running ${process.version})`);
     }
     return undefined;
   }
@@ -2715,7 +2798,7 @@ function readCodexZst(f) {
   } catch (err) {
     if (!zstdBadWarned.has(f)) {
       zstdBadWarned.add(f);
-      console.warn(`[burnglass] could not decompress Codex rollout ${path.basename(f)}: ${err.code || err.message}`);
+      console.warn(`[nightglass] could not decompress Codex rollout ${path.basename(f)}: ${err.code || err.message}`);
     }
     return undefined;
   }
@@ -3356,7 +3439,7 @@ function parseClineFile(filePath, source = 'cline') {
 // it is split off into `effort` so the base model prices from its own row.
 // Its own codenames (gemini-3.8-flash-n, gemini-4-argon-trial) have no public
 // price and fall to the logged default, like any unknown model.
-// The folder follows ANTIGRAVITY_DIR, else GEMINI_DIR (Burnglass's pin of the
+// The folder follows ANTIGRAVITY_DIR, else GEMINI_DIR (Nightglass's pin of the
 // .gemini folder), else ~/.gemini — but NOT GEMINI_CLI_HOME: that is Gemini
 // CLI's own variable, and nothing says Antigravity (a separate app) reads it.
 function antigravityDir() {
@@ -3745,7 +3828,7 @@ function parseCustomFile(filePath, src) {
     if (fs.statSync(filePath).size > CUSTOM_SOURCE_MAX_BYTES) {
       if (!customSourceWarned.has(filePath)) {
         customSourceWarned.add(filePath);
-        console.warn(`[burnglass] custom source "${src.name}": ${filePath} exceeds ${CUSTOM_SOURCE_MAX_BYTES / 1048576} MB — skipped (rotate the log into a directory of smaller files)`);
+        console.warn(`[nightglass] custom source "${src.name}": ${filePath} exceeds ${CUSTOM_SOURCE_MAX_BYTES / 1048576} MB — skipped (rotate the log into a directory of smaller files)`);
       }
       return { entries: [], sessionMeta: {}, ultracodeSessions: [], effortEvents: [] };
     }
@@ -3956,7 +4039,7 @@ function parseAll() {
         const k = 'overlap:' + src.name + ':' + keys[0]; // per row: each offender is diagnosable
         if (!customSourceWarned.has(k)) {
           customSourceWarned.add(k);
-          console.warn(`[burnglass] customSources: "${src.name}" points at ${f}, which another source already ingests — ignored (custom sources must have their own log files)`);
+          console.warn(`[nightglass] customSources: "${src.name}" points at ${f}, which another source already ingests — ignored (custom sources must have their own log files)`);
         }
         continue;
       }
@@ -4105,7 +4188,7 @@ function parseAll() {
   // into entries (memoized on the store). Keys are 'aa:…', unique by
   // construction, so they never meet a log entry in the dedup above.
   try { for (const e of anthropicApiEntries()) merged.push(e); }
-  catch (err) { console.warn('[burnglass] anthropic api: ' + err.message); }
+  catch (err) { console.warn('[nightglass] anthropic api: ' + err.message); }
 
   const agentBits = [];
   if (geminiFiles.length) agentBits.push(`${geminiFiles.length} gemini`);
@@ -4115,7 +4198,7 @@ function parseAll() {
   if (antigravityFiles.length) agentBits.push(`${antigravityFiles.length} antigravity`);
   if (customFiles.length) agentBits.push(`${customFiles.length} custom`);
   const agentStr = agentBits.length ? ', ' + agentBits.join(', ') : '';
-  console.log(`[burnglass] walked ${files.length} file(s) (${claudeFiles.length} claude, ${codexFiles.length} codex${agentStr}) in ${walkMs}ms; parsed ${parsed}, skipped ${skipped} (cached)${failed ? `, ${failed} unreadable (will retry)` : ''}; ${merged.length} unique usage records`);
+  console.log(`[nightglass] walked ${files.length} file(s) (${claudeFiles.length} claude, ${codexFiles.length} codex${agentStr}) in ${walkMs}ms; parsed ${parsed}, skipped ${skipped} (cached)${failed ? `, ${failed} unreadable (will retry)` : ''}; ${merged.length} unique usage records`);
   return {
     entries: merged, sessionMeta, ultracodeSessions, effortEvents,
     fileCount: files.length, codexFileCount: codexFiles.length,
@@ -5254,7 +5337,7 @@ function sealHistory(entries) {
       fs.writeFileSync(tmp, next);
       fs.renameSync(tmp, file);
       wrote = true;
-    } catch (err) { console.warn('[burnglass] history write failed: ' + err.message); }
+    } catch (err) { console.warn('[nightglass] history write failed: ' + err.message); }
   }
   if (wrote) historyCache = { sig: '', data: null }; // force reload on next read
 }
@@ -5320,7 +5403,7 @@ function selfCheck(payload, asc, rawBlocks) {
   if (dups > 0) issues.push(`${dups} duplicate dedup key(s) survived`);
 
   if (issues.length) {
-    for (const i of issues) console.warn('[burnglass] self-check: ' + i);
+    for (const i of issues) console.warn('[nightglass] self-check: ' + i);
   }
   return { ok: issues.length === 0, issues };
 }
@@ -5507,6 +5590,10 @@ function buildSummary(sourceFilter, opts) {
   // the one-time ~/.pulse → ~/.burnglass move, and the read-only Claude Code
   // settings.json check (status line / effort hook pointing at a deleted exe).
   payload.brand = BRAND;
+  payload.formerBrands = FORMER_BRANDS;
+  // One-time "Burnglass is now Nightglass" notice: {from, at} while ≤ 14 days
+  // old, else null (see RENAME NOTICE). Phones get null (/api/summary).
+  payload.rename = renameForPayload();
   payload.home = appHome();
   payload.exeName = seaApi ? path.basename(process.execPath) : null;
   payload.homeMigration = homeMigration;
@@ -5827,7 +5914,7 @@ function computePlanValue(periods, now) {
 // Per-account plan value (2.7.1). An account's spend = its share of the
 // Claude Code split (period.byAccount, list prices) plus, for the ONE account
 // the user says Claude Desktop signs in with, the whole Claude Desktop part
-// (byAccount._desktop — Desktop signs in on its own, so Burnglass can't tell
+// (byAccount._desktop — Desktop signs in on its own, so Nightglass can't tell
 // its account; the user's setting applies to every day shown, not from when it
 // was set). Unattributed / cloud / other-model rows count toward no account.
 // Account-level like the global plan: computed from the unfiltered periods.
@@ -5924,7 +6011,8 @@ function exportCsv(payload, period, data) {
 
 // ---------------------------------------------------------------------------
 // SINGLE-EXECUTABLE (SEA) SUPPORT
-// When packaged as pulse.exe / pulse-linux (see build/make-exe.mjs), the
+// When packaged as nightglass.exe / nightglass-linux / nightglass-macos (aliases
+// burnglass-*, pulse-*; see build/make-exe.mjs), the
 // frontend is embedded as SEA assets keyed "web/dist/<relpath>" and read via
 // node:sea instead of the filesystem. In a normal checkout seaApi is null and
 // everything reads from disk as before.
@@ -5942,7 +6030,7 @@ function seaAsset(key) {
 
 // ---------------------------------------------------------------------------
 // UPDATES
-// Burnglass's only DEFAULT-ON network calls (the opt-in ones — account
+// Nightglass's only DEFAULT-ON network calls (the opt-in ones — account
 // meters, Codex usage, Meshy — live in their own sections; see CLAUDE.md),
 // and only when enabled (default on; --no-update-check /
 // BURNGLASS_NO_UPDATE_CHECK (PULSE_NO_UPDATE_CHECK) / {"updateCheck":false}
@@ -5952,18 +6040,21 @@ function seaAsset(key) {
 //     verify its sha256 digest from the API, swap executables via rename
 //     (a running exe can be renamed, just not deleted), relaunch, exit.
 //   - after that relaunch (--after-update, packaged Windows only): the SAME
-//     release's strip asset, when a managed Burnglass Strip is out of date
+//     release's strip asset, when a managed Nightglass Strip is out of date
 //     (see refreshStripAfterUpdate beside the strip code).
 // Any failure leaves the current install untouched and points at the
 // releases page instead. No usage data is ever transmitted.
 //
-// REPO RENAMES: the repo was claudeusage → Pulse-Usage-Monitor → Burnglass.
-// GitHub 301-redirects every old name (API and web) as long as nobody
-// re-creates a repo under an old name — NEVER reuse `claudeusage` or
-// `Pulse-Usage-Monitor` under ReFxFrank, or every v1.x updater (which still
-// calls the old slug) loses its update path. fetchUrl follows the 301.
+// REPO RENAMES: the repo was claudeusage → Pulse-Usage-Monitor → Burnglass →
+// Nightglass. GitHub 301-redirects every old name (API and web) as long as
+// nobody re-creates a repo under an old name — NEVER reuse `claudeusage`,
+// `Pulse-Usage-Monitor` or `Burnglass` under ReFxFrank, or every v1.x / v2.x
+// updater (which still calls its old slug) loses its update path. fetchUrl
+// follows the 301. Ship this slug only in a release built AFTER the GitHub
+// rename (before it, the new slug 404s every update check).
 // ---------------------------------------------------------------------------
-const UPDATE_REPO = 'ReFxFrank/Burnglass';
+const UPDATE_REPO = 'ReFxFrank/Nightglass';
+const REPO_URL = 'https://github.com/' + UPDATE_REPO;
 const RELEASES_PAGE = 'https://github.com/' + UPDATE_REPO + '/releases';
 const UPDATE_API_URL = envv('UPDATE_API') ||
   'https://api.github.com/repos/' + UPDATE_REPO + '/releases/latest';
@@ -6031,7 +6122,7 @@ function fetchUrl(u, opts, cb) {
   try {
   req = mod.get(u, {
     headers: {
-      'User-Agent': 'burnglass/' + PULSE_VERSION,
+      'User-Agent': BRAND_SLUG + '/' + PULSE_VERSION,
       'Accept': 'application/vnd.github+json, application/octet-stream, */*',
       ...(headers || {}),
     },
@@ -6064,16 +6155,16 @@ function fetchUrl(u, opts, cb) {
   req.on('error', (e) => cb(e));
 }
 
-// Release asset names. v2 publishes burnglass-* AND byte-identical legacy
-// pulse-* copies (v1.x updaters match those exact names). The updater picks
-// the asset matching its OWN filename first, so a self-updated pulse.exe keeps
-// pulling pulse.exe; then the new name, then the legacy one — robust to a
-// release that is missing either spelling. BURNGLASS_SELF_EXE_NAME is a test
-// hook (the suites run under plain `node`).
+// Release asset names. A release publishes nightglass-* AND byte-identical
+// burnglass-* (v2.x updaters) and pulse-* (v1.x updaters) copies — those
+// match the exact names. The updater picks the asset matching its OWN
+// filename first, so a self-updated burnglass.exe / pulse.exe keeps pulling
+// its own name; then the new name, then the older ones — robust to a release
+// that is missing a spelling. BURNGLASS_SELF_EXE_NAME is a test hook (the
+// suites run under plain `node`).
 function platformAssetNames() {
-  const names = process.platform === 'win32' ? ['burnglass.exe', 'pulse.exe']
-    : process.platform === 'darwin' ? ['burnglass-macos', 'pulse-macos']
-      : ['burnglass-linux', 'pulse-linux'];
+  const suffix = process.platform === 'win32' ? '.exe' : process.platform === 'darwin' ? '-macos' : '-linux';
+  const names = EXE_BASES.map((b) => b + suffix);
   const me = String(envv('SELF_EXE_NAME') || path.basename(process.execPath)).toLowerCase();
   const own = names.find((n) => n === me);
   return own ? [own, ...names.filter((n) => n !== own)] : names;
@@ -6090,7 +6181,7 @@ function checkForUpdate(done) {
     if (err) {
       updateState.status = 'error';
       updateState.error = 'update check failed: ' + err.message;
-      console.warn('[burnglass] ' + updateState.error);
+      console.warn('[nightglass] ' + updateState.error);
       return done && done(updateState);
     }
     let rel = null;
@@ -6116,10 +6207,10 @@ function checkForUpdate(done) {
       // One-click install requires a verifiable download: no published sha256
       // digest → the UI offers the releases page instead (fail closed).
       updateState.installSupported = !!(seaApi && updateAsset && updateAsset.url && updateAsset.digest);
-      console.log(`[burnglass] update available: v${updateState.latest} (running v${PULSE_VERSION}) — ${RELEASES_PAGE}`);
+      console.log(`[nightglass] update available: v${updateState.latest} (running v${PULSE_VERSION}) — ${RELEASES_PAGE}`);
     } else {
       updateState.status = 'uptodate';
-      console.log(`[burnglass] up to date (v${PULSE_VERSION})`);
+      console.log(`[nightglass] up to date (v${PULSE_VERSION})`);
     }
     done && done(updateState);
   });
@@ -6139,7 +6230,7 @@ function installUpdate(done) {
   const oldPath = exePath + '.old';
   updateState.status = 'downloading';
   updateState.error = null;
-  console.log(`[burnglass] downloading v${updateState.latest} (${updateAsset.name})…`);
+  console.log(`[nightglass] downloading v${updateState.latest} (${updateAsset.name})…`);
 
   fetchUrl(updateAsset.url, { asStream: true, timeoutMs: 300000 }, (err, res) => {
     if (err) return failInstall('download failed: ' + err.message, done);
@@ -6164,7 +6255,7 @@ function installUpdate(done) {
           return failInstall('sha256 mismatch — refusing to install', done);
         }
         updateState.status = 'installing';
-        console.log(`[burnglass] verified download (${(bytes / 1048576).toFixed(1)} MB, sha256 ok) — swapping executables`);
+        console.log(`[nightglass] verified download (${(bytes / 1048576).toFixed(1)} MB, sha256 ok) — swapping executables`);
         try { fs.unlinkSync(oldPath); } catch (_) {}
         fs.renameSync(exePath, oldPath);
         try {
@@ -6177,7 +6268,7 @@ function installUpdate(done) {
         refreshCompatTwins(exePath);
         done && done(null); // answer the HTTP request before the process exits
         if (envv('UPDATE_NO_RELAUNCH')) {
-          console.log('[burnglass] UPDATE_NO_RELAUNCH set — staying on the old process');
+          console.log('[nightglass] UPDATE_NO_RELAUNCH set — staying on the old process');
           return;
         }
         relaunchAfterUpdate(exePath);
@@ -6189,16 +6280,17 @@ function installUpdate(done) {
   });
 }
 
-// An installer-upgraded folder holds burnglass.exe AND a compat pulse.exe
-// twin (Claude Code hooks, pinned taskbar items and old Run values point at
-// the old name). After a verified swap, refresh the twin from the new bytes
+// An installer-upgraded folder holds nightglass.exe AND compat burnglass.exe /
+// pulse.exe twins (Claude Code hooks, pinned taskbar items and old Run values
+// point at the old names). Whichever of the three is running, every OTHER one
+// that already exists is refreshed (never created). After a verified swap, refresh the twin from the new bytes
 // the same rename-aside way — a running `--statusline` copy can be renamed,
 // not overwritten. Never fatal: a stale twin still works (/api changes are
 // additive) and the next update retries it.
 function compatTwins(exePath) {
   if (process.platform !== 'win32') return [];
   const dir = path.dirname(exePath), me = path.basename(exePath).toLowerCase();
-  return ['burnglass.exe', 'pulse.exe'].filter((n) => n !== me)
+  return EXE_BASES.map((b) => b + '.exe').filter((n) => n !== me)
     .map((n) => path.join(dir, n)).filter(isFileAt);
 }
 function refreshCompatTwins(exePath) {
@@ -6211,10 +6303,10 @@ function refreshCompatTwins(exePath) {
         try { fs.renameSync(twin + '.old', twin); } catch (_) {}
         throw e;
       }
-      console.log('[burnglass] refreshed ' + path.basename(twin) + ' (same folder, same version)');
+      console.log('[nightglass] refreshed ' + path.basename(twin) + ' (same folder, same version)');
     } catch (e) {
       try { fs.unlinkSync(twin + '.download'); } catch (_) {}
-      console.warn('[burnglass] could not refresh ' + path.basename(twin) + ': ' + ((e && e.message) || e));
+      console.warn('[nightglass] could not refresh ' + path.basename(twin) + ': ' + ((e && e.message) || e));
     }
   }
 }
@@ -6222,7 +6314,7 @@ function refreshCompatTwins(exePath) {
 function failInstall(msg, done) {
   updateState.status = 'error';
   updateState.error = msg + ' — download manually: ' + RELEASES_PAGE;
-  console.error('[burnglass] ' + updateState.error);
+  console.error('[nightglass] ' + updateState.error);
   try { fs.unlinkSync(process.execPath + '.download'); } catch (_) {}
   done && done(new Error(msg));
 }
@@ -6235,15 +6327,15 @@ function relaunchAfterUpdate(exePath) {
   if (process.platform === 'win32' && !wantConsole && !passthrough.includes('--daemon-child')) {
     passthrough.push('--daemon-child');
   }
-  console.log(`[burnglass] restarting as v${updateState.latest}…`);
+  console.log(`[nightglass] restarting as v${updateState.latest}…`);
   if (wantConsole && process.platform === 'win32') {
-    console.log('[burnglass] (Burnglass reopens in a new console window)');
+    console.log('[nightglass] (' + BRAND + ' reopens in a new console window)');
   }
   const relaunchFailed = (e) => {
     updateState.status = 'error';
     updateState.error = 'relaunch failed: ' + ((e && e.message) || e) +
       ` — the new version is installed at ${exePath}; start it manually.`;
-    console.error('[burnglass] ' + updateState.error);
+    console.error('[nightglass] ' + updateState.error);
   };
   setTimeout(() => {
     let child;
@@ -6272,7 +6364,7 @@ function cleanupOldExecutable() {
   try {
     if (fs.existsSync(oldPath)) {
       fs.unlinkSync(oldPath);
-      console.log('[burnglass] removed previous version (' + path.basename(oldPath) + ')');
+      console.log('[nightglass] removed previous version (' + path.basename(oldPath) + ')');
     }
   } catch (_) { /* still locked — next start */ }
   // A crash mid-download can strand a partial .download file too.
@@ -6344,7 +6436,7 @@ function refreshReach(done) {
       if (stars != null) reachState.stars = stars;
       reachState.status = (reachState.downloads != null || reachState.stars != null) ? 'ok' : 'error';
       if (downloads != null || stars != null) {
-        console.log(`[burnglass] community reach: ${reachState.downloads != null ? reachState.downloads : '?'} downloads, ${reachState.stars != null ? reachState.stars : '?'} stars`);
+        console.log(`[nightglass] community reach: ${reachState.downloads != null ? reachState.downloads : '?'} downloads, ${reachState.stars != null ? reachState.stars : '?'} stars`);
       }
       done && done(reachState);
     });
@@ -6364,7 +6456,7 @@ function reachForPayload() {
 }
 
 // ---------------------------------------------------------------------------
-// DISPLAY CURRENCY — every cost Burnglass computes stays in US dollars, the
+// DISPLAY CURRENCY — every cost Nightglass computes stays in US dollars, the
 // providers' list-price unit: every payload number, the history archive and
 // the CSV / JSON exports are USD, and the API shapes are frozen. A chosen
 // currency only changes how money is SHOWN: payload.currency (additive, in
@@ -6463,7 +6555,7 @@ function persistFxCache() {
     fs.renameSync(tmp, f);
   } catch (e) {
     try { fs.unlinkSync(tmp); } catch (_) {}
-    console.warn('[burnglass] could not save exchange rates: ' + e.message);
+    console.warn('[nightglass] could not save exchange rates: ' + e.message);
   }
 }
 
@@ -6517,12 +6609,12 @@ function refreshFx(done) {
       fxState.error = null;
       fxState.nextAttemptAt = now + FX_OK_MS;
       persistFxCache();
-      console.log('[burnglass] exchange rates: ECB reference rates of ' + t.date + ' (' + Object.keys(t.rates).length + ' currencies)');
+      console.log('[nightglass] exchange rates: ECB reference rates of ' + t.date + ' (' + Object.keys(t.rates).length + ' currencies)');
     } else {
       fxState.error = err ? err.message : 'unexpected response';
       fxState.status = fxState.rates ? 'stale' : 'error';
       fxState.nextAttemptAt = now + FX_ERR_MS;
-      console.warn('[burnglass] exchange rates: fetch failed (' + fxState.error + ')' +
+      console.warn('[nightglass] exchange rates: fetch failed (' + fxState.error + ')' +
         (fxState.rates ? ' — keeping the ECB rates of ' + fxState.date : ''));
     }
     // New rates change every displayed amount — no memoized payload may outlive them.
@@ -6823,7 +6915,7 @@ function refreshAccountMeters(done, trigger) {
     metersState.status = 'no-login';
     dropRolledMeterBuckets();
     metersState.error = IS_MAC
-      ? 'No Claude Code login found — Burnglass checked ~/.claude/.credentials.json and the macOS Keychain. ' +
+      ? 'No Claude Code login found — ' + BRAND + ' checked ~/.claude/.credentials.json and the macOS Keychain. ' +
         'If a Keychain permission dialog appeared, choose "Always Allow"; if you have never used Claude Code ' +
         'on this Mac, run `claude` in Terminal once.'
       : 'No Claude Code login found on this machine — run `claude` in a terminal once to log in.';
@@ -6874,7 +6966,7 @@ function refreshAccountMeters(done, trigger) {
         schedule(waitMs);
         metersState.status = 'rate-limited';
         metersState.error = metersRateLimitMessage(waitMs);
-        console.warn('[burnglass] account meters: ' + metersState.error);
+        console.warn('[nightglass] account meters: ' + metersState.error);
         // The backoff survives a restart: a relaunch must not ask again at once.
         persistMetersCache();
         return done && done(metersState);
@@ -6888,9 +6980,9 @@ function refreshAccountMeters(done, trigger) {
           (looksExpired ? ' — the token file is stale. ' : ' — ') +
           'Start a Claude Code CLI session on this machine (run `claude` in a terminal) to refresh ' +
           '~/.claude/.credentials.json; the desktop app keeps its own login and may not update that file. ' +
-          'Burnglass never writes credentials.'
+          BRAND + ' never writes credentials.'
         : 'meters fetch failed: ' + err.message;
-      console.warn('[burnglass] account meters: ' + metersState.error);
+      console.warn('[nightglass] account meters: ' + metersState.error);
       return done && done(metersState);
     }
     meters429Streak = 0;
@@ -6916,7 +7008,7 @@ function refreshAccountMeters(done, trigger) {
     // (scope.surface.display_name — e.g. "apps", or a Claude Duet allowance);
     // those render the same way, keyed surface_scoped:*. Claude Duet has no
     // local log and no API, so a surface row is the only Duet-specific number
-    // Burnglass can ever show; otherwise its usage lives inside the shared
+    // Nightglass can ever show; otherwise its usage lives inside the shared
     // windows: its chats in the 5-hour and weekly ones, its background work
     // (morning brief, check-ins) in the weekly one only (support article
     // 17631495). A surface row that duplicates a legacy key
@@ -6990,7 +7082,7 @@ function refreshAccountMeters(done, trigger) {
     metersState.status = 'ok';
     metersState.lastGoodAt = Date.now();
     metersState.error = buckets.length ? null : 'no usage buckets in response';
-    console.log(`[burnglass] account meters refreshed (${buckets.length} bucket(s))`);
+    console.log(`[nightglass] account meters refreshed (${buckets.length} bucket(s))`);
     persistMetersCache(!!acctTrack && claudeCredsMtime() !== acctTrack.creds);
     // This account's last good reading, kept for when another one is signed in.
     fileClaudeAccountReading(acctTrack, buckets, metersState.noFiveHour, cred.plan);
@@ -7017,16 +7109,16 @@ function dropRolledMeterBuckets() {
 // ---- usage-check journal + status-line observations -------------------------
 // Anthropic rate-limits the usage endpoint PER ACCOUNT, and Claude Code itself,
 // status-line tools and usage widgets all call it with the same login — so a
-// 429 here rarely means Burnglass alone asked too often. Two things help:
-//   1. A journal of every check Burnglass made (time, Anthropic's answer, the
+// 429 here rarely means Nightglass alone asked too often. Two things help:
+//   1. A journal of every check Nightglass made (time, Anthropic's answer, the
 //      wait it asked for, what triggered it, any rate-limit headers it sent),
 //      so the dashboard can show how often WE asked, plus hints about other
-//      pollers (a non-Burnglass Claude Code status line; an OpenUsage tray,
+//      pollers (a non-Nightglass Claude Code status line; an OpenUsage tray,
 //      which polls the same endpoint, still running). In memory only.
 //   2. Claude Code hands its status line the 5-hour and weekly limits on every
 //      redraw (stdin `rate_limits.five_hour` / `.seven_day`: used_percentage +
 //      resets_at, read from its own API response headers — no extra request).
-//      Burnglass's --statusline forwards them (POST /api/meters/observe), so
+//      Nightglass's --statusline forwards them (POST /api/meters/observe), so
 //      those two meters stay live without the endpoint, even through a 429
 //      backoff, and while they are fresh the endpoint is asked only every
 //      METERS_OBS_MS (for the per-model rows). "Fresh" = every window the
@@ -7219,8 +7311,8 @@ function noFiveHourLimit(merged) {
 
 // Other pollers on this machine (hints only, read-only, refreshed at most every
 // 5 minutes and only after Anthropic has rate-limited a check): a Claude Code
-// status line that isn't Burnglass's (many status-line tools call the same
-// endpoint) and a running OpenUsage tray (the companion Burnglass used to
+// status line that isn't Nightglass's (many status-line tools call the same
+// endpoint) and a running OpenUsage tray (the companion Nightglass used to
 // launch; it polls the endpoint itself).
 let meterHints = { at: 0, statusLine: null, otherApps: [], checking: false };
 function statusLineToolName(command) {
@@ -7273,7 +7365,7 @@ function retryInText(waitMs) {
 function metersRateLimitMessage(waitMs) {
   // The limit is per ACCOUNT: Claude Code itself and every tool signed in to
   // the same Claude login count against it (the dashboard's "Why?" shows how
-  // often Burnglass asked and what else may be asking).
+  // often Nightglass asked and what else may be asking).
   return 'Anthropic rate-limited the usage check (HTTP 429) — retrying ' + retryInText(waitMs) +
     '. The limit is per account: Claude Code and other tools signed in to it count too.';
 }
@@ -7323,7 +7415,7 @@ function removeMetersCache() {
   if (!metersCacheOwner) return;
   const f = metersCachePath();
   if (!f) return;
-  try { fs.unlinkSync(f); console.log('[burnglass] account meters off — removed ' + homeLabel(METERS_CACHE_FILE)); } catch (_) { /* none */ }
+  try { fs.unlinkSync(f); console.log('[nightglass] account meters off — removed ' + homeLabel(METERS_CACHE_FILE)); } catch (_) { /* none */ }
 }
 
 function persistMetersCache(unowned) {
@@ -7368,7 +7460,7 @@ function persistMetersCache(unowned) {
     try { fs.unlinkSync(tmp); } catch (_) {}
     if (!metersCacheWarned) {
       metersCacheWarned = true;
-      console.warn('[burnglass] account meters: could not save ' + homeLabel(METERS_CACHE_FILE) + ' (' + e.message +
+      console.warn('[nightglass] account meters: could not save ' + homeLabel(METERS_CACHE_FILE) + ' (' + e.message +
         ') — the last reading will not survive a restart');
     }
   }
@@ -7410,13 +7502,13 @@ function restoreMetersCache() {
     if (st.size > METERS_CACHE_MAX_BYTES) throw new Error('too large');
     raw = fs.readFileSync(f, 'utf8');
   } catch (e) {
-    if (e && e.code !== 'ENOENT') console.warn('[burnglass] account meters: ignoring ' + homeLabel(METERS_CACHE_FILE) + ' (' + e.message + ')');
+    if (e && e.code !== 'ENOENT') console.warn('[nightglass] account meters: ignoring ' + homeLabel(METERS_CACHE_FILE) + ' (' + e.message + ')');
     return;
   }
   let j = null;
   try { j = JSON.parse(raw); } catch (_) {}
   if (!j || typeof j !== 'object' || Array.isArray(j) || j.v !== 1) {
-    console.warn('[burnglass] account meters: ignoring an unrecognised ' + homeLabel(METERS_CACHE_FILE));
+    console.warn('[nightglass] account meters: ignoring an unrecognised ' + homeLabel(METERS_CACHE_FILE));
     return;
   }
   const now = Date.now();
@@ -7442,7 +7534,7 @@ function restoreMetersCache() {
       accountsState.dirty = true;
       persistAccounts(true);
     }
-    console.log('[burnglass] account meters: the saved reading belongs to ' +
+    console.log('[nightglass] account meters: the saved reading belongs to ' +
       (cacheAcct ? 'another Claude account' : 'no known Claude account') + ' — waiting for this login\'s first check');
     return;
   }
@@ -7501,7 +7593,7 @@ function restoreMetersCache() {
   }
   if (throttled) parts.push('still rate-limited — next check in ~' + Math.max(1, Math.round((metersState.nextAttemptAt - now) / 60000)) + 'm');
   else if (metersState.nextAttemptAt > now) parts.push('next check in ~' + Math.max(1, Math.round((metersState.nextAttemptAt - now) / 1000)) + 's');
-  console.log('[burnglass] account meters: ' + parts.join('; '));
+  console.log('[nightglass] account meters: ' + parts.join('; '));
 }
 
 // The freshest official five-hour bucket, if usable: its resets_at is an
@@ -7516,7 +7608,7 @@ function officialFiveHourBucket() {
 // ---------------------------------------------------------------------------
 // CLAUDE ACCOUNTS (2.7.0) — which Claude login was signed in, and when
 // One Claude Code config folder holds ONE login at a time; switching with
-// /logout + /login replaces it. Burnglass learns the switches by watching,
+// /logout + /login replaces it. Nightglass learns the switches by watching,
 // READ-ONLY, the `oauthAccount` block of Claude Code's global config file
 // (`~/.claude.json`, or `$CLAUDE_CONFIG_DIR/.claude.json`) next to the
 // change time of `.credentials.json`, and keeps a timeline in
@@ -7534,7 +7626,7 @@ function officialFiveHourBucket() {
 //     credentials file changed within ACCOUNT_SWITCH_WINDOW_MS of it (or
 //     there is no credentials file — macOS Keychain); otherwise it is
 //     `pending` and the current account stays.
-//   - Time Burnglass was not running is attributed to the account seen on
+//   - Time Nightglass was not running is attributed to the account seen on
 //     both sides when it is the same; when it changed, the gap is
 //     Unattributed (never guessed). Usage before the first observation is
 //     Unattributed too.
@@ -7593,7 +7685,7 @@ function accountTrackingEnabled() {
 }
 
 // Where Claude Code keeps its global config (read-only). CLAUDE_DIR is
-// Burnglass's own override: the file is looked for inside it (a
+// Nightglass's own override: the file is looked for inside it (a
 // CLAUDE_CONFIG_DIR-style folder) and beside it (the default ~/.claude layout),
 // never in the OS home — so a suite that points CLAUDE_DIR at a temp folder
 // never reads the real one. BURNGLASS_CLAUDE_JSON pins the file (test hook).
@@ -7775,11 +7867,11 @@ function loadAccountsIfNeeded() {
     if (!st.isFile() || st.size > ACCOUNTS_MAX_BYTES) throw new Error('too large');
     j = JSON.parse(fs.readFileSync(f, 'utf8'));
   } catch (e) {
-    if (e && e.code !== 'ENOENT') console.warn('[burnglass] Claude accounts: ignoring ' + homeLabel(ACCOUNTS_FILE) + ' (' + e.message + ')');
+    if (e && e.code !== 'ENOENT') console.warn('[nightglass] Claude accounts: ignoring ' + homeLabel(ACCOUNTS_FILE) + ' (' + e.message + ')');
     return;
   }
   if (!j || typeof j !== 'object' || Array.isArray(j) || j.v !== 1) {
-    console.warn('[burnglass] Claude accounts: ignoring an unrecognised ' + homeLabel(ACCOUNTS_FILE));
+    console.warn('[nightglass] Claude accounts: ignoring an unrecognised ' + homeLabel(ACCOUNTS_FILE));
     return;
   }
   const now = Date.now();
@@ -7847,7 +7939,7 @@ function persistAccounts(force) {
     accountsState.lastWriteAt = now; // don't retry on every poll
     if (!accountsWarned) {
       accountsWarned = true;
-      console.warn('[burnglass] Claude accounts: could not save ' + homeLabel(ACCOUNTS_FILE) + ' (' + e.message + ')');
+      console.warn('[nightglass] Claude accounts: could not save ' + homeLabel(ACCOUNTS_FILE) + ' (' + e.message + ')');
     }
   }
 }
@@ -7936,7 +8028,7 @@ function pollClaudeAccount(force) {
       const downSince = Math.max(accountsState.checkedAt || 0, tl[tl.length - 1].at);
       const credsMoved = cm == null || accountsState.credsMtime == null || cm !== accountsState.credsMtime;
       if (credsMoved || key == null || lastKey == null) {
-        // Changed while Burnglass was not running: the gap belongs to no one.
+        // Changed while Nightglass was not running: the gap belongs to no one.
         if (downSince < now - 1) pushAccountTimeline(downSince + 1, null);
         accountsState.current = null;
         if (key) acceptClaudeAccount(key, now, now);
@@ -8012,7 +8104,7 @@ function onClaudeAccountSwitched(prev, next, now) {
   _meterSamples.clear();
   if (metersEnabled()) persistMetersCache();
   if (accountsOwner && accountsState.started) {
-    console.log('[burnglass] Claude login changed — account meters now follow the signed-in account' +
+    console.log('[nightglass] Claude login changed — account meters now follow the signed-in account' +
       (next ? '' : ' (no account signed in)'));
   }
 }
@@ -8341,7 +8433,7 @@ function refreshCodexUsage(done) {
   const headers = {
     'Authorization': 'Bearer ' + auth.token,
     'Content-Type': 'application/json',
-    'User-Agent': 'burnglass/' + PULSE_VERSION,
+    'User-Agent': BRAND_SLUG + '/' + PULSE_VERSION,
   };
   if (auth.accountId) headers['ChatGPT-Account-Id'] = auth.accountId;
   fetchUrl(CODEX_USAGE_API_URL, { timeoutMs: 8000, headers }, (err, body) => {
@@ -8367,16 +8459,16 @@ function refreshCodexUsage(done) {
         schedule(waitMs);
         codexUsageState.status = 'rate-limited';
         codexUsageState.error = codexUsageRateLimitMessage(waitMs);
-        console.warn('[burnglass] codex account usage: ' + codexUsageState.error);
+        console.warn('[nightglass] codex account usage: ' + codexUsageState.error);
         return done && done(codexUsageState);
       }
       schedule(CODEX_USAGE_ERR_MS);
       codexUsageState.status = /HTTP 401|HTTP 403/.test(err.message) ? 'expired' : 'error';
       codexUsageState.error = codexUsageState.status === 'expired'
         ? 'ChatGPT rejected the Codex login (' + err.message + ') — run `codex` in a terminal once to ' +
-          'refresh ~/.codex/auth.json. Burnglass never writes credentials.'
+          'refresh ~/.codex/auth.json. ' + BRAND + ' never writes credentials.'
         : 'codex usage fetch failed: ' + err.message;
-      console.warn('[burnglass] codex account usage: ' + codexUsageState.error);
+      console.warn('[nightglass] codex account usage: ' + codexUsageState.error);
       return done && done(codexUsageState);
     }
     codexUsage429Streak = 0;
@@ -8396,7 +8488,7 @@ function refreshCodexUsage(done) {
     codexUsageState.error = null;
     // A partial reply stays 'ok' (a new status would read as "stale" in the
     // UI); the flag rides on the stats, and the error text is never logged.
-    console.log('[burnglass] codex account usage refreshed (' + stats.buckets.length + ' day bucket(s))' + (stats.partial ? ' (partial)' : ''));
+    console.log('[nightglass] codex account usage refreshed (' + stats.buckets.length + ' day bucket(s))' + (stats.partial ? ' (partial)' : ''));
     done && done(codexUsageState);
   });
 }
@@ -8508,7 +8600,7 @@ function refreshCodexLimits(done) {
   const headers = {
     'Authorization': 'Bearer ' + auth.token,
     'Content-Type': 'application/json',
-    'User-Agent': 'burnglass/' + PULSE_VERSION,
+    'User-Agent': BRAND_SLUG + '/' + PULSE_VERSION,
   };
   if (auth.accountId) headers['ChatGPT-Account-Id'] = auth.accountId;
   fetchUrl(CODEX_LIMITS_API_URL, { timeoutMs: 8000, headers }, (err, body) => {
@@ -8532,13 +8624,13 @@ function refreshCodexLimits(done) {
         schedule(waitMs);
         codexLimitsState.status = 'rate-limited';
         codexLimitsState.error = codexUsageRateLimitMessage(waitMs);
-        console.warn('[burnglass] codex plan limits: ' + codexLimitsState.error);
+        console.warn('[nightglass] codex plan limits: ' + codexLimitsState.error);
         return done && done(codexLimitsState);
       }
       schedule(CODEX_LIMITS_ERR_MS);
       codexLimitsState.status = /HTTP 401|HTTP 403/.test(err.message) ? 'expired' : 'error';
       codexLimitsState.error = 'codex plan limits fetch failed: ' + err.message;
-      console.warn('[burnglass] ' + codexLimitsState.error);
+      console.warn('[nightglass] ' + codexLimitsState.error);
       return done && done(codexLimitsState);
     }
     codexLimits429Streak = 0;
@@ -8556,7 +8648,7 @@ function refreshCodexLimits(done) {
     codexLimitsState.status = 'ok';
     codexLimitsState.lastGoodAt = Date.now();
     codexLimitsState.error = null;
-    console.log('[burnglass] codex plan limits refreshed (' + Object.keys(reading.windows).length + ' window(s))');
+    console.log('[nightglass] codex plan limits refreshed (' + Object.keys(reading.windows).length + ' window(s))');
     done && done(codexLimitsState);
   });
 }
@@ -8761,8 +8853,8 @@ function writeMeshyStore(store) {
     fs.mkdirSync(appHome(), { recursive: true });
     fs.writeFileSync(meshyStorePath(), JSON.stringify(store));
   } catch (e) {
-    // ~/.burnglass unwritable → Burnglass just re-pages next start. Never fatal.
-    console.warn('[burnglass] meshy: could not write task cache: ' + e.message);
+    // ~/.burnglass unwritable → Nightglass just re-pages next start. Never fatal.
+    console.warn('[nightglass] meshy: could not write task cache: ' + e.message);
   }
 }
 
@@ -8924,7 +9016,7 @@ function refreshMeshy(done) {
     // a hard 'error'.
     meshyState.status = status;
     meshyState.error = message;
-    console.warn('[burnglass] meshy: ' + message);
+    console.warn('[nightglass] meshy: ' + message);
     return finish(meshyState);
   };
   const softStatus = () => (meshyState.fetchedAt ? 'stale' : 'error');
@@ -8944,8 +9036,8 @@ function refreshMeshy(done) {
         schedule(MESHY_ERR_MS);
         meshyState.status = 'error';
         meshyState.error = 'Meshy rejected the API key (' + err.message + ') — check the key in the ' +
-          'dashboard or ' + homeLabel('config.json') + '. Burnglass will not retry until it changes.';
-        console.warn('[burnglass] meshy: ' + meshyState.error);
+          'dashboard or ' + homeLabel('config.json') + '. ' + BRAND + ' will not retry until it changes.';
+        console.warn('[nightglass] meshy: ' + meshyState.error);
         return finish(meshyState);
       }
       if (err.status === 429) {
@@ -9037,7 +9129,7 @@ function refreshMeshy(done) {
         meshyState.status = 'stale';
         meshyState.error = 'Meshy rate-limited the task listing (HTTP 429) — retrying in ~' +
           Math.max(1, Math.round(waitMs / 60000)) + 'm.';
-        console.warn('[burnglass] meshy: ' + meshyState.error);
+        console.warn('[nightglass] meshy: ' + meshyState.error);
         return finish(meshyState);
       }
       // A complete walk: report exactly what answered THIS time, even if that
@@ -9049,7 +9141,7 @@ function refreshMeshy(done) {
       meshyState.error = families.length ? null : 'no Meshy task endpoints answered — credits shown are balance only';
       // NOTE: nothing here logs the key, the balance aside. Task prompts are
       // never stored or logged either.
-      console.log('[burnglass] meshy refreshed (' + balance + ' credits left, ' +
+      console.log('[nightglass] meshy refreshed (' + balance + ' credits left, ' +
         families.length + ' family/families, +' + added + ' new / ' + updated + ' updated task(s), ' +
         (Date.now() - startedAt) + 'ms)');
       return finish(meshyState);
@@ -9123,7 +9215,7 @@ function meshyForPayload(background) {
 // counted from its local transcripts, and the org report contains the same
 // calls when Claude Code runs on this org. Billed rows carry a `product`:
 // claude_code / cowork / chat_cowork_unified (and cc_*) are left out, and so
-// is every row Burnglass can't attribute (no product label with a model,
+// is every row Nightglass can't attribute (no product label with a model,
 // "other", a value it doesn't know) — the user chose "err toward not counting".
 // The legacy report has NO product, so an estimate row counts only when its
 // API key is PROVEN clean by the billed data (the key had API-product usage
@@ -9176,7 +9268,7 @@ const AAPI_EST_MAX_HOURS = 168;             // estimate window cap (one legacy p
 const AAPI_MAX_PAGES = 60;                  // per request series — a hard politeness ceiling
 const AAPI_STORE_MAX_BYTES = 16 * 1024 * 1024;
 const AAPI_ANALYTICS_FLOOR = Date.UTC(2026, 0, 1); // starting_at may not be earlier
-const AAPI_USER_AGENT = 'Burnglass/' + PULSE_VERSION + ' (https://github.com/ReFxFrank/Burnglass)';
+const AAPI_USER_AGENT = BRAND + '/' + PULSE_VERSION + ' (' + REPO_URL + ')';
 // Products that may also be in THIS PC's local logs (Claude Code transcripts,
 // incl. Desktop / Cowork sessions) — left out unless the user opts in.
 const AAPI_LOCAL_PRODUCTS = new Set(['claude_code', 'cowork', 'chat_cowork_unified']);
@@ -9242,12 +9334,12 @@ function anthropicApiExcludedKeys() {
 // The same three reasons as phone access: a live home that IS ~/.pulse.
 function anthropicApiLegacyHomeReason() {
   if (!sameEntry(appHome(), legacyHomePath())) return null;
-  const head = 'Burnglass is using its old Pulse data folder (' + homeLabel() + '), where Anthropic API usage never stores an Admin key. ';
-  if (explicitHome()) return head + 'Point BURNGLASS_HOME at another folder to use it.';
+  const head = BRAND + ' is using its old Pulse data folder (' + homeLabel() + '), where Anthropic API usage never stores an Admin key. ';
+  if (explicitHome()) return head + 'Point NIGHTGLASS_HOME at another folder to use it.';
   if ((homeMigration && homeMigration.status === 'failed') || homeMigrationPending()) {
-    return head + 'It becomes available once the move to ~/.burnglass succeeds (Burnglass retries it at its next start).';
+    return head + 'It becomes available once the move to ~/.burnglass succeeds (' + BRAND + ' retries it at its next start).';
   }
-  return 'Burnglass’s data folder ~/.burnglass and the old Pulse folder ~/.pulse are the same folder here (one is a link ' +
+  return BRAND + '’s data folder ~/.burnglass and the old Pulse folder ~/.pulse are the same folder here (one is a link ' +
     'to the other), and Anthropic API usage never stores an Admin key in the old folder. Make ~/.burnglass a separate folder to use it.';
 }
 
@@ -9311,8 +9403,8 @@ function readAapiStore() {
   let store = emptyAapiStore();
   if (st && st.size <= AAPI_STORE_MAX_BYTES) {
     try { store = validAapiStore(JSON.parse(fs.readFileSync(p, 'utf8'))); }
-    catch (_) { console.warn('[burnglass] anthropic api: ignoring an unreadable ' + homeLabel('anthropic-api.json')); }
-  } else if (st) console.warn('[burnglass] anthropic api: ignoring an oversized ' + homeLabel('anthropic-api.json'));
+    catch (_) { console.warn('[nightglass] anthropic api: ignoring an unreadable ' + homeLabel('anthropic-api.json')); }
+  } else if (st) console.warn('[nightglass] anthropic api: ignoring an oversized ' + homeLabel('anthropic-api.json'));
   aapiStoreMemo = { sig, store, ver: aapiStoreMemo.ver + 1 };
   return store;
 }
@@ -9355,7 +9447,7 @@ function compactAapiStore(store, maxBytes, now) {
   }
   if (trimmed && !aapiTrimLogged) {
     aapiTrimLogged = true;
-    console.warn('[burnglass] anthropic api: the organization’s usage is too large to keep ' + AAPI_RETAIN_DAYS +
+    console.warn('[nightglass] anthropic api: the organization’s usage is too large to keep ' + AAPI_RETAIN_DAYS +
       ' days in ' + homeLabel('anthropic-api.json') + '; it now starts ' + localDateStr(store.keptFrom) + ' (sealed days stay in the archive)');
   }
   return json;
@@ -9375,7 +9467,7 @@ function writeAapiStore(store) {
     try { fs.unlinkSync(tmp); } catch (_) {}
     // The in-memory store was already changed: keep serving it, consistently.
     aapiStoreTouched(store);
-    console.warn('[burnglass] anthropic api: could not write ' + homeLabel('anthropic-api.json') + ': ' + e.message);
+    console.warn('[nightglass] anthropic api: could not write ' + homeLabel('anthropic-api.json') + ': ' + e.message);
   }
 }
 function removeAapiStore() {
@@ -9615,8 +9707,8 @@ function refreshAnthropicApi(done, opts) {
     aapiState.fetchedAt = Date.now();
     aapiState.billedLimited = false;
     aapiState.error = 'Anthropic rejected the Admin API key (' + err.message + '). It may be revoked or expired, or not be an ' +
-      'Admin key of an organization. Burnglass won’t retry it on its own until you change the key (or turn the source off and on).';
-    console.warn('[burnglass] anthropic api: ' + aapiState.error);
+      'Admin key of an organization. ' + BRAND + ' won’t retry it on its own until you change the key (or turn the source off and on).';
+    console.warn('[nightglass] anthropic api: ' + aapiState.error);
     end();
   };
   const throttled = (err) => {
@@ -9652,7 +9744,7 @@ function refreshAnthropicApi(done, opts) {
           aapiState.nextEstimateAt = Date.now() + AAPI_429_MAX_MS;
         } else aapiState.nextEstimateAt = Date.now() + AAPI_ERR_MS;
         aapiState.estimateError = msg;
-        console.warn('[burnglass] anthropic api: ' + msg);
+        console.warn('[nightglass] anthropic api: ' + msg);
         return wrapUp(billedOk);
       }
       const through = store.billedThrough;
@@ -9687,7 +9779,7 @@ function refreshAnthropicApi(done, opts) {
       // estimate-only run before any billed success this session
       aapiState.status = store.billedThrough != null ? 'stale' : aapiState.status;
     }
-    console.log('[burnglass] anthropic api refreshed (' + store.billed.length + ' billed / ' + store.est.length +
+    console.log('[nightglass] anthropic api refreshed (' + store.billed.length + ' billed / ' + store.est.length +
       ' estimate row(s), billed through ' + (store.billedThrough ? new Date(store.billedThrough).toISOString() : 'n/a') +
       ', ' + (Date.now() - startedAt) + 'ms)');
     end();
@@ -9739,7 +9831,7 @@ function refreshAnthropicApi(done, opts) {
       const waitMs = throttled(err);
       aapiState.billedLimited = true; // the payload re-renders "retrying in …" from nextBilledAt
       billedMsg = 'Anthropic rate-limited the usage read (HTTP 429)';
-      console.warn('[burnglass] anthropic api: ' + billedMsg + ' — retrying in ~' + Math.max(1, Math.round(waitMs / 60000)) + 'm');
+      console.warn('[nightglass] anthropic api: ' + billedMsg + ' — retrying in ~' + Math.max(1, Math.round(waitMs / 60000)) + 'm');
       // A 429 holds the estimate feed back as well — same organization limit.
       return wrapUp(false);
     }
@@ -9751,7 +9843,7 @@ function refreshAnthropicApi(done, opts) {
     aapiState.billedUnavailable = err.status === 400;
     billedMsg = 'billed usage read failed: ' + err.message +
       (err.status === 400 ? ' (the organization may not have the Usage and Cost Analytics API, e.g. with HIPAA readiness)' : '');
-    console.warn('[burnglass] anthropic api: ' + billedMsg);
+    console.warn('[nightglass] anthropic api: ' + billedMsg);
     // Billed figures stay as last read; the hours after them still get estimates.
     runEstimate(false);
   };
@@ -9967,17 +10059,16 @@ function resetAnthropicApiState(status) {
 // Requires a Discord Application ID (free, discord.com/developers) in
 // config discordClientId — client IDs are public identifiers, not secrets.
 // ---------------------------------------------------------------------------
-// The official application (registered by the repo owner as "Pulse" and
-// renamed "Burnglass" in the Developer Portal — the id is FROZEN, and so is
+// The official application (registered by the repo owner as "Pulse", renamed
+// "Burnglass" and then "Nightglass" in the Developer Portal — the id is FROZEN, and so is
 // the `pulse` idle-art asset key: the art behind it is swapped, not the key).
 // Client IDs are public identifiers — every rich-presence tool ships one.
-// Override with config discordClientId / env BURNGLASS_DISCORD_CLIENT_ID
+// Override with config discordClientId / env NIGHTGLASS_DISCORD_CLIENT_ID
 // (PULSE_DISCORD_CLIENT_ID) to use your own app.
 const DISCORD_CLIENT_ID_DEFAULT = '1527236432375189535';
 const DISCORD_TICK_MS = parseInt(envv('DISCORD_TICK_MS'), 10) || 15 * 1000;
 const DISCORD_RETRY_MS = 30 * 1000;
 const DISCORD_FAST_RETRY_MS = 4 * 1000; // quick re-sweeps right after a miss (startup race)
-const BURNGLASS_REPO_URL = 'https://github.com/' + UPDATE_REPO;
 
 function discordEnabled() { return readConfig().discordPresence === true; }
 function discordClientId() {
@@ -10062,8 +10153,8 @@ function discordConnect() {
       discordConnecting = false;
       discordState.status = 'discord-not-found';
       discordState.error = 'Discord desktop client not found — is it running? (Browser Discord has no local IPC.) ' +
-        'If Discord is open, make sure it and Burnglass run at the same privilege level (both normal, or both as admin). ' +
-        'Burnglass retries automatically.';
+        'If Discord is open, make sure it and ' + BRAND + ' run at the same privilege level (both normal, or both as admin). ' +
+        BRAND + ' retries automatically.';
       // Fast re-sweeps for the first few misses (covers a Discord/Pulse startup
       // race — heals in seconds instead of leaving "not found" up for 30s),
       // then back off. A one-shot timer drives the quick retries so they don't
@@ -10118,7 +10209,7 @@ function discordConnect() {
           discordState.status = 'ok';
           discordState.error = null;
           discordState.connectedAt = Date.now();
-          console.log('[burnglass] discord presence connected (' + p + ')');
+          console.log('[nightglass] discord presence connected (' + p + ')');
           sock.setTimeout(0);
           discordTick(); // publish immediately
         } else if (msg.evt === 'ERROR') {
@@ -10127,7 +10218,7 @@ function discordConnect() {
           // re-sent; the next real change is)
           discordState.status = 'error';
           discordState.error = 'Discord: ' + ((msg.data && msg.data.message) || 'unknown error');
-          console.warn('[burnglass] discord presence: ' + discordState.error);
+          console.warn('[nightglass] discord presence: ' + discordState.error);
         } else if (settled && msg.cmd === 'SET_ACTIVITY' && !msg.evt && discordState.status === 'error') {
           // A later activity was accepted — the error is over. Without this
           // the panel showed "error" until the next reconnect.
@@ -10447,7 +10538,7 @@ function discordRotateMs() {
 // it to SERVER_START would reset the timer to 0 on every process restart —
 // including the relaunch a self-update performs — which is jarring (your
 // "Pulse for 3h" jumps back to 0s just because it updated). So we PERSIST the
-// anchor to ~/.burnglass and reuse it when Burnglass was only briefly down: definitely
+// anchor to ~/.burnglass and reuse it when Nightglass was only briefly down: definitely
 // on a post-update relaunch (IS_AFTER_UPDATE), and on a quick manual restart
 // (last heartbeat within the grace window). A cold start after a long gap
 // resets, so the counter never shows a misleading multi-day age.
@@ -10489,16 +10580,21 @@ const DISCORD_STATE_TEXT = { working: 'working', thinking: 'thinking', waiting: 
 // the v2.0.0 tag, which never moves, so a later docs reshuffle on main can't
 // break anyone's presence (FROZEN: never delete/move those files at that tag;
 // a new art set gets a new pinned base). Discord's media proxy fetches them —
-// never Burnglass (no network call from here). Precedence per state: the
+// never Nightglass (no network call from here). Precedence per state: the
 // user's own state link > their Claude Code image (discordClaudeImage, which
 // has always covered every state) > this default. discordShowState:false =
 // static art (discordClaudeImage || 'claude'), as before.
-const DISCORD_DEFAULT_ART_BASE = 'https://raw.githubusercontent.com/ReFxFrank/Burnglass/v2.0.0/.github/assets/discord/';
+// Repo rename (Burnglass → Nightglass): the SAME tag and the SAME files, under
+// the new repo slug. Copies up to 2.7.x keep emitting the …/Burnglass/… path,
+// which resolves only through GitHub's rename redirect — so the v2.0.0 tag, the
+// commit below and their files stay forever, and no repo named Burnglass may
+// ever be created again under ReFxFrank.
+const DISCORD_DEFAULT_ART_BASE = 'https://raw.githubusercontent.com/ReFxFrank/Nightglass/v2.0.0/.github/assets/discord/';
 // Built-in animated Codex and Antigravity art: the GIFs added in PR #4. No
 // release tag holds them yet, so the base is PINNED to the FULL merge-commit
 // SHA (a short SHA can turn ambiguous and 404 later). Same rules as the Clawd
 // base: never move or delete these files at that commit; a new set gets a new base.
-const DISCORD_EXTRA_ART_BASE = 'https://raw.githubusercontent.com/ReFxFrank/Burnglass/6ded8285b7f84b7098ebdee062d5c4aec42eb6b5/.github/assets/discord/';
+const DISCORD_EXTRA_ART_BASE = 'https://raw.githubusercontent.com/ReFxFrank/Nightglass/6ded8285b7f84b7098ebdee062d5c4aec42eb6b5/.github/assets/discord/';
 // The Claude Code large image for a live state (working|thinking|waiting|idle|
 // null): the user's state link > their Claude Code image > the built-in
 // animated Clawd (idle/unknown → asleep); state art off → static art.
@@ -10604,7 +10700,7 @@ function buildDiscordActivity() {
   const assetText = prov === 'codex' ? (verb ? 'OpenAI Codex · ' + verb : 'Using OpenAI Codex')
     : prov === 'claude' ? (verb ? 'Claude Code · ' + verb : 'Using Claude Code')
     : prov === 'antigravity' ? (verb ? 'Antigravity · ' + verb : 'Using Antigravity')
-    : 'Burnglass — idle';
+    : BRAND + ' — idle';
   // Second line while active: "Opus 5.5 · Extra High · 3 sessions" — the
   // model + effort you're running and how many sessions are live. Absent when
   // idle (the activity collapses back to one line). Friends can see presence,
@@ -10626,7 +10722,7 @@ function buildDiscordActivity() {
       large_image: asset,
       large_text: assetText,
     },
-    buttons: [{ label: 'Get Burnglass', url: BURNGLASS_REPO_URL }],
+    buttons: [{ label: 'Get ' + BRAND, url: REPO_URL }],
     instance: false,
   };
 }
@@ -10970,14 +11066,19 @@ const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost']);
 // simple POSTs at localhost, so require a custom header — that forces a CORS
 // preflight no cross-origin page ever passes (we send no CORS headers) — plus
 // a loopback source address and a localhost Host header (DNS-rebinding guard).
+// `X-Pulse: 1` is the FROZEN wire header (v1 servers accept only it, and the
+// web app, tray and old strips send it); `X-Burnglass: 1` and
+// `X-Nightglass: 1` are aliases, accepted forever. Clients keep SENDING X-Pulse.
+function markedRequest(req) {
+  const h = req.headers;
+  return h['x-pulse'] === '1' || h['x-burnglass'] === '1' || h['x-nightglass'] === '1';
+}
 function allowMutation(req, res) {
   const ra = req.socket.remoteAddress || '';
   const isLoop = ra === '127.0.0.1' || ra === '::1' || ra === '::ffff:127.0.0.1';
   const hostHdr = String(req.headers.host || '')
     .replace(/:\d+$/, '').replace(/^\[|\]$/g, '').toLowerCase();
-  // `X-Pulse: 1` is the FROZEN wire header (v1 servers accept only it, and
-  // the web app, tray and old strips send it); `X-Burnglass: 1` is an alias.
-  const marked = req.headers['x-pulse'] === '1' || req.headers['x-burnglass'] === '1';
+  const marked = markedRequest(req);
   if (req.method === 'POST' && isLoop && LOOPBACK_HOSTS.has(hostHdr) && marked) {
     return true;
   }
@@ -11046,7 +11147,11 @@ function probeInstance(port, cb) {
     res.on('end', () => {
       try {
         const j = JSON.parse(body);
-        if (j && j.ok) return cb({ kind: 'pulse', version: j.version || null });
+        // kind 'pulse' = one of ours (internal, never sent). `brand` is
+        // additive since the Nightglass rename; older servers have none.
+        if (j && j.ok) {
+          return cb({ kind: 'pulse', version: j.version || null, brand: cleanBrand(j.brand) });
+        }
       } catch (_) {}
       cb({ kind: 'other' });
     });
@@ -11056,9 +11161,11 @@ function probeInstance(port, cb) {
   req.on('error', (e) => cb(e && e.code === 'ECONNREFUSED' ? { kind: 'free' } : { kind: 'other' }));
 }
 
-// What to call a running instance by its /api/health version: v1 was Pulse.
-function instanceName(version) {
-  return version && versionNum(version) >= versionNum('2.0.0-alpha') ? BRAND : 'Pulse';
+// What to call a running instance: the brand its /api/health reports (since
+// the Nightglass rename), else by version — 2.0–2.7.x was Burnglass, v1 Pulse.
+function instanceName(version, brand) {
+  if (brand) return brand;
+  return version && versionNum(version) >= versionNum('2.0.0-alpha') ? FORMER_BRAND : 'Pulse';
 }
 
 // Port taken — say WHO has it. The classic upgrade trap is double-clicking a
@@ -11067,17 +11174,17 @@ function diagnosePortConflict(port) {
   probeInstance(port, (inst) => {
     if (inst.kind === 'pulse') {
       const v = inst.version ? 'v' + inst.version : 'an older version (v1.0.3 or earlier)';
-      console.error(`\n[burnglass] Another ${instanceName(inst.version)} — ${v} — is already running on port ${port}.`);
+      console.error(`\n[nightglass] Another ${instanceName(inst.version, inst.brand)} — ${v} — is already running on port ${port}.`);
       if (inst.version === PULSE_VERSION) {
-        console.error(`[burnglass] The dashboard is already available: http://localhost:${port}`);
+        console.error(`[nightglass] The dashboard is already available: http://localhost:${port}`);
       } else {
-        console.error(`[burnglass] This is v${PULSE_VERSION}. Stop the old one first — from its dashboard`);
-        console.error('[burnglass] (Server panel → Stop), its console window, or Task Manager →');
-        console.error('[burnglass] burnglass.exe / pulse.exe → End task — then run this again.');
+        console.error(`[nightglass] This is v${PULSE_VERSION}. Stop the old one first — from its dashboard`);
+        console.error('[nightglass] (Server panel → Stop), its console window, or Task Manager →');
+        console.error('[nightglass] ' + EXE_BASES.map((b) => b + '.exe').join(' / ') + ' → End task — then run this again.');
       }
     } else {
-      console.error(`\n[burnglass] Port ${port} is already in use by another program.`);
-      console.error('[burnglass] Try: --port 4748   (or set PORT=)');
+      console.error(`\n[nightglass] Port ${port} is already in use by another program.`);
+      console.error('[nightglass] Try: --port 4748   (or set PORT=)');
     }
     holdOpenAndExit(1);
   });
@@ -11106,51 +11213,55 @@ function openBrowser(port) {
 
 // ---------------------------------------------------------------------------
 // WINDOWS TRAY (opt-in: --tray or {"tray": true})
-// A hand-rolled notification-area icon with zero dependencies: Burnglass
+// A hand-rolled notification-area icon with zero dependencies: Nightglass
 // writes a PowerShell script to its home (the only writable location) and
 // spawns it detached. The script owns a WinForms NotifyIcon: tooltip refreshed
 // from the slim /api/statusline feed (loopback only — the tray never talks to
 // any provider), left-click opens the mini overview, right-click menu offers
-// the dashboard / mini / Stop Burnglass / Exit tray. A named mutex (per port,
+// the dashboard / mini / Stop Nightglass / Exit tray. A named mutex (per port,
 // FROZEN as `PulseTray<port>` so a v1 icon and a v2 icon exclude each other
 // during the upgrade handoff) makes it single-instance, and it exits by
 // itself once the server stops answering.
 //
 // Icons follow the brand guide (BRAND.md "Tray"): the tray NEVER loads the app
-// icon (its ember dot sits in the status slot and would read as a warning).
-// It shows `tray-base` (ice dot) when meters are off / no login / stale /
-// loading, and swaps the WHOLE icon to `tray-status-{good,warn,crit}` for the
-// live Claude 5-hour window — good = solid green disc, warn = yellow ring,
-// crit = red disc with a white bar — at the dashboard's alertThresholds
+// icon (its mint point sits in the status slot and would read as a status).
+// It shows `tray-base` (a dimmed neutral ring) when meters are off / no login /
+// stale / loading, and swaps the WHOLE icon to `tray-status-{good,warn,crit}` for the
+// live Claude 5-hour window — good = the violet C-ring with its mint point,
+// warn = an amber ring inside a neutral ring, crit = a red disc with a white
+// bar inside a neutral ring — at the dashboard's alertThresholds
 // (default 80 / 95). Shape carries the state; the tooltip carries the %.
 // The per-size PNGs (16/20/24/32, picked from the DPI's small-icon size) are
 // embedded below as base64, decoded once at start: no per-tick GDI churn.
 // ---------------------------------------------------------------------------
-// Generated from the brand kit (tray-base-N.png, tray-status-<state>-N.png).
+// Generated from the Nightglass brand set (redesign-wip/brand-final/tray-icons.json:
+// tray-{base,good,warn,crit}-N.png, dark-taskbar set). Every name in the tray
+// script must stay ASCII and free of quotes (it is spliced into PS strings);
+// BRAND is.
 const TRAY_ICONS = {
   base: {
-    16: 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAB/ElEQVR4nIxTzWsTURD/vdetrGklVqNJiPjVkwXxJHowEA+KsaDgQXvQgwe9eLOlKOLJSKpS/CtEbyJSvw5qsvTmRTx40BaKFI0nixabpDvTeS/7tkm/6MDs7G9+M495M2+8noGjGc3qIYNPK6XSzAylALCo/DgsRqzDqib8O1I86inixwwaMjldiV4YWZz/BwUTTBbb5MhGOC38FcXo1qCwaDxEhOyp81YNZgpbGeJ3fDs2vCIqagFJFqfSGrkzF6xyVDPHwcK3Her8xJTULSdh17EC/FTa6u7jhSiI4PjOQyjmtTtxz7lLcNJ/8Soye/fF5aZ29GFsrIRq9T2C4APK5RJSO/ssrxL7B9h09+TLT2iXy1kfs9NTGL9xDXdvj2Bw8GwHPzHxCsM3R+HZCqJur5TcwX7UZSL5fH4VZ31yHR13ex2x/LokL/dgLZmd+g5/awJBpbKKMz6T59nuytT+fP2M7YeOWHJh5htuXR9GbWbaFle+V0Kj2cSJ6CqTQYBH5Qd2CsrPHrD1pwtFHL4zbgO+3Jfkj6+xGdHuUfyqvMH/3z+t1qpvOx7RRtZMYU6mkDQz/fHiSas3zQYQ70K75ah3ESaeU1tSuafyDoYM2b0taYPC+b9u6za0GnjW5ff4kyEp2S5kwvpCLzXqHWu3llVMNfk+93RjZAkAAP//EzMXwwAAAAZJREFUAwDaZmael8H3YwAAAABJRU5ErkJggg==',
-    20: 'iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAACl0lEQVR4nJRUXUiTURh+zuey5VxmoU5XytZNI6iLoqC0hUYESWgX3UUXtroYdSNhN5ndRRBEMai8sViXy1ALqs0uzFiSgUyZNxsxNNykmI5hi/adzjnb2R/7Zr0Xe77nvM95937nfO+jAwvjviPdUOhN9rifUuwghADsAQwpw0ocVI0zXIBK7iYWZyaI0Xaoh1IyylJgEugbTfgVW4HkMiQvxcI8CO1VaJoOEPZvlKogW6pxYPABFIaciy74ejYPqSvgxXkMKOzXJpPN9jOoMZlhYijFKNlcidO0alOoqtZxoqoqzN0XRPscORei/0HQOkWShqMnYNjdJgpy5LxE/E9cEe0y0nr+Igojw7Ovg/wmu70d7hcj8Pun4P88Bbd7BPaTHbk8MVj4lwJ0jn9BaVi+voP/zTgWZvyik65TnXC5HqJcOJ3X4fNOQpFtl4vjZ8+h3zWM+699aNrTCoejD1rhuNwn6ugyr0NRKeobG7GRWIfVatXUWPdaxa2LDgkqF+SROaPNRBRK/pa042c0im21RoRDIU0Nz+VvWeMMp8de4d6VS+g/3YGVb2EMP36iWfApz7E6VTpj/RA/x52H26FvMOUE8eAcJm5cxepSRAj5rIZYF4FAAM3mFhgMtUilUpifD2Do1iA+vJ/ktwGiN1mEuuFYFw7eeZQrOHf7GlY/+co7QgVU5Ecbm/YiGQmLYhxjH73FE4FNJkZOippW18QZMhLxPBcFI55nGRcBijZLTrITVJpny2usQzUoXWP5rQfJ5QjDl0WDn3MVDWPIu046SKp3tfQQooxmnBjY2mRGKvo958zFKI2alM2zE+ytSm8kFnU1xllmkm1sbfuf5Lo+58VidyFmL6A4H2d7Z4lCnL9/LI39BQAA//9YQZ7sAAAABklEQVQDABA6GbCf5kYjAAAAAElFTkSuQmCC',
-    24: 'iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAADeElEQVR4nKRVW0hUTxj/zdnjX3cV/9nF1VXaWI0uECwUSBe6YBeiixV0pZ7KLq8R9NJDRL1FT4GVBSH0VhH0UJRm9RAU0QUqwW1XS7PVas0t012PM30z58xxrcTcBpbf/OZ8M9/8vsusCWcUzl2wFmAnhUAIjE0CTQgJBAHD33F8JYgZTBxLvnl6S57rAbZ68md7TzGwOggETK83Dx4TYnhIbbL32jg+Rx5hKdFdedPKzNTnxQ9Zwaz5K2jxnnMhBNdswqA1jHjjTWRcNAsUXBjGGoOmR2mq3MuPFRu2wb96s5QLdz0rhME4P2IIzsP2IkdwQRUKyoPwls+Ab3YYej1rFCIsFfglkSEMb95hZ5ykTKmuGWWsQjxx7jdAciQpnh4kBQttBxRE35wwTH8Z9He9eaLc0B5nVS2CO1RVGMitnDdKNtwY/z03lRy6cVFJqUqsVkBmMMtDMIumwUr0qMRJu0xcvmIZamv3oXJmhdr2NhJFff1FPLj/0LXz5BQVH5c3XrxlO3IDQfRZAv1pC6nUEAYGBuFfsgplVUvx/9RiDCW/IvUtqRRWr6pGXd1ZBAKlyMvNVT85X79+HVpaWtAWa1ciKAdcef+TAiO/UFFfSTkqa3ai5uwV7L50FYwasXbfXow1pCpk5kCSyYEyNWWwu0Wi4SuQ3uSy69swPBBDaYQqQmM6CIVC0OcabkJgnyIgXAXM6X82YqGrAOMN3XSGTTh62mMj+xwFVrI3Q4GtgXNLVVgsGh3zcPub3dGOAqC7LfpbDrhyIDAQ70Tr9QbcOLQdDXs2gg9buHDu/JgO6s9fcEvVZI6nRNcH+H9RkO6I4l3DaaQ/xUc/ZGTfdOcu9u+txYFDB6lMZ6ptkUgE9XXn0NzU7NqZKlZEvnzo/E2B9T6CdM9H5+GDW/+aP6CD7jfeg04Sc/4fMu0N3XGRJ4/A6ZnWCmQFDLY8R7YdrLlbRYmuTkSab7sK+h43Y7i3599eU1lFpKZbJ/rltStuHySabkCvZ4ukpFsqeGETjo5nT9DX1oofHTH0v34GvZ4tUh2+8OR4C+IUsd1MXp0Lldze1y/xPfLKKRtki5wJccBjDXyL5eQX+kjJEllayfa36G9vBU+nR/2hTxghTqQ+d13WhYn/JpfMpaI6TNOV5D84chMG9zEan7+jQDRSaM6kE/E38tyfAAAA//8nUVWSAAAABklEQVQDAMmy84ygYp3pAAAAAElFTkSuQmCC',
-    32: 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAGCElEQVR4nJxXWUxUZxT+7r2zMGxFYQaorKbCII5gFbTWmi5qrRV5ahqjL0olNmmtPrWJaUrbtI9Nl5jGKKV9sT41qba2MS5NDS5gK8VSKKBgAWFYZGBghlnu/fvf/c7G4k8ud757zr+d851z/t8EQ8uorMzILF7fYOaYaobjnAzLLSOEgGEYgL7pDzwOBhEmBZ7vEsKkZaz/jwZPW5tHnZNRf2Rt2r4nM6/w9JR72B4O+BHy+yGEw5KM0D9GV10yZkwcrLYUmKw2pOVkjz0a6Ksbv3nlvCjjpMmrd+xenld4brSnM2XO6wEfDIKuWBpCGkzZSdaadTBlORAcd8s7jZInwqI1QoE5hHyz8E95UuxFJXsFW8afc8N93dwTLtcyR/Hqy+6ezmQ+GIDSS28GXHHkOGylazH6269x5YvBAh8WFwHHylXbQkxSI5vt3HTU436YxdMVSpqCIL9F3xlwrmsdMumTVlaB1FJXjHwpWHTx1OhDe075mndYFtjIz/kMStCVDfjF+rdQaGWlDTn27FtQfyHMU46xINX0IRVBv09hK5Hfko6OMwuKsHuDCymc3D+VusHkeDKh/mJwwDdD/7OVLOVLjkg6VciItBHNZsBlz29HYRKLbp+geJIg9ektCfUXg4VQCAwRclhoYyqsFUgM3l5bC3eQ+k7jEyMtIJH+YrHYTLJvBLzwYwui29XaaqRnZqF0RS4eBAQ5t0AOLUt2HpjUdBAatvJgYugJhsEXxuKbJRExE9WoqLDchVwL0D9HtNTCyIaEOX+VwceCwrMlYNECslkEXK2pMiQRfafFa9ai3U/gDRuXKu8gfesuCA+6EPROKYsS5P7UzFu3bsGRo28jPz9P6jE4MIgvPv8S1641S3JGWQSX5axsmB4Z0nK4/IaGdxyoRygzFzM8gY929IV4hEJhBEXi2tJQsbMGjvwCzA4PIuCdlvocO3YEH3z4PrIdDiRZrdLjcNixu+ZVsDTwb7fepulAQEZuHg1FIDJUot7ZRSvVuhJhGXHHPP3ImS0oebkW+09+D0tKGqqqNqD+8CG5IEU18dvhN+tRvbFKo4LCAaL4SI1THZstlojJjRyQiKV8629tphaYwhuH6jBfEy1wsO6AwgEickBMjwQvXbgToXhl1zqZaBarMhViOCBAX9TsxLi0eGeZEws1p9NJc4BsYVaOy9hI0KuZPrlkCcUGUAmr6IuuYOaLqATjm1Rw+ZWKuEp+rxckdVlcDjBED83skjJJv6uzE3b7c/NOLurIbiZiPTBkJgJEY7/E7PgcUJkgtpzScmSsKEDjqcZ5JxfZf+rkKW18ViuZ8tFJ1dLw9MRYQg7QXA6BhuO/v/yA03t3wjPQjxvN1/HdN98mXMCJr07g1vUbykYFmIwhJycRwZAPGIz03UO6a0NcDoSH+nDt648Qnp2O6P/px5/g7JmzOEgjYvOzm6Ue15ub0XS6Cb09Pdr4YlM4IGDbxY6Y1V7aUY7+9jasqnk9Lgc8v/+M0MyU9IXRcr38vt/bi+PvvqctNiJ0qVzWN3IgXqOintabCTkQ7L6ruU3N9UvFJtnnBJe2rVZHj4jKiYeDGOnuAlNYEsGB4MB98BNuWV8tsSBLw7oFiJaZiHKG0zIixR0Xf4rhwPTNK1H6ifvPJ6eJiH/EcCalOhkICf349M+lC0onaFVspuVqlH7i/vHknMkEcW5WvLFYk22yknJuUzureJKG1/CdFj3tdrYhODqUUH8x2GxLFu8enWw4EPjLZE2OLEQCicHtZ5s0DrjPnVlQfyFsTrLR43mgnQsEpjuyisvqfJ5HVkJvQ/p5ABHng8n+e3CsfwZTw0N40PRZjHwp2GyzYXl+kXek6+5+Ljwz4wmB7c0pWf2az0MrGr0PqplPjl+9IPmGBzDZdgt+eoCJJ18MFneeXebCWG/vPt9Qzw3t1JBW4KyxP+Vs9LgH7Lx/DoHZGWUxxrse81hYrJRmejm1UL+n5eSOjffdq/P2dZwHDLdjqWUUZRRUrm0wsaiiN9oyluH0Mqju5TGwIIQnERY6Q2G+9b/2vxvg6deu5/8DAAD//+68UE8AAAAGSURBVAMARXwYNOTsPrkAAAAASUVORK5CYII=',
+    16: 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAABJUlEQVR42q1TTUtDMRCsePLjoIKId+8WSg/+Aj0Int5FCgX1DxQqSSao0SoerNl9guCp6PMivfoHZXlpXyrW1GJgIWxmJ7OTTa3236vbfVgBuAXQDcDvZcjeH3c6funXYq3zhrVUWMufPwe9AlSfUtxvjoAAXWjtd0SNhOyN4cvRudb9xkSxc8+r1c15e5pCgE7KC/jNObc8PlDKHwX2u4RFC9ZyT7DG8GHEzEqSSj3upkwW+UHF+ThpLQ8kKf2mCJzzG0HtICIo+3eO1tIK7tfLFqiICPx1cL8+ewt0FRHk7SCrlzIRoNvgQSs2cQvgYXD3NMuyxe+VkgPoLGA+jHnanAAYQ3vVIPGL1v5AQABtA7wvuWqQuDnvKBeCmfszzfLMf15fquTfRqVoHuEAAAAASUVORK5CYII=',
+    20: 'iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAABiUlEQVR42r1UTUsDMRCtH3jU4kWkoh689O8oCyLFUvRiQageujsvC8biQbDNZEtB6EmKULy0tf5BCZu1sZ+7ly4MLMnLm5mXycvl1vUFAZ8GQesCYBKCe3HogIjPhWiepCaSUm4TqQqgv4XQP/PC7BGpssEuJavX20eAfncODomYhdBVE+Yf4NFkn9tCqMKiynaE0F0H/FKrcX4Wx3mAG07F3bmVAnw7IYsuV0kDRFcJPgyjylSrXAR4HAPUc1q9TRe2m3EYcvFvg4jrVrO+77/upb9AtQ/wlz374BJyXB0/Zh2vpBgifnNK1/14UVWyEoahvrGEn26WnhW4mpXQjpQh7LniSqtDMzth1LIX8+S2fJ3clnly6Z+nOkumA9All/AA0IO47aiVkm8D4I4lGxiOqWzayzbYupTgjYnMADzP20oy2vYbUrZ3p3HmOSYDbZN3pJSbCwRWhf+keghoRcR3AN/PMweAD1falxBRebl98SiVfc0zWCIdmqEl4g+AhVnzfX28Nqf/BYgvSgcti0HkAAAAAElFTkSuQmCC',
+    24: 'iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAB1klEQVR42sVWS0vDQBAuIoKKL9CfUL30pv9AkCo+wIp6ExHEo+IjO7MR9uYj6e6kVATR4kl84QP/oCxaM61JmgTEhb1kMvNlZr75JoXCfx6A2hgALUpJApEuEM3D16UL+0xKvaCUP5o58MGB1y9lsINo3qSkj6SLSK+IentvT/emCi7EyQhiUO8U+DdQULe+icEd53QI0dxwRwDjIZpZRK+kVG3QXsSgBFCdQyS/Deh6d9cMRwZXSnUDmCpL/QXALCuluuI+yNqkpIp9NwQxXqQPol4Ng5u3w8PzYtqeuW5QbOtXpeUFmxYiPYcAejUrMRD1Osv+8ejobIDRkeZZzU1SWZLKhWhqzThCBGWGbhRjw3TeuRFCl1mZj38MUprbpsF1aSIvgGVaWAlqMENY/9QDE3FsL1kfniMBOg5LhyFlJXpiJaLrEMCfzAsgpZ5iVL3iTZaMRSv5M6A1BiCYISjzcbdTnYOmPVxmhNAzLeoJQPdhFnojK4DrBpusCndKqb629KoVxoB3gOp4+uA0YX2a/o6jlyLFzgpVVrGzPeNiB2DOYn2+edyIk2urL1+SHi/XLRoUdfb3/VFEuvyThcObbtdg2pXpurSVSwHSLH2b8b/+mXwCWDD6ypNtZsMAAAAASUVORK5CYII=',
+    32: 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAACmElEQVR42tVX3WsTQRAPKn4goigqIqgPfoAIikXFgoKIT360UvPkQ5DaqoVIC2n3ZjYP96DFmtzuXBBRxKhpi1YLfv2DdhoCe9NLm8utD11YCOzOzi8z85v5XaGwWdbMzNwepei61vQckeoA1ESk5fa2H7W2Na1pAsBcq1Rqu705npoyuxDNOKL9pTX97WXzXQAaZdtczgHsVURa7NXx2m1bQUCX+nIeBFREtH/6d96JBv0GsMOZnGttnqY9xnkHoDGOjNb14xxi3vxbqWiQU6U1NbvYjvXqfCglp0uI9nYYhts2suc7AHSPbeQ7SpmhdY1XiucChyyJ3LaUomNZU8g2bCvTsZLWi92Qb0ekeWGwCNA42G8RVyq1QwB2QRYm+0qr+AfC+U+A6HReGlerdCaFwiNpAFoC6UNfvQTAlMSf+5K4MD39+pS4MJ8aplzNLNlPgsCcdCo/LgnKPPHdyrlNJ32Yknv4MomuPuAfgLksqP3CoR+9cw/D0Oz3DYDZJAC8dfm/lASwccPJusrlxg5RZ19dAD/cQ77sG0AYhjsFgO8ugA/i8LBvAIj2iEjBe6dAVsWEy4Ir/oswHhQtfs49lNNv4j9EoJyMgBl3Zn99QETgm09ZxXJOFrpS0fnECGVtl4xCXPIFoFqlUVFjy2EYbhGX4kdyGPEg8cD/s3IYJbrgev2aBxTAmwN5mk/KmwtdxSqLBSlIEO0nrc1Rf4IkPpdZknFRam3u9i7J7HCaJAOgOz1SZlVcpopSLqiOKOXuxmwJAnuiI0rbEUv9VnicUZZHI35kOb8R3+/7wwTAfs4BoJm7qxaLxa2IdAvRNjL8a0KMbq7het41OWn3MRgA+wwxnuWRyjRDtLPt/Ec3lHq1t7CZ1j/64lDFL/g/NQAAAABJRU5ErkJggg==',
   },
   good: {
-    16: 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAB+klEQVR4nIxTv2tTcRD/3Dcv+kwrz6GahhRRM7Ug1aHo4BAHxSwKDlqwDg66OCoiOLsIRf8BwUHRTcTBH5MVxUFRioOgppJKsNElRYtJzLvzvt+893ihaenBvXuf+9x9Oe6HNzQxNWqEbgjkKBHlRQREAERVf2KsRm2MqaH8cya54hHLTQFP25xMbhhWuit/QLDB7LBLjmyE88qfJUHWgMOK9TAzCkdOOLVYOOxlqD/m09jyxFwxCgJRJxmD4rGTTiWqWZJg5VOPxn4WDkzPydh+oAx/JO90x8FyFMSI+f5HOOE996Lq2PHTiKV06hxM7TOWat8c5mAzwpkp8GTRYZqvw7v7FqbZAuV2TYjt7uHH75CWmYKP+kIVsxfP49eZccihUh9Pr6rI3pqLK2AMkuKeEto6Ed435qaQFuvTAcAk3V5DHL8mKTBJVwdIvfoV/pYczPvFVZz12TzPdVfra36ax7bxSUe2al9w9cIlNGoLrrjM7Sa63RCyf2cv+cMizJ03bgrkF3a7+vPlCvZem3UBH69r8osn2IiYeCmW5p7i788fThsvn/Ut0XrWTmFZpxDYFf3+6F6vN/86QHILaStR7yLMskybRor3dQ+mLZndGrigcOV3fHXrWgM8yPhD/uuQSa8Lo2G7Ncyddt/ZDbIk3NDvQ890Lv8HAAD//2zbtpoAAAAGSURBVAMAu6NldOjNawsAAAAASUVORK5CYII=',
-    20: 'iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAACpElEQVR4nJRUQWhTQRB9u4kxrY1JtWljY1vwokEoiEUPFgVBUCzSePDm2YN4EmlBlHrzIggiHvSiJw+N0RIPQgUFgzYQQUTSg2gbEzHRatqQVoN/19n9+Ul+TFIdSN5/O7Pz5+/bGSfIPLv2jYHLSXrcLSV8jDGAHkAoCdtxSFEgfAfBrhbnEzHmCe0dl5JFyQUKgbs3gJ/5L7C4ZRZvxHo/mAxzacgJRm+TUoBtcGH48nVwQsV1FWq94ocVV8ftfkxw+g9Zzm2HjqIzEESA0ApGw+Z2XBoixKUQXkWEEAiOndLlK1RcB/0PQnq5Rfz7D2LT9iGdUKHiDcH/xJ36TEitwZOnUW+Kf3v1rKqqFCYae4IwwsMQAz4dx9MFOB69BU9+0n6Hy+efUptC5y7ZErp7+nB45xDKq6vIZzO6EmNkAMbkEaCnC8zl1D/4uyBGdwAfl8CyBXCr7GZ24PgJnL95G9ceP0XfwCAEVdbKxPiwzuM0v12inXX39mKtuALR7zXvW7OEQa9WXVfI0D6hMvPg1wuS4DWVWtv3XA4dXR5wOqNWpnw1lVt8SHzmIeKxKFJzL7XafFrAuHisaSybfq0rdDg93VPqHLeMjMLtD1QDCqk3iF04g6+ZtA7Ur8z8AN7nIUlZ2eECygYYcX7rORyJRaUGiaIEoejF+3fgu3KjmlBxs72g/VKacXxuATyx8NekkBXk1g3Px2dRSn/QyRTmX8zaOwLrdEwFuTDEsk5PJB25pxOmI3fNKQLYNltc3QrZxE/Ly1ShSFlTI/skglI2TfjA1vjVqdJiMNSmjpFirq3944zxqNmzwMa+IH7lPtd62IbWoGZN/XSCYYexVpx3dnqSNCSHaG3z79KKuzqLK0LUsCKE3V+gvUnG2dnyUmbmDwAAAP//G1gbVgAAAAZJREFUAwD9+x5xiLxHUAAAAABJRU5ErkJggg==',
-    24: 'iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAADXElEQVR4nKRVW0iUQRT+Zv6/clex2qj1lhsllNFlqSi6vEQ3eggTKip676G3CHooCKIegugp6CmIoLeCIqKgi1AQqOEl0khTV1dtNVtvmbruznRm/n9+11TUbf6HM2fmzJzznfOd+W24I3fjjqMAuyEl1oKxZaAJSRKSBMP8dAyQaOVMXh1q/PRS3WsBJ63sDb6bDOweJApsny8Llg2ZmtCHnLOOnFtHFsl8Us9mrSy0x/v2vmc567fvp8V3bkAIHTmOsWQKsTfPkRZoBlIKyfkRTtPLNNXu1ea6Y6cQPFyu4MJbz0iCMyEucSlE2FkUCO3YhZyiEHxFa+DfEIZZz1hKGVYIgkpRKQyXn3YqTlBWHCibYqxTvHA9yEFwlLKqOEQIdjsOKIn+0jDsYCHMvjm8UJ0bj+t37YE3NCs4lpRsngIbXo7nr9saDkW8PC9fF9YgIDPYRWthL1+JZLxXF07ZpUuxfTVSx7dAFC/Tx3jHAKynn2HVdHp2Nlw4K/ILtVMPAX123moUX7gG/9gwxr7Vo6f6A4a6o9o+tTOE1OWDTjzmWGkQydJDkLdew6qOaidUA6E3Z0LAs3O16s8rQknZGZTdfYRz9x+DUSMKiny2Icq3Auk1UEqgwEHAwDwE3J+j45NpUXJuQU4kIAqXzu6gYCnMvdwriItVQnoImNv/bNLCJANzDdN03FEEeiOt02qQHOpPQ+BgECKpGca7Bma93NlzOtpjUU9bC4Ilm1wkDgKhHAQCGI11oundM13kwWhE27PHNZBXjs7s4EktzL02cz3Fu7sQ/AdBItqC9oe3kfgZm/qQkb1V2QZcfwF5YhvRNODE1RGHRY5ZdbtnZ+tckfKrq3Mai5IdzUj0/nAfPnj8N7pFF8mqCCy3SMz9P6Tbc9NxzVUfIeiZNggUA8a+1iLTDja6x6J4dyeaK155CAYrK5Dq7/2/11SxiND0SLfZ6p888vog/vYpzHqmkpD0KAR1Lv8QranCYFsT/kRbMdJQA7OeqSQe1lmLfDkxytg5xTyVO/X1N9Tjd/MX8yPPVAom5XkrOTrcuig7109I9ilqDUW+YyTSBJFITPmhL1hCXh/v635giInFgbyNRKqLND1I/kOTkTB4j9Hcejsl4g2l5k4iHmtU9/4FAAD//322qAQAAAAGSURBVAMAYJbwVuJuTVMAAAAASUVORK5CYII=',
-    32: 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAF20lEQVR4nJxXWWxUVRj+7jIzDF1o6TalpQtKF9qhLUtFY4wLRSVAXeKC8EbCk1HjI740Pvjoiw+GBMKbEhM1gCIhUIxGxRKgHSytLdiBrtN12mlnOjP33uO599xtti6cyZ1zv3v+c85/zv/9/3+OCFvJa27OK6je3eEQuFZOEOo4XsgnhIDjOIDW9AVPgkGUOUWW+xWJdE35b3cEu7uDxpyc8VK4r+1IQXnlmfnAeJEUjSAeiUCRJK2N0B9nia4bc6IAlzsLosuNHE/J1Ozw0Inpm52X1DZBm7z1wKHN5ZUXJwf7spZDQcixGKjG2hDaYPpKChtbIBYWIzYdYCtNas+E1d2IR5cRDy8hMh/MKqqqOaq48+4sjw8NCJu83vzi6h3XA4N9G+VYFHovq9hw00efwV27E5O/XknbvhasyJKqBIq3bd8f5zac5Uvq9n0SDIwVylRDTVJRWK3azoZLvS0ooE9OfROya70p7evBqonnJ8eKPA2NH/M88Iy8HLYJwRK24ZdPfohKF68tqPjIsVXlV8My5RgP0kof0hSLhHW2ElZrMhYuqKjCoT1eZAmsfzY1g1i8JaP8WnA0vEj/+Wae8sWjks5o5FTaqNtmw/UvtqFyA4+BsKJbkiB71/MZ5deClXgcHFE8PMwxddYqJAW3tbcjEKO2M/nEaQpkkl8rVovIbKPgpQtdSC432luRW1CI2rJSPIoqLLaAuZazpBxcdi4IdVs2mOp6im3w1bFa8yTBZ5IKbaps8KLUCfiXiRlaOLaRcGzdbrOxovNsHVjdAbYtCm4c3msLItZKqxt3whchCEl2VdkKcl84COVRP2KheV0phfWn26y0lEF6fxeIJ0frwU+EIJy/DaF7TGvndCV4OzCU0danY3UHxqNsci3E63ugvjkra/DcF6fRevJTbNpSrn2lhoL8wS7ET7UBTxWCy3JpD6Hv8VMHEH+3mWpjzcez7bC5SlJdUrXNyCsJO6OuWKYfBYcTNa+24/jpb+HMygGp90B+q4klpKSifpPfboLS4DGpoHOA6DYy/NTCDqczYXI7BzRi6d/8t/5AlJpCetOLlQpHQ5/U3qhzgKgcUMMjwSuX7yYIdh5sYURzuvSpkMIBBZZSSzPTmvKkqgAcVi6kksrohOSZX6Z6gpXNrMmTOaARTpdXTcGt5FEZxhcNcP31prRCkVAIJDs/LQc4YrlmSU09G9Q/DeRXrDi5JgNmbt6eIBgdEnEktJCRAwYT1OKpbUBeWQWEH30rTq56mfB9jzk+b6ZMdnRiUja8MDOVkQM0lkOheeTfX37AmaOvITjsB98zAu5iT0YFhO/ugPeN6AtVINpdjgURxTrR0Hpi6CFyvXvSckAaHcLvX38OaWkhob945k/IV+6DvNEM0lzGenSPgL/gA/d41jorwuSAgv1Xe1O0vXagAX5fN7Yffi8tB4K//Yz44rz2hTNjPauF4TmQrzpNZRNcVwtCXBIH0hoMGLx1MyMHYgP3TLMZsX69WGQ2J7i2f4cxeoJXzoyNYGKgHxwNu3YOxIb/gzwTYPJGigVZH7Z2gJiRiehnODMiUtx79acUDizc7EySz9x/pXYaiORZThD1hGQjJKzj0/1rl/VOMBPXYteNJPnM/dO1C6IIdW5evbG4NrqZkH5uMzobeI661/jdLivs9nUjNjmaUX4t2OHeqN49+ngpGu0RXRsTE5FCUrDv/DmTA4GL36wqvxp2bHDT43nUJ0SjC72F1fUnwsFZF6G3IebPOuvNeADM+R+iePezmB8fxaNzX6a0rwc73G5s3loVmui/d1yQFheDcfAPPDU73gkHaUaj90Ej8jH/tRJSeHwYc91/IzIxmrZ9LVhdeUm9F1MPHhwLjw7+ZWbOnIq6w0VP150NBoaL5MgyokuLujL2ux73RFjNlA56OXVSu+d4Sqemhx6eCA31XgKQlLrzqvIqmnd2iDz20httPc8JVho01vIEWFGkOUhKX1ySbz32/dOBoN+8nv8PAAD///dQXgIAAAAGSURBVAMAdj0MtLQ82nQAAAAASUVORK5CYII=',
+    16: 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAABM0lEQVR42q2T3ypFQRTGNylXdFwpF1IewSOgSEjhDbiiXEms2abcHGXPbFt5A0e5lAvHKc/BFU75d+0BfprdHGdT+88pU1+t1qz1rfWtWRME/32spmYUR0ZoGsVnCqFpBX28y1Bxcsi8FT6sghy8GmEmL3mhE2gU16eKKdeNQ2orbn7uhblfyed7jHQqG6Ge16ERTlIS4S3RDHerK3Z85fsiiQT0WaHlY7eyzFfOGYVMlw3Zte8JLrPOdtqaplZGcKYZ81LbXQlef7zPaBmB1vS7OCusZmdwmxKEzBYlL7401peeLh4cnJ2VUPfTbRURuMTl5wYOzs5u34RVfPl3jrRmoCeCtIuQlcwiPRrFZnzIeCJMRsKGW7RcCVVWOVa8RwesJdsMVvpMVnH39zNVeeaezzdcezVYZY8J3gAAAABJRU5ErkJggg==',
+    20: 'iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAABwUlEQVR42r2UzyttURTHpUfvD3gos9crlB8jAzE2vfe/eGMT6rpraZsg193Lo0Rv8OrpnAxIRtwiKSTuQFEmco4iMlCUEs/7amvfa7tunGvg1Kqzzzr7s7977b2+ZWWf9Yz2okUYPUKYE8K5Cc2Y1YTuX71oigxSCpWaMKwZD8JAsTA5zRic+omKN2EjCg2acZCfTLjTjKwQJk2Yd824d8C7aYW6orA/Cl+FcOj8vJxSqC5SihpNyDiLHppdvQIKQxxY33ul0Yx+pwypF8l0Eu1C+G+TS1HrLYQVq9LM7XATM0/KCJdjCVRFBY4r1ArjykL/uvKzdqvTpV6vnBhhbD4DCZdW4XDJQEaXMG6EcOEqPLOyJz/SBEqhXCfR6ipctLK3okJip9P18cDLxALvOh76q2bs1mEgd1qm5SIBQ289HvrIR+A/i0kRvgvh1qrcjgQM/FsXaMaFp5Uo5WLHQy/7Ahj6+4WF/SKEvTyUkBlR+FYIMu04RvgRO/Y7Y4G3Zmu4YcavLYtQ70KfzIGwI4QJYfzOmYNmHKWTaIt0esaSNGHoLfsSwr9I9lXQ/M3WYBfMpdWEEyHMm2+a0fhpTv8IKDvFc8ICJY8AAAAASUVORK5CYII=',
+    24: 'iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAB8klEQVR42sVWz0vUURBfDD1EEmSJB/WvqOhkV+ngnrx3chMkT2n2naF3yh+187ZFD3sTwxXEQ3TpP0gFwQ4J3r5bEHSUyqhUPjHS7s5+y+/u2wIfDHx582Y+7zPzZuabyZznKjzGoBAmhbEhjD0hfD4V/WZsFBj38xEGgh3PTeOyMJaEceQZSBXCT2E8n59Cd0vOFxz6hPGuqeOEqI3apjovzuCaECoJ4zfCuFeIMPTM4aqKMG57wrhnbCXOxk8dev/qvDSGTiFsG+rfhfDAOXScdSHVFQjTerbGhLC5PooLfxz2hMg4P5YI11t+DIwbalO1V9CGA0pLCN9MPB+FPgxPYBOqL4sz6KkphTFhnO+khSUtXMJ4a1jk6gCE1wb9brt1I4wxc9FXdXqMj1VFPsKttgszwpC56HvLoBb/JYdL7QJoLg3AoWVwWFU0LZaUtfgEPZ6w6xk/hPDVAsTmHQ//aw/TKPgIeZuclyY5D0Md3onX+7KV1ZWRuPxJRb91r54cQs6Wu3PoCgEYqayuZStlWNG9xu5JODAsZkMAsnH5IAmge42VyJgyACcS4eZ/Bfjd7DZDm12phM6mIUr0pA9ntWtxuHLa0m27Jiw3TXLDTHDo94T9wGHzouRwMWhkekKx5ZFJkJZHZujQV8bn+mfyC321u82jsMgJAAAAAElFTkSuQmCC',
+    32: 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAACuUlEQVR42tVXS2sTURQOvusDRdCFgrpzUV0p6h+QdtEmKoguBMGFG/ERkdY658TBTSMx905SK+1C3JgsxJ8gPkCIG8GVoCBNq1hrxdZXF74+OWVKb24nTTKZCr1wYZj7ON+c851zvonFFstQLjYqxnHNuK0ZzzRjWBGm/FlWhJImDHgOjmkXGyIzfL0L6xQjpxi/NAP1TH9vtt/F2ua+OoXDmvCpXsNzJuGDR+gIZVwTejThb2jjs974oxkXGzV+s8qFEndPPJO7gl3iYpnyrAlHpkNFGAkEQvDqczshGXDBF004M3gay2udd12sUITzivA14J4L8x72Ujjou8x04ahitDbMH0arnLXD4aXQFnjgjotVijFmHRj3rmJbWBLfcLBdEz7axFRJtAQhvmxt/Kkc7Gs2jbMODmjCb/Nuj9AdBGDUAnAtsiLG6LXufl+5wcFey/VjgW4KOSRT7HqSY+wxmZ+2APRFXcqlTFs2ek0XPbRytj3yXpJCpwXggQnglbnY52JL1AAkmywevDRDUFE0pJhEDWDQxWqrKE2YAL6bi7I5agD5s1jpt/LXvp1vswRhvKlA52LHQmoLj7FfMe6bHihVECSFRFTGOofvdsTLhaeJcmFCpjzLO9fFEpOE/RZBBiIxPlQ8lCgXETRlzfRAu5WGk+lurG8WQLxcKFUDIGsVLVQzflgg0s0CSAwVJ6sBkLXKSsXI2M1IGsl/A+CLz/E5WsDB1gUPgSFI2mxBohlvPcLOhktvEi11k7CWJBNSeoxz9UoyEaFZwpN7R7G0WhrW6lz5eUSpmhGlmUtYI9miGLtnRKl4zGw4GRebw7VPRlcUslwkmUeIh/4xUYR3of8JCCOhjRsxXaYZpxTjRQNf/Vw5OCkciLSJSDwFjCbcUozHivB5OnUJj4Q3WcaJfA82xRbT+Af1tpwv4GGzDQAAAABJRU5ErkJggg==',
   },
   warn: {
-    16: 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAACHUlEQVR4nIxTTWhTQRD+dvsiL2k0QmvTEAW1Fy3Un4PowUNKUcxFRUR7MKAHvXhUilC86UWoehe8iOhB0OrBH4p/6M2fioditZUgxaanVhPaxGbG2cl7MYFQHJg3+823s7vvm12vvXdXt2VzhcH7jTFJZoYxAFhcBiGWIDHEpiD8MzI85BniawwadDVtsTicLZeKMHCTSbEWBzHASeFzhhGxoGrWZYgIqX2H1B1mqtYqJB/yjdjxhihrBSRYksZapA8cUefgzFyfLHzDomGemBK2liSs252B35lU79qTCSYRQr55Earznq4ovv7gcYTWc+wUbH4Ss/nvirsSFVzKFTCwo6h4bDyOi7eSmJuPwMQ29rJTt//ROzTaiZSPmekpjJw9jeu59zi691cTf+/NGpy8uiE8AaGVpTf3oCwdyfSVFMcPb3G9RfHBBPq3SU5+x1M1tfGtrcaj3r9/m7FiW1e1hc1MfYMfjeHFeFRxcfQLSg8ndfz8Y0zrPFVXdpif+IS1W7cruZT/igtnzqGQn9bWD93owLLsMbBzUa/B2Icohm92aBeMn9qk9yuZyaJveEQX+HxZil8+xv+YDS/F7KsnWJz7qV54/bTpEq0UXRcWRJiEO9uP0ds1ef5UVO2aYI2RAy0DTLxgVnWm70gXBh0ZWZ3QSdXS7/DVrRgtcLfNb/ffVsnI60J3tbwUp0q56dm1ioapIN/7nq2c/wsAAP//Tg+SUgAAAAZJREFUAwB8eXHGiIgIpwAAAABJRU5ErkJggg==',
-    20: 'iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAAC1ElEQVR4nJRUX0iTURT/3c+5luvTLDenM2VJf0ZQD82CioJ8KZNQi6Cg5x7CIEQMgywq6KEgqJ56KqiX0kFaaCr0kGbmDAmZ9O9haqXTUMfyD+673Xu2b25rbXUevt/9nXPuuee7555jgBB1665KKPyCWG7jHGsZY4BYQCAXmIqDazMCh6GxG4GR/jamOndWcc7cwgThApPVhoXJH9C5LjpPxFg7GK9WeIg3MHEa5xpYphHbL92GIlByykLqI3bofjE83o4GRXydurHgwCFk2eywCdSdkbA5FechzalwTcuRRNM02CtPUPoSJSen/0HwHEUnlt37YS4qoYASJU9w/iduoDsR1SquOY1YkXyq71W0qlwLY4VrFuerp+AsWiA/76gJN1ssaPeoZGdmh3wpwMHWASSKY/Al+l60Yri/jzI57ArgSaMPyeTYtWJ0DKpQ9LSTyd4jR1F37z5uPe9G/oZi1NX4Se/uVeGq3Yiy2lJaS6k/7qc4SvQuUkiu1Yr5wBw2FS4Rv/ooDyOjRvG7mbj+OI90m+2LVHXKkIEjnZAfC/spLKYgPCYZypCnz/DnxARWr1HxccxIvPHkFGW0xT6Pi6emSSdtdKjJXspFbVDe8eGPQI537ehpc8P79g1Vu6IsiKdN35MeWtVUgE6PGRkGNfeyvMd1rn0wWWxRhxnvENrqz8A/5qNfkb36adyAwc9GlFiXkZ3F8WuR4f0XI87dtaBzwCyrITK0OcjbsqccO67ciQYcaqqFv7c7+URIgdEqT/Z0Iej7SsEkTr7uiu8IpOmYCCpaSJuldyiIr/khBfQ1PwhPkUh19c06l6+CJ7EL9azIUPPqU2O8oxnBcZ/AlrjGj06VvwyGlakT8jLj+sIqxhR3uGeBVfl2LE58W+nhONQHNUtqFzdYnRGaD4wYslSPGJIlQpe9HJwzRWcx7Y7FSAHi7TNir4cp7OzS9Niz3wAAAP//18gRvgAAAAZJREFUAwDBRCzZyT7GzwAAAABJRU5ErkJggg==',
-    24: 'iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAADwUlEQVR4nKRVa2gUVxT+7uwk2d2kqdmu2Zhd3RLTmkgLC00b2ohQ+hChJZpiWsX//dNC6ZM+oA/sj9LQX4X+KoigYDCo+MMIPkBBMNGo4IuNiTEb4+bhxt0kZnd2Mtdz78yd7KqgWS8M555zH+d853znjg5nVK9v2QywXZyjAYytAE1IkuAkGJ5Nx30Swxrjv2SunT8q7vUA2zyVTb4/Gdh/4KjXfT4vPDr4Yl4ess/a8uk6vCRXkbrDuzKs56bbTrOqdW+8S8aTTkCIbtqCrLmI5PEjKAi0BMktrmmbNJr+QFPpXiyu/bgToQ+3Crhw7SVJaMyyvtW4ZcVso4VoSyuqIlH4Ii/D3xSDspcsOY8JBCGhiBTGtn5mV5ygvPRee9FmmeLl6yENBEcotWuihOBt2wEl0d8cgx4KQ62rw8vVNeVxXes7cIdkhYaKxteLYMPN8bPruoRDEdfUrZKFVQhoG/RIA/SalTBTk7JwYl+h/OitWXy1ZQrNq3Py2PWEF109QRwbqHb3ecpqan8TEbd1fIqK+ijSJse8YSKXy2NhIYvQhg8Qbt2IF4O1yGfuIzebkQg3vzmH7h9HEQma8JZz+UWCeXRuTONCvAJDyQoJgmpgSe9PQqBVVkvVXxdBY/t2tP+7Fzv/PwBGjfhNx5RcO3j2BbR8uRYtXzTIuRjfbZsGCmsglEB9WE4Z7G4RUvNXCW/C7PrWNA943sAr9YbUd+0L4sZoGW6Mlcu5GK+Gc1D3am5BYN/CwV0EzOl/trRDsYDWHAtX1OROKMrMFQKbUpMjw0u3OAjMzEwBAhuDZZmSYXGKWIyfd9wjNFk0rc7ip+3T0mav2U5dFk3cGkKo8bWiGljCQSCAheQY4icPY6L/DNKJEbn/7+4a9Px6Fx1tc/IrHH/tD0DdqzPHU2r8DkKPIDASQ7i9pwvGVLL4IaP9vf1+fPJ7Hb7vnEHzmjwWLUHTcnR1r8Cxfp9MoYNAVhb37ow9xiJzdBDG5F3n4YPLf6X39lXi6Dk/VJGY83+AvNzWNdVxg31nYdEzrRAIBmSvX0SpHax0l0Wp8TEMnup1EaTPncLizOTzvaaCRYRugjvNdrlnr9sHqROHoOylSkIyIRBccviHxEAf0rfieJAYxvzVASh7qZJ4eMlT5qtKUsZ2MhG6xWVxZ65extzgFYc2KFVajPPPPebC7HBZZbWfkGwQFMyM3MT8SByWYRT90Jctwf/ITY/vVsREeaBuPZHqa5q+T/6jS5EwuI/R0/XblIjjlJp/jFTymrj3IQAAAP//tI0tkQAAAAZJREFUAwC7HhPiRULuSQAAAABJRU5ErkJggg==',
-    32: 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAGMklEQVR4nJxXa2xURRT+7t1Xty9aum0XKH0pfdAubXlURENQCioBGoiPIJiYkPALxJCYgPxpUPmpUX4YIoRfIjEKARSUACUaFYtCKdbWtrCFUtrttnTbbXe7rzvOvXNf+6It02znfnfOzJw55zvn3DFC17Jqa7NySpY1mQxcPWcwVHC8IZsQAo7jANrTBzwNBhFGhUikUwiTFnfv302e1laPsienPNhWrtucU1B0bMw1kBsO+BHy+yGEw9IYoX+cJjprzBkNsFjTYLRYkWHPdz/uc+4cvn71vDhmkDavX79xbkHRuaHujrQprweRYBBUY2kJaTH5JLbqOhhteQgOu9hJY8aTYdEaocAUQr5J+Mc8abnFZdsEa9bNqQFnl2GOw5GdV7L4iqu7IzUSDECepTUdrnnvIKzlSzB07aeE4zPBQiQsKoG80kUNIS7lOJ9fsfJ9j+uRLUI1lCQFgfWi73R4nqMOOfSXUVmD9HJH3PhssOjisaFHufaq6r08DzwXmfLphKAJ6/DLu3ajyMJLB8rbvH1a+elwhHKMB6mnP1IT9PtkthLWSzIaziksxsblDqQZ2Px06gZj3vyk8jPBAd8E/c/X8pQvdpF0yiAn0kY0mw5XrlmHohQeXT5B9iRB+tIXk8rPBAuhEDgi2Hmoa8qsFUgcXtfYCFeQ+k7lEycpkEx+plhsRuYbAS+dbUFsa26sR2aODeUL5uF+QGC5BSy0zPkF4NIzQWjYssXE0BN0i0+PxZ4nUTET0+hQUZUD88xA7xRRUwvHDAnTwkU6Hwsyz2aBRQswswho3rRCl0S0k5ZUL0Gbn8Ab1qvKTpC5egOE+50IesdkpQQ2n5p5w4pxHHhzCKX2oDTDOWjGx6fy8PPNTGmck5Xg9UBRRjqfjEULDATY5lKKl20gPpmLyrDq8FHU79qHOfML1Pn7trjx7YEHqHtmCnPSBOlXS5+/O/gAeza6o9bnmTl0oRLT5xeXKnUlyjLiiSP0pcFkRtkrjdhx9BuY0zKwunoSh95xJfXqJ++6sMbhVakgc4DIPlLiVMMmszlqcz0HJGLJ73pv/IYAdcUHr7vVzc78noG63aVYuqcUp+kzZCvuaRyROUBEDojpkWDthVtRml7dUMeIZrbIWyGOAwI0pSZHhiXlq4oCqtRHX9vQ3W+WxA+ftGHrKnZyB5XhZELyLC7jI0GrZtrmsRyQCCfLi67gYtbhOSXutQwoveeJur5R2ezKazUJlfB7vSDp2Qk5wBEtNPPLKiX5O04L1tb5pHcfbnNLVuDpcQ++PaKue/ueRVXKiKiCIZ9V2Y1iv3ccXEZ2Qg4oTBCbvbwKWQsK8dn3k6oCW1+YkH7RhwI+PzOXPRApCuSSyT6dmJQOj4+4k3KA5nIItI78d/E0jm17FZ6+XjTfTsX+r3JAv2fimvhu/zEbrrWmyAcUYNSHHEsigvZFQ/tB511kOpYn5EC434lfvzyE8OR41PwjZ7Nx8a9U7N0yhgZqjXCEw7W2FHxxJhtdD02ygdVawJJQw6X2OI0vr69Cb1srFm16KyEHPL/8iNDEmPSGU3M963semrH7iE1VltM5jCUhdkge5Mm1oPvG9aR5INh1R3Wbkutni43M5wSXGxYrq0dF5cijhxjs6gRH066eA8G+e4iMuJi8UmJBZoc1CxA1MxH5G07NiBS3X/ohjgPj16/GyCef/6RxmogijzmDUS5IOkLqkse/ly/Ik6AWromW5hj55PMTjRuMNAPQvXnxxmJJtTIh+btNmazgURpeA7datLTb0YrgUH9S+ZlgkzVVvHt08OFA4LbRkhpdiAQSh9tOnVA54Dp3clr56bApxUo/zwNthkBgvN1WUrnT53lsITRTsHiWWa/mA2C09y7ylj2PsYF+3D/xadz4bLDJasXchcXewc47OwzhiQlPCHyPvWzxGz4PrWj0PqhkPha/WkHyDfRhtPVP+Af7E47PBIsnz690wN3Ts93X3/2H4lZkFFZsyn224rjH1Zcb8U8hMDkhK6O/63FPhcVKaaKXUzP1e4Z9nnvYeXen19l+HtDdjqWWVZxVWLukychjBb3RVvKcIVtfmGIL1UyxIIRHERY6QuHIjQdt/zTB06tez/8HAAD//7VJRYUAAAAGSURBVAMAOG0x4KWlBpkAAAAASUVORK5CYII=',
+    16: 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAABeElEQVR42q1TvUoDQRDOCyhaKRYi2GhaH+GSvUSD4kNoZWGTy84kxYEWETS7F9FXELTT3WiMWBnfwTbgH6hEbAOre7tJLpIEkRwMDPPzzffdzsRio/58n00A8B0AVgVgr9aqiMz3vL2xoc2ILI3IXxC56mcA/JHSUmJQ80q3mJ1TGixpNtq0j8hEO09pkOpppvR4MjK5qKS7pgSpK0maoWlfuHrAvh3w5Pvl8Q4AANu2zbdKkoySruprl8llAFYzLPhWhD4/NQCBYya7SglypipOPDTtm1hd07fDTqL6Gzqo9SpB3kxxYrGdD0EMi3fPO5yxMhpRBm39U7ooLK448X4A2ezRtH2R5yjAlQVI9ki4IAuDJABwGQUomiCrDf2JFaL35MZK2I08I5tD5F8W5KAlUqtKuPdKup9KuB9KkruWJBkAzmxNM5fjsz27kM8H692NYw+IpU1dVCiU5382cMPEOhuZ+dcqmxxL/+mYEPn172PSuZFf7zd5fIo/yJ3tvwAAAABJRU5ErkJggg==',
+    20: 'iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAACPklEQVR42r1UzWtTQRCPGMU/QC14UhAj+HHxppdizW5BPPZf6Fm0Jm+mQZ4UVFrNTkyRtAqCXkQUKbyXtKj0JlIjKApeCqIojYJFb1rbru6+eem+9Bl66sLAMDvz29/sfGQym3UQ6SiAKgCoR4jUYnmISBcQK4c3DOT7/nZEGkVUK4ik00WtANCVwcGJbV3BAKoHAeh9HAhASwDUBKAaSxNR/Vm7V68Brh/4D7M7OxBp3mHydGhobHfKV/QAqBnHb95klcKOlMPsorHpujijA/lKh+KHFaMH8jT7X3KYjiXAhocrx/+BrLLDtAULZFGHUqdKXZ6PQNUzJrAKoE647O7zxSLAjV06kKccgO86FLcjMTrbG/m+QqG6B5F+Msu7LmCT2d1jdk9sUCBaeqqvJ/YzurVZUFFPklHPXcBFBhy1gaH4GgHKaudf61CO82NfuEhlzu6bC7jAxloCMJTjXQBbHFvj2AUXsMHGF4mUQ/lBz/Zm22CzvVlri9hPc+wcx4ZOb6nLcbXMyOlQ5NufH4iP7aJYPa60OOl5lWNxdwDQSBuwVKruA6BffDEXpZY/pwO5vK5ljC2QZzMZvQWR3vIo/vY8tbdjAhSsa+xGf04HYlKH4pNN1eiN/hynOuI0diFtKWTXXrROM75/bWennxlHM5aO37uBgQdbU+e5VKJcEpSWENVLAHUTUd3qXA6I9Mbzyvu7bhyzkhDparf1BUDLG1pf7ikWy0eiBUtTpmkR1WcAemxsxWL50KZt+r99pzyqQdWt0AAAAABJRU5ErkJggg==',
+    24: 'iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAACjklEQVR42sVWzWsTQRQPioJQFYzWCOpfoeJJAyG70ouneLFKDyVVELXQfLwZhbkVqe5MFnPovyBRquw2ViMeFKvgwUMLHoSqGOtFELUifjA6yUz2bT62qSBdeLDse/P7vY95720stp5PoSD2E1K6QIioAIhFAP65KWJRfztP6bV9/wA8vZ0QUSaE/yREyCgBED8ARCmfv7K1L/BcrpwA4AurAXcS8QV1NhIcwN1FCH/ddvAJpaUzlIojjF3dqQTAPQrAzwKIp23RLE1MTA12Bc9mpzcRwp8h4++EiBxjbEMvh5SOEFHQtoZoPpO5sbHD+G++KQL/RalzwOikb5+Svn1Tela9IY339LDRF4vioDqDSAohcBUWAP+GCEgTOJmQvvVA+rbsLtY9eTu1Wzt4GRF8AbgejyEPziHw5yYt0rce9wbX4tk1ky4A/gLhjKHiimrAzkd0WkYR0LKctU83I0ommu/2cqBPjzSjcLII5w4mqBsFpe5hTVBFBCfaa6a+oVQ1wNRNQxG8QQRB/hkrD2iAwMOHyYEOgloqHqTJqptaojqsoBskVozCNEuIoJaKRxL49nvTpKh/vuIULRlFsVg6pgs8G3iYzvSTIoDSEIrgFe6BGZS7ogY4Hi6ydVLOWYPyrr2nUWTP+tDSV9ND2tFLiKCCIxjD7c4Y29wg8ezaqtfUt2eU7fi4syU8ZvhoaHoC8E+IZLLVaJ59P7LR5qxBfVGmEPhHxtxtbYOO55HBb0qdQ618e+lh6Vm39Kh4J32rgkeFutrqDCrwxR7DTsyvddipmrUNu0ddh11wj/nb3uPa2aFGetS4VjaROyGfd/cSIl7+l4UTXpnc7XdlEiKcvlfmWpe+inhd/0z+AJxZVivNH94nAAAAAElFTkSuQmCC',
+    32: 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAADr0lEQVR42tVXW0gUURgWsigrFKMeCuz2EHR5MkwrSNDO+NCFCqmHIOjBl+hiLDv7n/Vhu5CaNOfMluES0Xtv4cxqJHkJ7AJBT0FEUBaZJnY3yMtpT7o7Z/7dwVnXlwYODJw5///93/n+y+Tl/S9PJGIUU2oeo5TdBuBPAPg7ADYmF6XsLaX8MQBvC4X40UiEFc2b42CweTkANyll45Ry4W+xcQB2LRJpXZaT83DYPATAR/w7TlufAPi+OTmnlAEAn8rBeZKNSQB2PlvnNzIZk/dOKeOSGUrNrZJiueQ7ADs8c1UDHkC4T+e8PoOBb5SyU3V1sYWzizWyiFLzbCLq7+kBsHOzOd8rKUNRD+q6sSXbK5Rn5Fl8HYls0TyQ31kMwIbQgc+6zkvU70RHTYWwSExYWp+wyMj00vqETdqETXa4RXxjLQAfxsKsrzeWpAEA4CEU+Z9w2ChLOb67eZGwyVVhaZPC1kTGZWkTwiZX5LcOiGg5AJ9AIPRMADBdF1POuyvzha0983ScDuSpPKPYbkS2P6J8N7YjsQypNIk4uezbuQPignO9rctwPQmFzFJVfE2I/usp5+1ambDJFDJ+T8T37hLdlUX/lny3NMsNgkwJi5QqLLQhH40qgIcIXU0KgK3dQYbbvZQvLGK7gZKYwvJ+pIMu5f7ZK3UzGLy+2jGq9buMxqvLPQHEq8sR2B4nLXkJ0sFLFYCraMhiokQ14jLaXenZYESnVowADDk6iBUgBr6oAH66AcQKlCsYdBnt1Ir9A9AGk3uBQMtSBOCHCuCNWwNsnQOAxF1GO2oqPAHIIuUWq5Xca2iIbkSZ9loV4WN1Mxw2DyoAGn2LEIO1ySVHhPwIYuCRCqAVpUibo4GqDcImv3FkwiI7xYPqQtFVteLfe3oGjIn7ZL3SYW8hH2YKgEw7RM9XXY8VKpGFsi9EJOAe52RHVRkwq1AL5b8QRU1OH6hdIGzyJIsq2C/PKAwbKMCx2tq7C1AvYC3pzSha7m5GWrOPZtTobkZ8N25GriqoDp+y/eJZIBw21mRsxzbpFZY2Ol0nSG+mdjxdfNJsDnsOq3JYyDCQvG9o4JvmayABiO7JeiSTogTgZ/yOZHIIzTSSUcpO+x1Ko95DKTeSQ6msbjJbdN3YlhxKJWMeZ1lWFCaUGpyPsVzaSJT6wJx/TChlH3L4JxgA4Ady/CeM5CcMnQRgL7Jw/BzAPJGW67k+gUDLqhkwNwFYT0KYozLNAHj3jG6OA0RX5v1Pz1+10rYtTj0glgAAAABJRU5ErkJggg==',
   },
   crit: {
-    16: 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAACC0lEQVR4nHxTPWgUURD+3stGN8npXuTiRU4sPEUUxEKDYpXCiGkULDSNhYVir4hgJ1goiKUiVqKoIP5VaqdgFS2sBBMNRxCzQn6O5JLcXXYm897u29zCJQNzszPfzNzsNztez4GBfs3qLoNPKqWKzAylALCoPDhfjFjnq1DwT6T4uqeI7zNoxNR0dOdgZKW2AAWTTNa3xYlN/KLgFxSjU4OiYRMhIuwYOmPV+ExRXCFxh7f6BldEw1qcgCWotEbp1FmrnMzMabLgLU1dnJgCHQcJfUcH4ReKVrcfG0ySCA7PNqEU92xH0Z2nz8NJ+dxF6MovTFUmrN/bjHBpZgWHl2JOvnVpPN7mYdbT0K5zsO9g2sDfVcbtV+9x6+VbBIU+XJlu4kSN0Cv1Rofk2cTMHycTENpJaXcZddnIwCLhOI1nsAW9RwiNoFO21xGLrwvyGgft5O/vcfhd3Rj1q8jpvRls1Icl0rMcyNbmfv5Afv8hCy5XxnDj8lWElT92uAcBQ94YR+rK4t83Mx5thdsC2aTJ10+Qv3nPJow9fYhwYu2dp6XuTt7OnB2RON6C6TD1+QOW/v+zGn75mPmINrKGg6psITCf6OS7ZzE3zQaQ3kKr5YS7xCeuqk2F0nO5rhEDdm4JbFJUm3dXt6HVwIsOv8f/GpGS60J/VF/OUaOeObt2VjGF8vvG041rqwAAAP//pnYpBwAAAAZJREFUAwBQ53mxk1njTAAAAABJRU5ErkJggg==',
-    20: 'iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAACrElEQVR4nJRUTUwTQRT+Zrpba6UCIqWK0otGGxMvGknQaMLJRGLAg5w8ezCejMGLBjx5MTEaT3rRExwQQ/BggokH0WrCwYMpIWrCCkZaf1ragtbujG9mu223lqIv2f3mm/fm7Zv39j0DJKH9R/rA5RVaHpASLYwxgBYglISNOKRIE76DYDeyc2+mWCh2qF9KNkEqkAkC4Qh+Jr/A5a64vBar9WBygEtbDjH6mpQCzPTj4LVb4ISK6yjUfkkP166Ke/UY4vSOucodJ04iGOlEhNA1Rs3hRlzaIsalEM2KCCHQ2XdWh69QcW30PwjZzF3S3n0cW3ZFtUOFitcY/xM3dE6oWl1nzqFaFP8af16uqhQOdud+YzBjI1oQ2m7B5BhrNRAP+rTe529pH1aHYhevehwGtnegd18UhdVVJJcWdSQ9uSKup4oI28Amqqt61Lo3L/DBBD6ZDNwNu54cPXUal+7ew80nz9Cxu0tHtp4Mpm3tx3DuLtFIWsNhrGVX0EXX7BHv69rk+B5ddR0hQ2OHSpzEb2SkItT/UWOH35eXsbkpBMtM4SXfW9fGMllVlZ3G+UtmJh9jZmoCidev9EfHmiRGftS3HW2Suhd9Rqh1WK22HT6GQHukbJBOvMXU5fNILVr6KsqNZUjMm0JXNkgZKNDevClxu1kgHlCJU1dWBSHrhdH7aBm5U3aouNNe0HqdFsK4n542WZo2qEwKlWNC7v7hyZlp5K2P2pnC5Itpb0dgg44pIRe2yOivEbHGHzoJHn/gTBHAc9jl+nJ19LSdoQhFwp0aS0/HkV+yCB95Gr88VdYZDJWpYyeYv21nP2N8wulZaqmOTvxa/lzpYQ+6g5rV1VMGB3z2WnbOCIZmaUhGaW9rMb8SKM/icuJrCuDVp+nsLOPsQuHb4uQfAAAA//+SqJzgAAAABklEQVQDAG3uIzU0SApYAAAAAElFTkSuQmCC',
-    24: 'iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAADbElEQVR4nKRVXWxMQRT+ZvaudreroVLb6uoKFdVUsgkJyosQ4kHwQBGJJyHxJhIPJEJ4E69eRSLhQUI88OAnIVmKoImfaKmtrdoudnVVf7Z3Z5yZe+e2W5W2azbZM9/MmTnnOz9zLbijsmnVVoCdlRKLwdgc0IQkCUmCYXoYP0l0cSZP5t4+v63u9QG7fBWNgXMM7CIkFliBQDl8FmRhVB9yzjpyaoxykrUE95VX11kj39c9ZKFlKzfQ4n3XIUS37MCwXUDq7i2Mc7QEKYXkfAun6XGaavNqc8m23Qhv3qnowlsvSYIzIY5xKUTMWRSIrlqNUCSKQGQRgo0xmPWSpZQxxSCsgAphbOceJ+NEZd7G7UXKOsQzx2EOoqPA/PooMVjrGKAgBpfHYIXrYPbN4ZlibiwuW90Cb+iq4ChrWFFEG16Mp48tTYc8nltTqxNrGJAarMhiWHOrYWfSOnFKb7xcM1hA688CoqNCH+v2c1yb40NbheXpWXDpzKut00Y9BvSzahai/sgpBId/Yfh9O/qePUKuN6n1WwYFTn+zjUf6vzkv0Zy2capaIu4asaDouAzsCQx4RSWBAoI1EUQam7DmwGHIbBpXDraS50P412jtF4gHnHstE6uqBXVI625nHgMeDAFDOU3M2ObcBzmaRz2FpUV8mNTAAG/wcsC9hLhMleeGAXP7n41pmBhiqmGazstBOtFFbdxclAM7lwUs7jJwOAhh6wr77GeI86WTXq72nGrCWBX1ffqIcINrwGUglIGqKgyletBx/6ZOcn8yofWvhiTOZNmkBq7NdpzWVcTctyPT+wXhCVWUT35E9+XzyH9LFT9kpB8PACcgsHeAUZk6xxJ+upwMPy5jbrPpPtCZxY8vPX/1gf25E/n0V/fhg1f/BreVMzwpc7CTOqadMOFRmJtsdz6NQ9AzbRio8h1+9xKldrDBXhVlenvQ+eCOx6C/7QEK2fT/vaaql4hdnwOA9utXvD7I3LsBs16qJCZ9isErt/6QfPEU/Z86MJjswu83L2DWS5VUh698/kAoRRHbz5TrQurkZt+0Y6DztfmQlyoFk/KQzx761eWvqAwSk/WqBHOJD/id6IDI54s+6DOWkGdGvvde8jplVlVNExXVUZpuIvvRMU8YvMdoatxNgbhLobmQz6Teqnv/AAAA//9bVwBnAAAABklEQVQDAJQe9AGVL4fIAAAAAElFTkSuQmCC',
-    32: 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAF2ElEQVR4nJxXWWxUVRj+zr13ZphuTuku0AXpRhlaBCoSY1wAlQB9wSDCg4bEJ6O++9KY6Ju+EhIIL6gkBBPZNITFaFQsAqVYW7vYgdplus502pnOcs/x3P3O1oXTTM/97v+fc/5z/u///3sk2JqnpcVTVLO93SGSViKKDUQQCxljIIQAvOcPeBoMRmepLPfSBOuY9N1rD3R2Bow1ifFQvGvvoaL1VaeD/rGSRDSCeCQCmkioMsb/iKW6akwkES53LiSXG/nlZZMzw0Mnpu7cuqzIRHXx1n0H1q6vujTR35O7GApAjsXALVanUCfTd1K8ZRuk4lLEpvzaTlPk2bByGvHoIuLhBUSCgdyS6rqj1O25vzg21Cc+4/UWltZsvunv78mRY1Hoo6xmw80ffQp3/VZM/PRjRvlKMJUTihEo3Vi7J07WnBHKGnZ9EvCPFsvcQlWTUq1XfGfDFd5tKOK//MZm5NV70+SrwYqLgxOjJeVNWz4WBOAFeTFsU4KlbMOvffAhqlyCuqHSQ8eW1V8Oy5xjAlgr/7HmWCSss5Vpvapj4aLKahzY4UWuqI3P426QSp/Nqr8SHA3P8/9Ci8D5Uq6QzhAShTbKsdlw4yt7UbVGQF+Y6p5kyHv+paz6K8E0HgdhtFyAOafOWsrS8N62Nvhj3Hcmn4hqQDb9lWKlSZpvKF79vgOp7XZbKwqKilG/rgKPo1TLLdBCy1m2HiSvAIyHrTaZEnrUNvnyWOkFlhQzKY2Lqpq8qHACvkVmphaiHSQcG2ptPqY6z1aBlRPQjoXi9sGdtiRi7bRmy1Z0RRhCCbup2g4KXt4P+rgXsVBQN4pq4/kx7wzLeG82joqENmqcr3S2UMKfuZIqJ7oRkh1og6mVyXivnMBYVFtcTfH6GShPzqo67P7iFMKPOtB35QKCo8MgPIO+H5DxTlDWaoJ+bvlx4HN/HF8/Q3GOGyLrEkE7DluopPRl1RuNupJ0MsqOZf5SdDhR90Ybjp/6Fs7cfHi5q47OUX3x5Ka8e5cb1hyRTSroHGC6j4w4tbDD6Uxa3M4BlVj6O9/dXxHlrjgSlLFUU+L+8BzVOcAUDijpkeH1aw+SFG/t36YRzenSl0IaBygsoxamp1Tjn+PhupsOLGnEjLiJ5wBR1Re0uEyPBKuaWYunckDliq6vuIIsFVFZ5pcMcPOt5oxKkVAILK8wIwcIs0KzrK5R1R90Evwm1C65+KBLn0U5AdgLBgNScSQ0l5UDBhOUVl7fBM+6SlzIW3Jt7m2G8/nEnF8wS6b26aRrWXhuejIrB3guB+V15J8fvsPpo28iMOzD/TUEF3Oyu+JcAcFDp1EZlTxgC7lMeWB8aBAF3h0ZOZAYGcIvJz9DYmEuafxJD8FVbsThBYLtUW3EPRdwMY/AJ2nuY1Yt0JLQnuvdadbe2NcEX1cnag8eyciBwM9XEZ8Pqm+Imeu1/omD4EsPNY01MqUhN4ywOJCpcVH/3TtZORDre2S6zcj1q8WSzgzc2LPZmD0pKqdH/8N4Xy8IT7t2DsSG/4U87df0jRILtjpsnQAzMxPTv+HMjMhx9/UraRyYu3MrRT/7+KXkPBHJM0SU9IJkIySsz6e/b1zTB8EsXPMdt1P0s4/PJBclpSrKM4JyY3HluDUl/bvNGGzgWR5eYw86rLTb04nYxEhW/ZVghztHuXv0CIlo9KHkykkuRJSl4a7zZ00O+C99s6z+ctixxs0/z6NdYjQ6111c03giHJhxMV7LtXjWWW/mA2DWN4jS7S8iODaCx2e/SpOvBjvcbqzdUB0a7310XEzMzwfiEAbK6za/HQ7wisbvg0bm0+LXKkjhsWHMdv6ByPhIRvlKsLLzskYvJgcGjoVH+n83vxryKxsOlmxqOBPwD5fIkUVEF+Z1Y+x3PfJUWKmUDn45dXK/55dXTE4NDZ4IDXVfBmy3Y7V5qj2VLVvbJQE7+Y22USCiVQaNvTwFpjQxiwTtiSfku0+6/mpHwGdez/8HAAD//8qA+o4AAAAGSURBVAMAuh8SBdtJpYEAAAAASUVORK5CYII=',
+    16: 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAABUUlEQVR42q1TvUoDQRDOCyhaKRYi+Ag+ggoGD4l1NqVWFrJHLjuTFAdaRNDMXERfQbAUBWPESsgz2Ab8qzywFVbX2ySbkDNBsjAwzM838+3MZDKTfmFIMwB8AEANAHq30kCkMAiOpv5MRqQsIr8hsh4mAPysVG0tLXmzF0xXSkUrphsjRkek645fqWijL1mp81mnclXnpaeFfNQF+fErRs9LD5GPbYGXMKxPdwEAaN8mP2jh53TB10NF+DkAaiZd8J7TPl8mANGqFrKVDiBbpn1b7MLl3zZGw1cLP9ZpT/hxEJwuWBptt4MO/7lRAMXi2bydyKsLcGsB1selAMA3LkA1MVJz1Cci8r2lcOiMkZYQ+dOCnHwJuTU4RmMDYLIxcanEi327UC5H272NoyfE2q4JqlTqyz8buJPYuhvp/WuVEx9lxzomRL4bPCbjm/j1fgP8zKIvA8ec5AAAAABJRU5ErkJggg==',
+    20: 'iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAACDUlEQVR42r1UTWsTURSNVMUf4Ae4siAq1bpxp6uCm/6AbJoZl13Lm5rMuQ0yJVCl1bwbA1JREHQj4gcuxAR0K9KmUFFw04ULoaGLijutJk/f9Ma+iZO0ddEHF4b7cebc9+49mcxuHSI+C+g8oJ8ScVPsCRFfIaqc2TZQFEX7iXiGSLeI2KSbbgF8bXz8zr6+YED1FMCfOoUArwPcAHhOrEGkf27G9RJw80QPZvcPEPGyw+T1xMTs4ZSrOALoupO3bLtKYcfaYXbV+kwuGDWeWjS++hqb/c4Fo5I/5TCdTYBNTlbO/wFpS0LNZLMDxlfTxlNt4wcmYdaXC0o2B9BvhEAb0Bdcdo8ksAbcOmTG1Mg/QElrmUuXL+bz1aNE/E1YPnABG8LuYdyqH9S2ALRWS5LRb13ANQGciQE91TTP6qbnsTFPNeWRytLdqgu4Is65nQLaGqldcQFfifPdf7Q8L7UvndnS053XsitnL3zLRxlTI2FYOdeZDoBLfwGLxeogwN8lML/RdsA9AT0VZTJmDxF/kFX8EYb6WNcGaKQM9pDx1T3jBZ9js9+5YEhaLTmDnU8Thb2bf4yT6lF042B3nl1Hu5ZO3sds9vFA6j4Xi3wyCcrrRHoB0LeJ9N1ucSDi92FYPt5XcawkEfH1fvIF8K9tyZd7CoXy8IbA8gs7tET6C8DPra9QKJ/eNaX/DUcNbS6YokOYAAAAAElFTkSuQmCC',
+    24: 'iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAACS0lEQVR42sVWS2sUQRBeFAXBB/jCQzRXf4CKJ72Kp1xyMO6AAdkoiJrt3dmpaoW+iSRO1wzuIX9BogQvJueIUfDgIQEPQlQI5CKIMRJ80Noz02ztZncyWZAsFCxbVd/XVdX91ZZKO/lpNOgUYnQHkaYBaAlAf0uNlrLfbkv56GQfwFOHEKmJqH8hkskzAPoJQJHvPzxQCLxeb54A0ItbAW8m0os2NxccID6GqD92JL6SMrohJV1QavKoNYD4IoC+CUCvO6pZrtUmjncFr1Sm9iDqNyx4A5HqSqldvQ5kfYjUyGId0cLw8JPdm4L/9Vsy8N9Shmecz3jCM554aspiJTH73ROe8wcBnbU5jKTRBm7LAtA/GAEmwCNi0JSrc8YTpqtZ34gYzA54nxGsATw+UmInuMXA37q2mHL1ZU/wls27dgHodwxnjA2XXrTY9bUUvDZaADyrpDaaVhFWGM5zTrDiHFLG57O+zybJz+byLSWZtTn2prEKPjGCVv+Vau7P2rOaJG/1SWex6mbJ5rDObhCtO4d7LP0Q2Fz2fr7zFi07RxBEl/ptEUB0mVXwgb+BGda7IK1ADBUfshjKDnqPEUzzCsb4c1dK7W2rIteqMzZ2fDzc1y4z+nqbegLor4zkQUJwRZw2XnUj56Gtmav+QHZRJhj4F6Xigx1Cp30W8EfK8FxRqbBX2+awAd/tIXa0sF2xszPrELv5rmLXusf6c2+5Dg9bSc+TaxuTuxN8Px5ApPf/ZeG0r0wdF12ZiBQWXpnbXfq24h39Z/IXK9OadF8dD6EAAAAASUVORK5CYII=',
+    32: 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAADWElEQVR42tVXzWsTQRQv1EqtFUXQg0IVVDyoeFCkiOBBRA9+oBIU3WDx0IuozW7M5s3msHhpS3FnNm0lQcS7f0EPokUP7UXtSRQRtIq2tWi1WtC2jnm12cy+Tejm49KBgcBk3u83v/e5dXXLZdm2s54x9wJj/B6AGAYQ7wH4DG7G+DvGxBCAyCST4rxt83U1A04kutcACJcxPsuYkOE2nwXgt227v7kqcMtyzwCIyfDAgT0GIE5UBM4YBwDxtwrwvBrzAFwvF7yvmDH0O2NcoDKMubtRYtz4G4CfXXTVaAkiIiS4iBUx8J0xfrW9PduwdLDaKxlzb+Re/SP4AN6xFPhRlIy8+rNpOrvKdSHewbvUHblsOVaC+f1GAD5OLnwxTdGi/k9e0lulZmSlpj+RUWNyYeNvTc/gmT+I+7YAiAkamLGYsypAAEAkycv/WJZzwANusxtlVO+Wmj4no4YsuvFM07tke3tDgUS6FUDMERJmMQJUrlseuKbvlZrxqiRwkMgI3lFsdxLbn0i+O/tJsIyrMi28Kix4gURXwb39zbSeJJPuPjX4uoj8vQr4QRk15ssmgHf8KmQIRqdK4BFhd1whkKkAPK9CRlH5JImDh4r/+Wv1MJHo3eQRiBrDnsGwyyOhDxbSUrSQOHipEvAVDSwmBQWMqYoJaPpYIQ6yTUSBbyqBn34C2SbFBWO1IBCP96wmBKZVAm/9McC3Ki4YqNwFxkDeTiqV3kYy7Y0ahEPqoWW5p6tKwSKpaFniHFHgqUqgn6SIF73y4s0dUjN+VwA+LbXYdqXD3iUYrkcA047IM2Wa2bWF+m8ky1dA7/CPc9hRVQXcI6SFil9EIk8+GYnUy6j+PPzrjRd4R1HYIQ+ciUQe1JNewHuCzSjd6mtGGA9LNSNsWG12o+L7Q7QZ+aqgOnxi+6WzgGU5m4PtWM8E27GRpe34f/EJ2JwoOazisFBkIPmQSomdtRpIANKHyx7JMCgBxPWwIxkOocVGMsb4tbBDabr0UCqc/FCK1Q2zxTSdPfmhFBUrcZeXJWEuUhO1GMvRRq7Uxyv+MGGMf6zim2AUQJyq8pvQXpEzdAWAj5QB/AzAvRzI9WpXPN6zcZHMHQA+mAvMr5hmAOLxYtxoAOkNdctp/QPu/jrp2b6l6gAAAABJRU5ErkJggg==',
   },
 };
 // Effective tray state: --tray starts it without touching config, and the
@@ -11164,7 +11275,7 @@ let trayDesired = null;
 // PowerShell single-quoted string.
 const TRAY_GUARD_CS = [
   'using System;using System.IO;using System.Text;using System.Threading;using System.Windows.Forms;using System.Runtime.InteropServices;',
-  'public static class BurnglassTrayGuard{',
+  'public static class NightglassTrayGuard{',
   '[DllImport("user32.dll")]static extern bool SetProcessDPIAware();',
   'static string logPath;',
   'public static void DpiAware(){try{SetProcessDPIAware();}catch{}}',
@@ -11173,7 +11284,7 @@ const TRAY_GUARD_CS = [
   'Application.ThreadException+=new ThreadExceptionEventHandler(OnThread);',
   'AppDomain.CurrentDomain.UnhandledException+=new UnhandledExceptionEventHandler(OnDomain);}',
   'static void Log(string msg){',
-  'try{string line=DateTime.UtcNow.ToString("o").Substring(0,23)+"Z ERROR [burnglass] tray: "+msg+"\\n";',
+  'try{string line=DateTime.UtcNow.ToString("o").Substring(0,23)+"Z ERROR [nightglass] tray: "+msg+"\\n";',
   'using(FileStream fs=new FileStream(logPath,FileMode.Append,FileAccess.Write,FileShare.ReadWrite|FileShare.Delete)){byte[] b=Encoding.UTF8.GetBytes(line);fs.Write(b,0,b.Length);}}catch{}',
   'try{Console.Error.WriteLine("ERROR "+msg);}catch{}}',
   'static void OnThread(object s,ThreadExceptionEventArgs e){Log("unexpected error in the icon ("+e.Exception.GetType().Name+": "+e.Exception.Message+") - the tray closed itself; toggle Tray icon off and on to restart it.");Environment.Exit(3);}',
@@ -11209,7 +11320,7 @@ function trayScript(port) {
     "function Write-BgLog([string]$msg, [string]$level = 'INFO') {",
     "  $ts = ''",
     "  try { $ts = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ') } catch { }",
-    "  $line = $ts + ' ' + $level.PadRight(5) + ' [burnglass] tray: ' + $msg",
+    "  $line = $ts + ' ' + $level.PadRight(5) + ' [nightglass] tray: ' + $msg",
     // No writer (Constrained Language mode refuses StreamWriter): the host's
     // own output also lands in the redirected stdout.
     '  if ($script:out) { try { $script:out.WriteLine($line) } catch { } } else { try { Write-Host $line } catch { } }',
@@ -11264,7 +11375,7 @@ function trayScript(port) {
     // four icons (decoded once) just keep their handles — as before this
     // try/catch, where the failure was skipped — never a reason to show nothing.
     '  $script:canDestroy = $false',
-    "  try { Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class BurnglassIconUtil{[DllImport(\"user32.dll\")]public static extern bool DestroyIcon(IntPtr h);}'; $script:canDestroy = $true }",
+    "  try { Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class NightglassIconUtil{[DllImport(\"user32.dll\")]public static extern bool DestroyIcon(IntPtr h);}'; $script:canDestroy = $true }",
     "  catch { Write-BgLog ('icon-handle helper unavailable (' + $_.Exception.Message + ') - continuing without it.') 'WARN' }",
     // Two things only compiled code can do, BEFORE the first control exists:
     //  - DPI awareness. powershell.exe is DPI-unaware, so SmallIconSize read 16
@@ -11278,7 +11389,7 @@ function trayScript(port) {
     //    not be PowerShell). It logs one ERROR line (log file shared for
     //    read/write — the server keeps it open) + stderr, and exits 3 quietly.
     // Compile blocked → the old behaviour, never a reason to show nothing.
-    "  try { Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition '" + TRAY_GUARD_CS + "'; [BurnglassTrayGuard]::DpiAware(); [BurnglassTrayGuard]::Install($logFile) }",
+    "  try { Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition '" + TRAY_GUARD_CS + "'; [NightglassTrayGuard]::DpiAware(); [NightglassTrayGuard]::Install($logFile) }",
     "  catch { Write-BgLog ('error guard unavailable (' + $_.Exception.Message + ') - continuing without it.') 'WARN' }",
     "  $script:step = 'creating the notification icon'",
     "  $base = 'http://127.0.0.1:" + port + "'",
@@ -11302,7 +11413,7 @@ function trayScript(port) {
     '    $bmp = New-Object System.Drawing.Bitmap($ms)',
     '    $h = $bmp.GetHicon()',
     '    $icon = [System.Drawing.Icon]::FromHandle($h).Clone()',
-    '    if ($script:canDestroy) { [void][BurnglassIconUtil]::DestroyIcon($h) }',
+    '    if ($script:canDestroy) { [void][NightglassIconUtil]::DestroyIcon($h) }',
     '    $bmp.Dispose(); $ms.Dispose()',
     '    return $icon',
     '  }',
@@ -11311,7 +11422,7 @@ function trayScript(port) {
     "  $script:step = 'showing the notification icon'",
     "  $script:state = 'base'",
     "  $ni.Icon = $icons['base']",
-    "  $ni.Text = 'Burnglass'",
+    "  $ni.Text = '" + BRAND + "'",
     '  $ni.Visible = $true',
     "  Write-BgLog ('icon shown (v' + $myVer + ', port " + port + ", ' + $px + 'px). Windows hides new tray icons behind the ^ chevron until you drag one out or promote it in Taskbar settings.')",
     '} catch {',
@@ -11372,7 +11483,7 @@ function trayScript(port) {
     "[void]$menu.Items.Add('Open mini overview', $null, { Open-BgMini })",
     "[void]$menu.Items.Add('-')",
     // X-Pulse is the FROZEN mutation header (a v1 server only accepts it).
-    "[void]$menu.Items.Add('Stop Burnglass', $null, { Write-BgLog 'Stop Burnglass chosen from the menu.'; try { Invoke-RestMethod -Method Post -Uri ($base + '/api/shutdown') -Headers @{ 'X-Pulse' = '1' } -TimeoutSec 3 | Out-Null } catch {}; $ni.Visible = $false; [System.Windows.Forms.Application]::Exit() })",
+    "[void]$menu.Items.Add('Stop " + BRAND + "', $null, { Write-BgLog 'Stop " + BRAND + " chosen from the menu.'; try { Invoke-RestMethod -Method Post -Uri ($base + '/api/shutdown') -Headers @{ 'X-Pulse' = '1' } -TimeoutSec 3 | Out-Null } catch {}; $ni.Visible = $false; [System.Windows.Forms.Application]::Exit() })",
     "[void]$menu.Items.Add('Exit tray', $null, { Write-BgLog 'Exit tray chosen from the menu - exiting.'; $ni.Visible = $false; [System.Windows.Forms.Application]::Exit() })",
     '$ni.ContextMenuStrip = $menu',
     "$ni.add_MouseClick({ if ($_.Button -eq [System.Windows.Forms.MouseButtons]::Left) { Open-BgMini } })",
@@ -11395,8 +11506,8 @@ function trayScript(port) {
     "      Start-Process $psExe -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('\"' + $PSCommandPath + '\"')",
     '      $ni.Visible = $false; [System.Windows.Forms.Application]::Exit(); return',
     '    }',
-    "    $t = 'Burnglass'",
-    "    if ($s.today) { $t = 'Burnglass - today ' + (Format-BgMoney ([double]$s.today.cost) $s.currency) }",
+    "    $t = '" + BRAND + "'",
+    "    if ($s.today) { $t = '" + BRAND + " - today ' + (Format-BgMoney ([double]$s.today.cost) $s.currency) }",
     '    $m = $s.meters',
     "    if ($m -and $m.claudeFiveHour -ne $null) { $t = $t + ' - 5h ' + $m.claudeFiveHour + '%' }",
     "    if ($m -and $m.claudeWeekly -ne $null) { $t = $t + ' - wk ' + $m.claudeWeekly + '%' }",
@@ -11409,9 +11520,9 @@ function trayScript(port) {
     '    $script:fails = 0',
     '  } catch {',
     '    $script:fails = $script:fails + 1',
-    "    $ni.Text = 'Burnglass - server not responding'",
+    "    $ni.Text = '" + BRAND + " - server not responding'",
     "    Set-BgState 'base'",
-    "    if ($script:fails -ge 6) { Write-BgLog ('server unreachable for 6 polls (~3 min, last error: ' + $_.Exception.Message + ') - exiting. Start Burnglass again and the icon comes back.') 'WARN'; $script:exitCode = 5; $ni.Visible = $false; [System.Windows.Forms.Application]::Exit() }",
+    "    if ($script:fails -ge 6) { Write-BgLog ('server unreachable for 6 polls (~3 min, last error: ' + $_.Exception.Message + ') - exiting. Start " + BRAND + " again and the icon comes back.') 'WARN'; $script:exitCode = 5; $ni.Visible = $false; [System.Windows.Forms.Application]::Exit() }",
     '  }',
     '}',
     '$timer = New-Object System.Windows.Forms.Timer',
@@ -11550,7 +11661,9 @@ function summarizeTrayOutput(buf, code) {
       .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
     text = text.replace(/^#< CLIXML.*$/mg, '').replace(/<Objs[\s\S]*?(<\/Objs>|$)/g, '') + '\n' + dec;
   }
-  const OWN = /^\S+\s+(INFO|WARN|ERROR)\s+\[burnglass\] tray: (.*)$/;
+  // The tag changed with each rename ([pulse] → [burnglass] → [nightglass]); an
+  // older tray.ps1 may still be the one running, so all three count as its own.
+  const OWN = /^\S+\s+(INFO|WARN|ERROR)\s+\[(?:nightglass|burnglass|pulse)\] tray: (.*)$/;
   const NOISE = /^(At |\+|~|CategoryInfo|FullyQualifiedErrorId|#< CLIXML|<Objs)/;
   const lines = text.split(/\r\n|\r|\n/).map((l) => l.replace(/\x1b\[[0-?]*[ -\/]*[@-~]/g, '').trim());
   // "At <file>:<line> char:<col>" follows a runtime error's message and
@@ -11622,7 +11735,7 @@ function onTrayExit(child, spawnedAt, errPath, code, signal) {
   const failed = (typeof code === 'number' && code !== 0) || !!signal
     || (ran < TRAY_EARLY_EXIT_MS && trayEnabledNow() && !deliberate);
   if (!failed) {
-    console.log('[burnglass] tray icon exited after ' + slDur(ran) + (last ? ' (its last line: ' + last + ')' : ''));
+    console.log('[nightglass] tray icon exited after ' + slDur(ran) + (last ? ' (its last line: ' + last + ')' : ''));
     return;
   }
   // Its first action is the "starting" line, so no output at all means
@@ -11630,7 +11743,7 @@ function onTrayExit(child, spawnedAt, errPath, code, signal) {
   const text = message || (errPath ? 'no output: PowerShell ended before the first line of tray.ps1 ran' : 'no output captured');
   trayProc.lastError = { code: typeof code === 'number' ? code : null, at: now, message: text, kind };
   if (code === 4) trayProc.lockHeldAt = now;
-  const line = '[burnglass] tray icon exited (' + trayExitCodeText(code, signal) + ', ' + secs + ' s after start): ' + text +
+  const line = '[nightglass] tray icon exited (' + trayExitCodeText(code, signal) + ', ' + secs + ' s after start): ' + text +
     (errPath ? ' — its full output: ' + errPath : '');
   if (kind === 'lock') console.log(line); else console.warn(line);
 }
@@ -11638,7 +11751,7 @@ function onTrayExit(child, spawnedAt, errPath, code, signal) {
 // the dashboard instead of a toggle that reads On over nothing.
 function noteTrayNotStarted(kind, message) {
   trayProc.lastError = { code: null, at: Date.now(), message: trayCleanText(message), kind };
-  if (kind === 'not-loopback') console.warn('[burnglass] tray icon not started: ' + message);
+  if (kind === 'not-loopback') console.warn('[nightglass] tray icon not started: ' + message);
 }
 
 function startTray(port) {
@@ -11648,11 +11761,11 @@ function startTray(port) {
   // that a boot path reached startTray at all, and the suites run on Linux —
   // behind the win32 check the boot-path regression guard could never fire.
   if (envv('NO_TRAY_SPAWN') && !testScript) {
-    console.log('[burnglass] tray spawn suppressed (BURNGLASS_NO_TRAY_SPAWN / PULSE_NO_TRAY_SPAWN — test hook)');
+    console.log('[nightglass] tray spawn suppressed (BURNGLASS_NO_TRAY_SPAWN / PULSE_NO_TRAY_SPAWN — test hook)');
     return;
   }
   if (process.platform !== 'win32' && !testScript) {
-    console.log('[burnglass] --tray is Windows-only (notification-area icon) — ignored on this OS.');
+    console.log('[nightglass] --tray is Windows-only (notification-area icon) — ignored on this OS.');
     return;
   }
   // Absolute everywhere: the child's cwd is the home (below), so a relative
@@ -11663,7 +11776,7 @@ function startTray(port) {
     fs.mkdirSync(home, { recursive: true });
     fs.writeFileSync(scriptPath, trayScript(port));
   } catch (e) {
-    console.warn('[burnglass] tray: could not write script: ' + e.message);
+    console.warn('[nightglass] tray: could not write script: ' + e.message);
     noteTrayNotStarted('spawn', 'tray.ps1 could not be written: ' + e.message);
     return;
   }
@@ -11675,7 +11788,7 @@ function startTray(port) {
   const errPath = trayErrorLogPath();
   let out = null;
   try { out = fs.openSync(errPath, 'w'); } catch (e) {
-    console.warn('[burnglass] tray: could not open ' + errPath + ' for its output (' + e.message + ') — starting it without');
+    console.warn('[nightglass] tray: could not open ' + errPath + ' for its output (' + e.message + ') — starting it without');
   }
   const outStream = out !== null ? fs.createWriteStream(errPath, { fd: out, autoClose: true }) : null;
   if (outStream) outStream.on('error', () => {});
@@ -11711,7 +11824,7 @@ function startTray(port) {
     // this listener a blocked/missing powershell.exe would crash the whole
     // server (and with {"tray": true} persisted, crash-loop every start).
     child.on('error', (e) => {
-      console.warn('[burnglass] tray failed to start: ' + e.message);
+      console.warn('[nightglass] tray failed to start: ' + e.message);
       if (ended) return;
       ended = true;
       if (trayProc.child === child) trayProc.child = null;
@@ -11730,9 +11843,9 @@ function startTray(port) {
       child.once('close', () => { clearTimeout(t); finish(); });
     });
     child.unref();
-    if (child.pid) console.log('[burnglass] tray icon starting (Windows notification area, pid ' + child.pid + ') — right-click it for the menu.');
+    if (child.pid) console.log('[nightglass] tray icon starting (Windows notification area, pid ' + child.pid + ') — right-click it for the menu.');
   } catch (e) {
-    console.warn('[burnglass] tray failed to start: ' + e.message);
+    console.warn('[nightglass] tray failed to start: ' + e.message);
     noteTrayNotStarted('spawn', 'the tray could not be started: ' + e.message);
   } finally {
     // the stream owns the descriptor (autoClose); a spawn that threw never
@@ -11773,10 +11886,11 @@ function imagesRunning(names, cb) {
   }
 }
 
-// ---- PULSE STRIP (opt-in, Windows) ---------------------------------------
-// Pulse's own taskbar strip + popover: pulse-strip.exe, a compiled companion
-// (strip/ in the repo — ported from openusage-windows under MIT, fed by this
-// server's /api/summary). Pulse only STARTS it (dedupe via tasklist); disable
+// ---- NIGHTGLASS STRIP (opt-in, Windows) ----------------------------------
+// The own taskbar strip + popover: nightglass-strip.exe (burnglass-strip.exe /
+// pulse-strip.exe under older names), a compiled companion (strip/ in the repo
+// — ported from openusage-windows under MIT, fed by this server's
+// /api/summary). The server only STARTS it (dedupe via tasklist); disable
 // stops future launches and the strip exits itself when the statusline feed
 // says stripEnabled off.
 let stripMemo = { at: 0, key: null, path: null };
@@ -11790,21 +11904,20 @@ function findPulseStrip() {
   if (key) {
     resolved = isFile(key) ? key : null; // explicit-but-missing must NOT fall back
   } else {
-    // New name first at every spot, then the v1 name (upgraders put
-    // pulse-strip.exe beside pulse.exe or in ~/.pulse/bin — the 105 MB bin/
+    // Newest name first at every spot (STRIP_NAMES: nightglass-strip.exe,
+    // burnglass-strip.exe, then the v1 pulse-strip.exe — upgraders put
+    // pulse-strip.exe beside pulse.exe or in ~/.pulse/bin; the 105 MB bin/
     // folder is deliberately NOT copied by the migration, so it is looked up
     // in place; after a one-click update refreshStripAfterUpdate puts a
-    // current burnglass-strip.exe in <home>/bin, which wins over it).
+    // current nightglass-strip.exe in <home>/bin, which wins over it).
     const exeDir = stripExeDir();
     const legacy = legacyCompatHome();
+    const at = (dir) => STRIP_NAMES.map((n) => path.join(dir, n));
     const candidates = [
-      path.join(exeDir, 'burnglass-strip.exe'), // beside the packaged exe
-      path.join(exeDir, 'pulse-strip.exe'),
-      path.join(appHome(), 'bin', 'burnglass-strip.exe'),
-      path.join(appHome(), 'bin', 'pulse-strip.exe'),
-      ...(legacy ? [path.join(legacy, 'bin', 'burnglass-strip.exe'), path.join(legacy, 'bin', 'pulse-strip.exe')] : []),
-      path.join(__dirname, 'strip', 'dist-strip', 'burnglass-strip.exe'), // dev builds
-      path.join(__dirname, 'strip', 'dist-strip', 'pulse-strip.exe'),
+      ...at(exeDir), // beside the packaged exe
+      ...at(path.join(appHome(), 'bin')),
+      ...(legacy ? at(path.join(legacy, 'bin')) : []),
+      ...at(path.join(__dirname, 'strip', 'dist-strip')), // dev builds
     ];
     for (const p of candidates) {
       if (isFile(p)) { resolved = p; break; }
@@ -11819,31 +11932,34 @@ function launchPulseStrip() {
   const stub = stripProcStub();
   if (process.platform !== 'win32' && !stub) return;
   if (envv('NO_STRIP_SPAWN') && !stub) {
-    console.log('[burnglass] strip spawn suppressed (BURNGLASS_NO_STRIP_SPAWN — test hook)');
+    console.log('[nightglass] strip spawn suppressed (BURNGLASS_NO_STRIP_SPAWN — test hook)');
     return;
   }
   const exe = findPulseStrip();
   if (!exe) {
-    console.warn('[burnglass] strip: burnglass-strip.exe not found — download it from the Burnglass release next to your server binary, or set "stripPath" in ' + homeLabel('config.json'));
+    console.warn('[nightglass] strip: ' + STRIP_NAMES[0] + ' not found — download it from the ' + BRAND + ' release next to your server binary, or set "stripPath" in ' + homeLabel('config.json'));
     return;
   }
   if (stub) { stubStripLaunch(stub, exe); return; }
-  // Dedupe on BOTH image names: an old pulse-strip.exe still on the taskbar
-  // means don't start burnglass-strip.exe (the frozen PulseStrip_SingleInstance
-  // mutex would bounce it anyway, but this avoids the flash).
-  imagesRunning(['burnglass-strip.exe', 'pulse-strip.exe', path.basename(exe)], (running) => {
+  // Dedupe on EVERY image name: an old burnglass-strip.exe / pulse-strip.exe
+  // still on the taskbar means don't start another (the frozen
+  // PulseStrip_SingleInstance mutex would bounce it anyway, but this avoids
+  // the flash).
+  imagesRunning([...STRIP_NAMES, path.basename(exe)], (running) => {
     if (running) return;
     try {
-      // The strip resolves its home from BURNGLASS_HOME first, so a pinned or
-      // degraded home reaches it (v1's strip hard-coded ~/.pulse).
-      const env = Object.assign({}, process.env, { BURNGLASS_HOME: appHome() });
+      // A v2 strip resolves its home from BURNGLASS_HOME first (FROZEN — an
+      // unrefreshed burnglass-strip.exe reads it), so a pinned or degraded
+      // home reaches it (v1's strip hard-coded ~/.pulse). NIGHTGLASS_HOME gets
+      // the same folder, so a strip that reads it first can never diverge.
+      const env = Object.assign({}, process.env, { NIGHTGLASS_HOME: appHome(), BURNGLASS_HOME: appHome() });
       const child = require('child_process').spawn(exe, [],
         { detached: true, stdio: 'ignore', cwd: path.dirname(exe), env });
-      child.on('error', (e) => console.warn('[burnglass] strip failed to start: ' + e.message));
+      child.on('error', (e) => console.warn('[nightglass] strip failed to start: ' + e.message));
       child.unref();
-      console.log('[burnglass] strip started (' + exe + ')');
+      console.log('[nightglass] strip started (' + exe + ')');
     } catch (e) {
-      console.warn('[burnglass] strip failed to start: ' + e.message);
+      console.warn('[nightglass] strip failed to start: ' + e.message);
     }
   });
 }
@@ -11862,7 +11978,7 @@ function launchPulseStrip() {
 //     refreshed under its OWN name — shortcuts, pins and a v1 layout point at
 //     it) and in <home>/bin. Never the dev strip/dist-strip, and never a file
 //     inside ~/.pulse (hard rule 3b: nothing there is renamed or replaced): a
-//     strip found only in ~/.pulse/bin gets a FRESH burnglass-strip.exe in
+//     strip found only in ~/.pulse/bin gets a FRESH nightglass-strip.exe in
 //     <home>/bin instead, which findPulseStrip prefers;
 //   - the release is looked up BY TAG (v<PULSE_VERSION>), so the strip only
 //     ever moves to the version the server now runs. The asset named like
@@ -11896,7 +12012,7 @@ function launchPulseStrip() {
 // the release link) and nothing is fetched any more. Never written when the
 // home IS ~/.pulse (hard rule 3b: nothing there is deleted).
 //
-// Test hooks (envv — BURNGLASS_* or PULSE_*; the real after-update condition
+// Test hooks (envv — NIGHTGLASS_*, BURNGLASS_* or PULSE_*; the real after-update condition
 // is the --after-update flag itself, which a suite passes on the command line):
 //   BURNGLASS_STRIP_REFRESH_FORCE=1   treat this process as the packaged
 //       Windows exe for the strip refresh + leftover cleanup (the win32 and
@@ -11913,7 +12029,6 @@ function launchPulseStrip() {
 //       "launch <exe>" (or "already-running <exe>") to <dir>/launches.log
 //   BURNGLASS_STRIP_REFRESH_RETRY_MS=<ms>  the in-process retry's first delay
 //       (default 30 min; doubles per attempt, capped at 6 h)
-const STRIP_NAMES = ['burnglass-strip.exe', 'pulse-strip.exe'];
 // The real strip is a ~100 MB self-contained .NET exe; anything this small is
 // an error page or a truncated file, whatever its digest says.
 const STRIP_MIN_BYTES = 2 * 1024 * 1024;
@@ -12028,7 +12143,7 @@ function writeStripRefreshMarker(m) {
     fs.renameSync(tmp, f);
   } catch (e) {
     try { fs.unlinkSync(tmp); } catch (_) {}
-    console.warn('[burnglass] strip refresh: could not save ' + homeLabel(STRIP_REFRESH_FILE) + ' (' + stripErrText(e) + ') — a failure is not retried after a restart');
+    console.warn('[nightglass] strip refresh: could not save ' + homeLabel(STRIP_REFRESH_FILE) + ' (' + stripErrText(e) + ') — a failure is not retried after a restart');
   }
 }
 function removeStripRefreshMarker() {
@@ -12047,13 +12162,13 @@ function scheduleStripRefreshRetry() {
   const delay = Math.min(stripRefreshRetryBaseMs() * Math.pow(2, Math.max(0, stripRefreshAttempts - 1)), STRIP_REFRESH_RETRY_MAX_MS);
   stripRefreshRetryAt = Date.now() + delay;
   summaryMemo = { at: 0, payload: null };
-  console.log('[burnglass] strip refresh: retrying in ~' + Math.max(1, Math.round(delay / 60000)) + 'm (attempt ' +
+  console.log('[nightglass] strip refresh: retrying in ~' + Math.max(1, Math.round(delay / 60000)) + 'm (attempt ' +
     (stripRefreshAttempts + 1) + ' of ' + STRIP_REFRESH_MAX_ATTEMPTS + ')');
   stripRefreshRetryTimer = setTimeout(() => {
     stripRefreshRetryTimer = null;
     stripRefreshRetryAt = null;
     if (stripRefreshBusy) return;
-    console.log('[burnglass] strip refresh: retrying the failed refresh to v' + PULSE_VERSION);
+    console.log('[nightglass] strip refresh: retrying the failed refresh to v' + PULSE_VERSION);
     try {
       runStripRefreshAttempt((res) => {
         if (!res || !(res.swapped > 0)) return;
@@ -12061,10 +12176,10 @@ function scheduleStripRefreshRetry() {
         // one is restarted on the new file — only if it IS running (the user
         // may have closed it; the next start launches it).
         if (readConfig().strip === true && stripLaunchLoopback) launchStripAfterRefresh(res, { onlyRestart: true });
-        else console.log('[burnglass] strip refresh: the strip runs v' + PULSE_VERSION + ' from its next start');
+        else console.log('[nightglass] strip refresh: the strip runs v' + PULSE_VERSION + ' from its next start');
       });
     } catch (e) {
-      console.warn('[burnglass] strip refresh failed: ' + ((e && e.message) || e));
+      console.warn('[nightglass] strip refresh failed: ' + ((e && e.message) || e));
     }
   }, delay);
   if (stripRefreshRetryTimer.unref) stripRefreshRetryTimer.unref();
@@ -12108,13 +12223,13 @@ function stripRefreshTargets() {
   const legacy = legacyCompatHome();
   const inLegacyBin = legacyHomeBin || (legacy && STRIP_NAMES.some((n) => isFileAt(path.join(legacy, 'bin', n))));
   // (reasons land in the payload: no paths in them)
-  if (!inLegacyBin) return { targets, reason: 'no Burnglass Strip next to the server or in the data folder\'s bin folder' };
+  if (!inLegacyBin) return { targets, reason: 'no ' + BRAND + ' Strip next to the server or in the data folder\'s bin folder' };
   const binDir = path.join(appHome(), 'bin');
   if (insideLegacyHome(binDir)) {
     // Pre-migration / degraded (retried next start) or pinned there.
     return { targets, reason: 'the data folder is the old Pulse folder, which is never modified — its strip is left as it is' };
   }
-  return { targets: [{ path: path.join(binDir, 'burnglass-strip.exe'), name: 'burnglass-strip.exe', where: 'home-bin', fresh: true }] };
+  return { targets: [{ path: path.join(binDir, STRIP_NAMES[0]), name: STRIP_NAMES[0], where: 'home-bin', fresh: true }] };
 }
 
 function sha256File(p) {
@@ -12232,7 +12347,7 @@ async function runStripRefresh(targets) {
     try {
       if ((await sha256File(p.t.path)) === p.asset.digest) {
         record(p.t, 'current');
-        console.log('[burnglass] strip refresh: ' + label(p.t) + ' is already v' + PULSE_VERSION);
+        console.log('[nightglass] strip refresh: ' + label(p.t) + ' is already v' + PULSE_VERSION);
       } else {
         needed.push(p);
       }
@@ -12242,7 +12357,7 @@ async function runStripRefresh(targets) {
     }
   }
   let swapped = 0;
-  // One download per distinct digest (the burnglass-/pulse- pair shares one).
+  // One download per distinct digest (the byte-identical nightglass-/burnglass-/pulse- names share one).
   const groups = new Map();
   for (const p of needed) {
     if (!groups.has(p.asset.digest)) groups.set(p.asset.digest, []);
@@ -12253,14 +12368,14 @@ async function runStripRefresh(targets) {
     const stage = group[0].t.path + '.download';
     try {
       if (group[0].t.fresh) fs.mkdirSync(path.dirname(group[0].t.path), { recursive: true });
-      console.log(`[burnglass] strip refresh: downloading ${asset.name} v${PULSE_VERSION}…`);
+      console.log(`[nightglass] strip refresh: downloading ${asset.name} v${PULSE_VERSION}…`);
       const bytes = await downloadStripAsset(asset, stage);
-      console.log(`[burnglass] strip refresh: verified ${asset.name} (${(bytes / 1048576).toFixed(1)} MB, sha256 ok)`);
+      console.log(`[nightglass] strip refresh: verified ${asset.name} (${(bytes / 1048576).toFixed(1)} MB, sha256 ok)`);
     } catch (e) {
       try { fs.unlinkSync(stage); } catch (_) {}
       for (const p of group) record(p.t, 'failed');
       errors.push(asset.name + ': ' + stripErrText(e));
-      console.warn('[burnglass] strip refresh: download of ' + asset.name + ' failed: ' + ((e && e.message) || e) + ' — the current strip is kept');
+      console.warn('[nightglass] strip refresh: download of ' + asset.name + ' failed: ' + ((e && e.message) || e) + ' — the current strip is kept');
       continue;
     }
     // Every copy is staged BEFORE the first swap moves the staged download.
@@ -12281,12 +12396,12 @@ async function runStripRefresh(targets) {
         swapStripFile(p.t, dl);
         swapped++;
         record(p.t, p.t.fresh ? 'created' : 'updated');
-        console.log('[burnglass] strip refresh: ' + (p.t.fresh ? 'placed ' : 'updated ') + label(p.t) + ' → v' + PULSE_VERSION);
+        console.log('[nightglass] strip refresh: ' + (p.t.fresh ? 'placed ' : 'updated ') + label(p.t) + ' → v' + PULSE_VERSION);
       } catch (e) {
         try { fs.unlinkSync(dl); } catch (_) {}
         record(p.t, 'failed');
         errors.push(p.t.name + ': ' + stripErrText(e));
-        console.warn('[burnglass] strip refresh: could not replace ' + label(p.t) + ': ' + ((e && e.message) || e) + ' — the current strip is kept');
+        console.warn('[nightglass] strip refresh: could not replace ' + label(p.t) + ': ' + ((e && e.message) || e) + ' — the current strip is kept');
       }
     }
   }
@@ -12321,13 +12436,13 @@ function refreshStripAfterUpdate(opts, done) {
       // Given up: nothing is fetched any more, but the failure stays visible.
       stripRefreshState = shown;
       summaryMemo = { at: 0, payload: null };
-      console.warn('[burnglass] strip refresh: v' + PULSE_VERSION + ' could not be installed after ' + marker.attempts +
-        ' attempts — download burnglass-strip.exe from ' + RELEASES_PAGE);
+      console.warn('[nightglass] strip refresh: v' + PULSE_VERSION + ' could not be installed after ' + marker.attempts +
+        ' attempts — download ' + STRIP_NAMES[0] + ' from ' + RELEASES_PAGE);
       return done(null);
     }
     stripRefreshState = shown; // until this attempt settles
     summaryMemo = { at: 0, payload: null };
-    console.log('[burnglass] strip refresh: retrying the ' + (marker.status === 'pending' ? 'interrupted' : 'failed') +
+    console.log('[nightglass] strip refresh: retrying the ' + (marker.status === 'pending' ? 'interrupted' : 'failed') +
       ' refresh to v' + PULSE_VERSION + ' (attempt ' + (marker.attempts + 1) + ' of ' + STRIP_REFRESH_MAX_ATTEMPTS + ')');
   }
   runStripRefreshAttempt(done);
@@ -12339,7 +12454,7 @@ function runStripRefreshAttempt(done) {
   done = once(done || (() => {}));
   const skip = (reason) => {
     setStripRefresh('skipped', { reason });
-    console.log('[burnglass] strip refresh skipped: ' + reason);
+    console.log('[nightglass] strip refresh skipped: ' + reason);
     return done(stripRefreshState);
   };
   if (!stripRefreshUpdateCheck || readConfig().updateCheck === false) return skip('update checks are off (--no-update-check / "updateCheck": false)');
@@ -12349,7 +12464,7 @@ function runStripRefreshAttempt(done) {
   let found;
   try { found = stripRefreshTargets(); } catch (e) {
     setStripRefresh('failed', { error: stripErrText(e) });
-    console.warn('[burnglass] strip refresh failed: ' + ((e && e.message) || e));
+    console.warn('[nightglass] strip refresh failed: ' + ((e && e.message) || e));
     scheduleStripRefreshRetry();
     return done(stripRefreshState);
   }
@@ -12359,14 +12474,14 @@ function runStripRefreshAttempt(done) {
   writeStripRefreshMarker({ status: 'pending', at: Date.now(), attempts: stripRefreshAttempts, pid: process.pid });
   stripRefreshBusy = true;
   summaryMemo = { at: 0, payload: null };
-  console.log('[burnglass] strip refresh: checking ' + found.targets.map((t) => t.name).join(', ') + ' against release v' + PULSE_VERSION);
+  console.log('[nightglass] strip refresh: checking ' + found.targets.map((t) => t.name).join(', ') + ' against release v' + PULSE_VERSION);
   runStripRefresh(found.targets).then((st) => {
-    if (st.status === 'failed') console.warn('[burnglass] strip refresh failed: ' + st.error);
-    else if (st.status === 'skipped') console.log('[burnglass] strip refresh skipped: ' + st.reason);
+    if (st.status === 'failed') console.warn('[nightglass] strip refresh failed: ' + st.error);
+    else if (st.status === 'skipped') console.log('[nightglass] strip refresh skipped: ' + st.reason);
     return st;
   }, (e) => {
     setStripRefresh('failed', { error: stripErrText(e) });
-    console.warn('[burnglass] strip refresh failed: ' + ((e && e.message) || e));
+    console.warn('[nightglass] strip refresh failed: ' + ((e && e.message) || e));
     return stripRefreshState;
   }).then((st) => {
     stripRefreshBusy = false;
@@ -12376,7 +12491,7 @@ function runStripRefreshAttempt(done) {
   })
     // A throw in the launch that follows must not become an unhandled
     // rejection (which ends the process on Node >= 15).
-    .catch((e) => console.warn('[burnglass] strip relaunch after the refresh failed: ' + ((e && e.message) || e)));
+    .catch((e) => console.warn('[nightglass] strip relaunch after the refresh failed: ' + ((e && e.message) || e)));
 }
 
 // After the refresh (or at once when it did not apply): a server-managed
@@ -12393,16 +12508,16 @@ function launchStripAfterRefresh(res, opts) {
     // takes up to ~6.5 s, and a dashboard "off" in that window must win (the
     // caller's check ran before it).
     if (readConfig().strip !== true) {
-      console.log('[burnglass] strip refresh: the strip was turned off meanwhile — not starting it again');
+      console.log('[nightglass] strip refresh: the strip was turned off meanwhile — not starting it again');
       return;
     }
     launchPulseStrip();
   };
   stripRunning((running) => {
     if (!running) return onlyRestart ? undefined : relaunch();
-    console.log('[burnglass] strip refresh: restarting the running strip on v' + PULSE_VERSION);
+    console.log('[nightglass] strip refresh: restarting the running strip on v' + PULSE_VERSION);
     stopStrips(() => waitStripsGone(Date.now() + STRIP_STOP_WAIT_MS, (gone) => {
-      if (!gone) console.warn('[burnglass] strip refresh: the old strip did not exit within ' + (STRIP_STOP_WAIT_MS / 1000) + ' s — it runs the new version from its next start');
+      if (!gone) console.warn('[nightglass] strip refresh: the old strip did not exit within ' + (STRIP_STOP_WAIT_MS / 1000) + ' s — it runs the new version from its next start');
       // The killed strip's WebView2 browser processes wind down on their own
       // (they watch their host) and the new strip opens the SAME WebView2
       // profile folder — give them a moment, like the installer's Sleep
@@ -12418,7 +12533,9 @@ function stripRunning(cb) {
 }
 function stopStrips(cb) {
   cb = once(cb);
-  const args = ['/F', '/IM', STRIP_NAMES[0], '/IM', STRIP_NAMES[1]];
+  // EVERY name (never hard-coded indexes: a missing one would never be
+  // stopped, and waitStripsGone would time out); still no /T.
+  const args = ['/F', ...STRIP_NAMES.flatMap((n) => ['/IM', n])];
   const stub = stripProcStub();
   if (stub) {
     try { fs.appendFileSync(path.join(stub, 'kills.log'), JSON.stringify(args) + '\n'); } catch (_) {}
@@ -12464,7 +12581,7 @@ function cleanupStripLeftovers() {
         try {
           if (isFileAt(p)) {
             fs.unlinkSync(p);
-            if (ext === '.old') console.log('[burnglass] removed previous strip version (' + n + ext + ')');
+            if (ext === '.old') console.log('[nightglass] removed previous strip version (' + n + ext + ')');
           }
         } catch (_) { /* still locked — next start */ }
       }
@@ -12473,7 +12590,7 @@ function cleanupStripLeftovers() {
 }
 
 // ---- RUN AT STARTUP (opt-in, Windows) -------------------------------------
-// The ONE thing Burnglass deliberately writes outside ~/.burnglass: a value under the
+// The ONE thing Nightglass deliberately writes outside ~/.burnglass: a value under the
 // per-user Run key. That is inherent — a startup entry has to live where
 // Windows looks for one. It stays honest by being opt-in, reversible from the
 // same UI/CLI that created it, and HKCU-only (no admin rights, no machine-wide
@@ -12533,7 +12650,7 @@ function readStartupEntry() {
     if (!e || e.status !== 1) {
       if (!startupWarned) {
         startupWarned = true;
-        console.warn('[burnglass] could not read the startup registry entry: ' + ((e && e.message) || e));
+        console.warn('[nightglass] could not read the startup registry entry: ' + ((e && e.message) || e));
       }
     }
     return { enabled: false, command: '' };
@@ -12618,7 +12735,7 @@ const PHONE_API_ROUTES = new Set(['/api/health', '/api/summary', '/api/export'])
 // it gets a SECOND cookie, burnglass_phone_edit=<id>.<secret>; config keeps only
 // sha256(secret) in `phoneEditors` [{id, h, at, claimedAt}] (≤ PHONE_EDITORS_MAX).
 // An edit phone may POST exactly PHONE_EDIT_ROUTES (settings + update, never
-// Stop, keys, integrations or phone access itself), with X-Burnglass/X-Pulse
+// Stop, keys, integrations or phone access itself), with X-Pulse (or an alias)
 // (forces a CORS preflight), still behind the view cookie. Off, New code and
 // a fresh code on enable revoke every editor; /api/phone/editors/revoke one.
 const PHONE_EDIT_COOKIE = 'burnglass_phone_edit';
@@ -12698,15 +12815,15 @@ function phoneBindHost() { return envv('PHONE_HOST') || '0.0.0.0'; }
 // compat writes there. Returns the reason, or null.
 function phoneLegacyHomeReason() {
   if (!sameEntry(appHome(), legacyHomePath())) return null;
-  const head = 'Burnglass is using its old Pulse data folder (' + homeLabel() + '), where phone access never stores a pairing code. ';
-  if (explicitHome()) return head + 'Point BURNGLASS_HOME at another folder to use phone access.';
+  const head = BRAND + ' is using its old Pulse data folder (' + homeLabel() + '), where phone access never stores a pairing code. ';
+  if (explicitHome()) return head + 'Point NIGHTGLASS_HOME at another folder to use phone access.';
   // Only a failed (or not yet run) move is retried at the next start.
   if ((homeMigration && homeMigration.status === 'failed') || homeMigrationPending()) {
-    return head + 'It becomes available once the move to ~/.burnglass succeeds (Burnglass retries it at its next start).';
+    return head + 'It becomes available once the move to ~/.burnglass succeeds (' + BRAND + ' retries it at its next start).';
   }
   // ~/.burnglass exists and IS ~/.pulse (a link or junction, either way):
   // migrateHome skips it, so no move is pending and none will ever retry.
-  return 'Burnglass’s data folder ~/.burnglass and the old Pulse folder ~/.pulse are the same folder here (one is a link ' +
+  return BRAND + '’s data folder ~/.burnglass and the old Pulse folder ~/.pulse are the same folder here (one is a link ' +
     'to the other), and phone access never stores a pairing code in the old folder. Make ~/.burnglass a separate folder ' +
     'to use phone access.';
 }
@@ -12800,7 +12917,7 @@ function phoneUrl(address, port) { return 'http://' + address + ':' + port + '/'
 // toggle closes it directly, so this only ever logs for a hand edit.
 function phoneStopBecauseOff() {
   if (!phoneServer || phoneEnabled()) return;
-  console.log('[burnglass] phone access: turned off in config.json — closing the listener');
+  console.log('[nightglass] phone access: turned off in config.json — closing the listener');
   stopPhoneServer();
 }
 function phoneForPayload() {
@@ -12860,9 +12977,9 @@ function phonePaired(req, token) {
   return !!(token && c && phoneSafeEqual(c, phoneCookieValue(token)));
 }
 // The only page an unpaired device ever gets: inline, no assets, no data.
-const PHONE_PAIR_STYLE = 'body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0d12;color:#e6e8ee;' +
+const PHONE_PAIR_STYLE = 'body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0b0f;color:#ededf2;' +
   'font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}main{max-width:22rem;padding:1.5rem}' +
-  'h1{font-size:1.25rem;margin:0 0 .5rem;color:#4cd4f7}p{margin:0;color:#b4b9c6}';
+  'h1{font-size:1.25rem;margin:0 0 .5rem;color:#8f7dff}p{margin:0;color:#a7a7b6}'; // Observatory --bg/--text/--accent/--text-2
 // Runs at load AND on hashchange: following the pairing link while this page
 // is already open changes only the fragment, which does not reload the page.
 // Success lands on /?paired=1: a browser that refused the cookie (blocked
@@ -12873,11 +12990,11 @@ const PHONE_PAIR_SCRIPT = '(function(){var msg=document.getElementById("msg");fu
   'var g=/(?:^|[#&])edit=([A-Za-z0-9_-]{43})(?:&|$)/.exec(location.hash||"");' +
   'msg.textContent="Pairing this device\\u2026";' +
   'try{history.replaceState(null,"",location.pathname)}catch(e){}' +
-  'fetch("/pair",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Burnglass":"1"},' +
+  'fetch("/pair",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Nightglass":"1"},' +
   'body:JSON.stringify(g?{code:m[1],edit:g[1]}:{code:m[1]})}).then(function(r){if(r.ok){location.replace("/?paired=1");return}' +
   'msg.textContent=r.status===429?"Too many tries. Wait a few minutes, then scan the code again.":' +
-  '"That code no longer works. On your PC, open Burnglass, go to System, Phone access, and scan the new code."})' +
-  '.catch(function(){msg.textContent="Could not reach Burnglass on your PC. Check that this device is on the same Wi-Fi."})}' +
+  '"That code no longer works. On your PC, open ' + BRAND + ', go to System, Phone access, and scan the new code."})' +
+  '.catch(function(){msg.textContent="Could not reach ' + BRAND + ' on your PC. Check that this device is on the same Wi-Fi."})}' +
   'run();window.addEventListener("hashchange",run)})();';
 const cspHash = (s) => "'sha256-" + crypto.createHash('sha256').update(s, 'utf8').digest('base64') + "'";
 const PHONE_PAIR_CSP = "default-src 'none'; script-src " + cspHash(PHONE_PAIR_SCRIPT) + '; style-src ' + cspHash(PHONE_PAIR_STYLE) +
@@ -12887,12 +13004,12 @@ function phonePairPage(res, query) {
   try { cookieLost = new URLSearchParams(query || '').get('paired') === '1'; } catch (_) {}
   const text = cookieLost
     ? 'This browser didn’t keep the pairing. Allow cookies for this address, then scan the code again.'
-    : 'This device isn’t paired yet. On your PC, open Burnglass, go to System, Phone access, and scan the code with this device.';
+    : 'This device isn’t paired yet. On your PC, open ' + BRAND + ', go to System, Phone access, and scan the code with this device.';
   res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': PHONE_PAIR_CSP });
   res.end('<!doctype html><html lang="en"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">' +
-    '<title>Burnglass — pair this device</title><style>' + PHONE_PAIR_STYLE + '</style></head><body><main>' +
-    '<h1>Burnglass</h1><p id="msg">' + text + '</p></main><script>' + PHONE_PAIR_SCRIPT + '</script></body></html>');
+    '<title>' + BRAND + ' — pair this device</title><style>' + PHONE_PAIR_STYLE + '</style></head><body><main>' +
+    '<h1>' + BRAND + '</h1><p id="msg">' + text + '</p></main><script>' + PHONE_PAIR_SCRIPT + '</script></body></html>');
 }
 function phoneJson(res, code, obj) {
   res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -12904,7 +13021,7 @@ function phonePair(req, res, ra) {
   if (f && now - f.first > PHONE_PAIR_FAIL_WINDOW_MS) { phonePairFails.delete(ra); f = null; }
   if (f && f.count >= PHONE_PAIR_MAX_FAILS) { phoneJson(res, 429, { ok: false, error: 'too many tries' }); return; }
   // The custom header forces a CORS preflight on any cross-origin attempt.
-  if (req.headers['x-burnglass'] !== '1' && req.headers['x-pulse'] !== '1') { phoneJson(res, 403, { ok: false, error: 'forbidden' }); return; }
+  if (!markedRequest(req)) { phoneJson(res, 403, { ok: false, error: 'forbidden' }); return; }
   // Count the attempt BEFORE reading the body: counting after it let any
   // number of attempts whose bodies arrive slowly all be checked past the
   // limit. A right code clears the count.
@@ -12937,15 +13054,15 @@ function phonePair(req, res, ra) {
             edit = true;
             cookies.push(PHONE_EDIT_COOKIE + '=' + hit.id + '.' + g + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000');
             phoneEditorSeen.set(hit.id, now);
-          } else console.warn('[burnglass] phone access: couldn’t save config.json (' + (configWriteError || configReadError || 'unknown error') + '): the phone was paired view-only');
-        } else console.warn('[burnglass] phone access: an edit code that was used, expired or replaced — paired view-only');
+          } else console.warn('[nightglass] phone access: couldn’t save config.json (' + (configWriteError || configReadError || 'unknown error') + '): the phone was paired view-only');
+        } else console.warn('[nightglass] phone access: an edit code that was used, expired or replaced — paired view-only');
       }
-      console.log('[burnglass] phone access: a device paired' + (edit ? ' with edit rights' : '') + ' (' + ra.replace(/^::ffff:/, '') + ')');
+      console.log('[nightglass] phone access: a device paired' + (edit ? ' with edit rights' : '') + ' (' + ra.replace(/^::ffff:/, '') + ')');
       res.writeHead(204, { 'Cache-Control': 'no-store', 'Set-Cookie': cookies });
       res.end();
       return;
     }
-    if (nth === 1) console.warn('[burnglass] phone access: a pairing attempt with a wrong or old code (' + ra.replace(/^::ffff:/, '') + ')');
+    if (nth === 1) console.warn('[nightglass] phone access: a pairing attempt with a wrong or old code (' + ra.replace(/^::ffff:/, '') + ')');
     phoneJson(res, 401, { ok: false, error: 'not paired' });
   });
 }
@@ -12957,7 +13074,7 @@ function phoneHandle(req, res) {
     const ra = req.socket.remoteAddress || '';
     if (!phonePrivateAddress(ra)) {
       res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Burnglass phone access only answers devices on your home network.\n');
+      res.end(BRAND + ' phone access only answers devices on your home network.\n');
       return;
     }
     let route = '/', query = '';
@@ -12973,7 +13090,7 @@ function phoneHandle(req, res) {
       if (route.startsWith('/api/') || route === '/pair') phoneJson(res, route === '/pair' ? 403 : 401, { ok: false, error: 'phone access is off' });
       else {
         res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
-        res.end('Burnglass phone access is turned off on this PC.\n');
+        res.end(BRAND + ' phone access is turned off on this PC.\n');
       }
       return;
     }
@@ -12993,7 +13110,7 @@ function phoneHandle(req, res) {
     const editor = phoneEditorOf(req, cfg);
     if (editor) phoneEditorSeen.set(editor.id, Date.now());
     if (req.method !== 'GET' && req.method !== 'HEAD') {
-      const marked = req.headers['x-pulse'] === '1' || req.headers['x-burnglass'] === '1';
+      const marked = markedRequest(req);
       if (editor && req.method === 'POST' && marked && PHONE_EDIT_ROUTES.has(route)) {
         if (!phoneMainHandler) { phoneJson(res, 503, { ok: false, error: 'starting' }); return; }
         req[PHONE_EDIT] = editor.id; // allowMutation honours it (this route only)
@@ -13010,7 +13127,7 @@ function phoneHandle(req, res) {
     if (!phoneMainHandler) { phoneJson(res, 503, { ok: false, error: 'starting' }); return; }
     phoneMainHandler(req, res, { phone: true, phoneEdit: !!editor });
   } catch (err) {
-    console.error('[burnglass] phone access request error:', err && err.message ? err.message : err);
+    console.error('[nightglass] phone access request error:', err && err.message ? err.message : err);
     try { phoneJson(res, 500, { ok: false, error: 'internal error' }); } catch (_) {}
   }
 }
@@ -13028,12 +13145,12 @@ function phoneMintToken() {
   writeConfig({ phoneToken: t });
   if (phoneToken() === t) {
     phoneMintWarned = null;
-    console.log('[burnglass] phone access: config.json had phone access on but no valid pairing code — made a new one');
+    console.log('[nightglass] phone access: config.json had phone access on but no valid pairing code — made a new one');
     return null;
   }
   const why = 'couldn’t save config.json (' + (configWriteError || 'unknown error') + '): phone access is on but has no ' +
     'pairing code, so no phone can pair. Check that the file isn’t read-only or locked, then turn phone access on again';
-  if (phoneMintWarned !== why) { phoneMintWarned = why; console.warn('[burnglass] phone access: ' + why); }
+  if (phoneMintWarned !== why) { phoneMintWarned = why; console.warn('[nightglass] phone access: ' + why); }
   return why;
 }
 // opts.retryUntil (the listen callback only): an EADDRINUSE before then is
@@ -13063,7 +13180,7 @@ function startPhoneServer(cb, opts) {
   // the advertised port and the bound one never disagree for long. Paired
   // phones stay paired (the cookie is per host, not per port).
   if (phoneServer && phoneState.port !== phonePort()) {
-    console.log('[burnglass] phone access: moving the listener from port ' + phoneState.port + ' to ' + phonePort());
+    console.log('[nightglass] phone access: moving the listener from port ' + phoneState.port + ' to ' + phonePort());
     return stopPhoneServer(() => startPhoneServer(cb), { keepLastSeen: true });
   }
   if (cb) phoneWaiters.push(cb);
@@ -13110,7 +13227,7 @@ function startPhoneServer(cb, opts) {
         ? 'port ' + port + ' is already in use (set "phonePort" in config.json to another port)'
         : 'could not listen on port ' + port + ' (' + code + ')',
     });
-    console.warn('[burnglass] phone access: ' + phoneState.error);
+    console.warn('[nightglass] phone access: ' + phoneState.error);
     phoneSettle();
   };
   srv.on('error', fail);
@@ -13121,7 +13238,7 @@ function startPhoneServer(cb, opts) {
       // listener nobody wants.
       if (phoneServer !== srv) { try { srv.close(); } catch (_) {} return; }
       phoneState = Object.assign({}, phoneState, { status: 'listening', port, host, error: null, since: Date.now() });
-      console.log('[burnglass] phone access: listening on ' + host + ':' + port +
+      console.log('[nightglass] phone access: listening on ' + host + ':' + port +
         ' — paired devices on your network can view the dashboard');
       phoneSettle();
     });
@@ -13160,7 +13277,7 @@ function startServer(port, host, opts) {
     // url.parse THROWS on some request targets the HTTP parser lets through
     // (an absolute-form "GET http://[::1/api" → ERR_INVALID_URL). Outside a
     // try that is an exception in the request listener, which ends the whole
-    // process — any local program could stop Burnglass with one line.
+    // process — any local program could stop Nightglass with one line.
     let parsed;
     try { parsed = url.parse(req.url); } catch (_) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -13177,7 +13294,8 @@ function startServer(port, host, opts) {
       if (route.startsWith('/api/') && !viaPhone && !allowRead(req, res, boundLoopback)) return;
       if (route === '/api/health') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: true, version: PULSE_VERSION, pid: process.pid }));
+        // brand is additive (old trays / strips / --stop parse ok + version).
+        res.end(JSON.stringify({ ok: true, version: PULSE_VERSION, pid: process.pid, brand: BRAND }));
         return;
       }
       if (route === '/api/summary') {
@@ -13190,14 +13308,16 @@ function startServer(port, host, opts) {
           if (names.length) sourceFilter = new Set(names);
         }
         const payload = buildSummary(sourceFilter);
-        console.log(`[burnglass] /api/summary built in ${payload.buildMs}ms`);
+        console.log(`[nightglass] /api/summary built in ${payload.buildMs}ms`);
         // charset matters: PowerShell 5.1 consumers (the tray) decode JSON as
         // Latin-1 without it, mojibaking "·" in meter labels.
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
         // access (additive): who is looking. A paired phone gets a view-only
         // dashboard; the web app hides every control that would POST. Added on
         // a shallow copy — the payload object itself may be the memoized one.
+        // The one-time rename notice is never shown on a phone.
         res.end(JSON.stringify(Object.assign({}, payload,
+          viaPhone ? { rename: null } : null,
           { access: viaPhone
             ? (ctx.phoneEdit ? { mode: 'phone', readOnly: false, edit: true, allow: Array.from(PHONE_EDIT_ROUTES) } : { mode: 'phone', readOnly: true })
             : { mode: 'local', readOnly: false } })));
@@ -13228,7 +13348,7 @@ function startServer(port, host, opts) {
         if (q.get('format') === 'json') {
           res.writeHead(200, {
             'Content-Type': 'application/json; charset=utf-8',
-            'Content-Disposition': 'attachment; filename="burnglass-export-' + stamp + '.json"',
+            'Content-Disposition': 'attachment; filename="' + BRAND_SLUG + '-export-' + stamp + '.json"',
             'Cache-Control': 'no-store',
           });
           res.end(JSON.stringify(payload, null, 2));
@@ -13254,8 +13374,8 @@ function startServer(port, host, opts) {
         // Sessions is the whole-session recent list, not period-scoped — its
         // filename must not imply a period.
         const fname = data === 'sessions'
-          ? 'burnglass-sessions-' + stamp + '.csv'
-          : 'burnglass-' + data + '-' + period.key + '-' + stamp + '.csv';
+          ? BRAND_SLUG + '-sessions-' + stamp + '.csv'
+          : BRAND_SLUG + '-' + data + '-' + period.key + '-' + stamp + '.csv';
         res.writeHead(200, {
           'Content-Type': 'text/csv; charset=utf-8',
           'Content-Disposition': 'attachment; filename="' + fname + '"',
@@ -13271,7 +13391,7 @@ function startServer(port, host, opts) {
       }
       if (route === '/api/shutdown') {
         if (!allowMutation(req, res)) return;
-        console.log('[burnglass] stop requested — shutting down');
+        console.log('[nightglass] stop requested — shutting down');
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, stopping: true }));
         setTimeout(() => {
@@ -13295,7 +13415,7 @@ function startServer(port, host, opts) {
         // both endpoints. Pre-1.6.0 configs with accountMeters alone never
         // gain the ChatGPT call until the user re-toggles here.
         writeConfig({ accountMeters: on, codexAccountUsage: on });
-        console.log('[burnglass] account meters ' + (on ? 'enabled' : 'disabled') + ' from the dashboard');
+        console.log('[nightglass] account meters ' + (on ? 'enabled' : 'disabled') + ' from the dashboard');
         if (!on) {
           metersState.status = 'off';
           metersState.buckets = [];
@@ -13366,7 +13486,7 @@ function startServer(port, host, opts) {
       }
       if (route === '/api/meters/observe') {
         // Claude Code's own 5-hour / weekly readings, forwarded by the
-        // Burnglass status line (--statusline) from its stdin. Loopback +
+        // Nightglass status line (--statusline) from its stdin. Loopback +
         // X-Pulse like every mutation; tiny JSON body; never triggers a fetch.
         if (!allowMutation(req, res)) return;
         readJsonBody(req, 4096, (err, body) => {
@@ -13431,7 +13551,7 @@ function startServer(port, host, opts) {
           accountsState.dirty = true;
           persistAccounts(true);
           summaryMemo.at = 0;
-          console.log('[burnglass] account plan ' + (patch ? (r.planCost ? 'set' : 'cleared') : 'unchanged')
+          console.log('[nightglass] account plan ' + (patch ? (r.planCost ? 'set' : 'cleared') : 'unchanged')
             + (body.desktop != null ? ', Claude Desktop ' + (accountsState.desktopAccount === key ? 'on' : 'off') : '') + ' from the dashboard');
           let planValue = null;
           try { planValue = buildSummary(null).planValue; } catch (_) { /* the next poll brings it */ }
@@ -13476,7 +13596,7 @@ function startServer(port, host, opts) {
         if (!allowMutation(req, res)) return;
         const on = route.endsWith('enable');
         writeConfig({ discordPresence: on });
-        console.log('[burnglass] discord presence ' + (on ? 'enabled' : 'disabled') + ' from the dashboard');
+        console.log('[nightglass] discord presence ' + (on ? 'enabled' : 'disabled') + ' from the dashboard');
         if (!on) {
           discordSetActivity(null); // clear the presence before dropping the socket
           discordDisconnect();
@@ -13512,7 +13632,7 @@ function startServer(port, host, opts) {
           }
           if (!Object.keys(patch).length) return fail('no image slots given (' + Object.keys(DISCORD_IMAGE_SLOTS).join(', ') + ')');
           writeConfig(patch);
-          console.log('[burnglass] discord images updated from the dashboard (' +
+          console.log('[nightglass] discord images updated from the dashboard (' +
             Object.keys(patch).map((k) => k + '=' + (patch[k] ? 'set' : 'default')).join(', ') + ')');
           // Publish now rather than on the next 15s tick.
           discordLastActivity = '';
@@ -13527,7 +13647,7 @@ function startServer(port, host, opts) {
         const on = route.endsWith('enable');
         writeConfig({ tray: on });
         trayDesired = on;
-        console.log('[burnglass] tray ' + (on ? 'enabled' : 'disabled') + ' from the dashboard');
+        console.log('[nightglass] tray ' + (on ? 'enabled' : 'disabled') + ' from the dashboard');
         // Enable starts it right now (Windows only) — also the dashboard's
         // Retry. Disable is picked up by the running tray's own poll: the
         // feed carries trayEnabled.
@@ -13557,7 +13677,7 @@ function startServer(port, host, opts) {
           return;
         }
         phoneEditorSeen.delete(id);
-        console.log('[burnglass] phone access: edit rights revoked for one phone from the dashboard');
+        console.log('[nightglass] phone access: edit rights revoked for one phone from the dashboard');
         reply(200, { ok: true, phone: phoneForPayload() });
         return;
       }
@@ -13583,17 +13703,17 @@ function startServer(port, host, opts) {
           const wrote = writeConfig({ phoneAccess: false, phoneToken: undefined, phoneEditors: undefined });
           const now = readConfigStrict();
           const stored = wrote && !!now && now.phoneAccess !== true && !phoneTokenOf(now);
-          const why = stored ? null : notSaved('phone access is stopped until Burnglass restarts, but it is still on in the file, ' +
+          const why = stored ? null : notSaved('phone access is stopped until ' + BRAND + ' restarts, but it is still on in the file, ' +
             'so the pairing code still works and the listener comes back at the next start', !wrote ? configWriteError : configReadError);
           // The listener stops for this session either way: the user asked
           // for off, and that much can be honoured without the file.
           stopPhoneServer(() => {
             if (stored) {
-              console.log('[burnglass] phone access turned off from the dashboard (paired devices revoked)');
+              console.log('[nightglass] phone access turned off from the dashboard (paired devices revoked)');
               reply(200, { ok: true, phone: phoneForPayload() });
               return;
             }
-            console.warn('[burnglass] phone access: ' + why);
+            console.warn('[nightglass] phone access: ' + why);
             reply(500, { ok: false, error: why, phone: phoneForPayload() });
           }, { error: why });
           return;
@@ -13619,7 +13739,7 @@ function startServer(port, host, opts) {
             const entry = { id, h: sha256hex(secret), at: now, claimedAt: null };
             if (!phoneSaveEditors([...keep, entry])) { reply(500, { ok: false, error: notSaved('no edit code was made'), phone: phoneForPayload() }); return; }
             grant = { id, secret, at: now };
-            console.log('[burnglass] phone access: an edit code was made (one phone, ' + Math.round(PHONE_EDIT_GRANT_MS / MINUTE_MS) + ' min)');
+            console.log('[nightglass] phone access: an edit code was made (one phone, ' + Math.round(PHONE_EDIT_GRANT_MS / MINUTE_MS) + ' min)');
           }
           startPhoneServer(() => {
             const pairing = phonePairingInfo(grant);
@@ -13642,12 +13762,12 @@ function startServer(port, host, opts) {
           // Nothing changes: reset leaves the listener and the old code
           // working (it was NOT replaced), enable starts nothing.
           const why = notSaved(reset ? 'the pairing code was not replaced, so phones paired with it still work' : 'phone access was not turned on');
-          console.warn('[burnglass] phone access: ' + why);
+          console.warn('[nightglass] phone access: ' + why);
           reply(500, { ok: false, error: why, phone: phoneForPayload() });
           return;
         }
         if (reset) phoneState.lastSeen = null; // the phones seen so far are unpaired now
-        console.log('[burnglass] phone access ' + (reset ? 'pairing code replaced (paired devices revoked)' : 'turned on') + ' from the dashboard');
+        console.log('[nightglass] phone access ' + (reset ? 'pairing code replaced (paired devices revoked)' : 'turned on') + ' from the dashboard');
         startPhoneServer(() => reply(200, { ok: true, phone: phoneForPayload(), pairing: phonePairingInfo() }));
         return;
       }
@@ -13659,7 +13779,7 @@ function startServer(port, host, opts) {
         // must come from the user-gated config file (stripPath), never from a
         // loopback-reachable route.
         writeConfig({ strip: on });
-        console.log('[burnglass] strip ' + (on ? 'enabled' : 'disabled') + ' from the dashboard');
+        console.log('[nightglass] strip ' + (on ? 'enabled' : 'disabled') + ' from the dashboard');
         // Enable launches now; disable is picked up by the strip's own
         // statusline poll (stripEnabled:false -> it exits itself).
         if (on && process.platform === 'win32' && boundLoopback) launchPulseStrip();
@@ -13684,7 +13804,7 @@ function startServer(port, host, opts) {
           meshyState.fetchedAt = null;
           meshyState.nextAttemptAt = 0;
           meshyState.error = null;
-          console.log('[burnglass] meshy credits disabled from the dashboard');
+          console.log('[nightglass] meshy credits disabled from the dashboard');
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: true, meshy: meshyForPayload() }));
           return;
@@ -13716,7 +13836,7 @@ function startServer(port, host, opts) {
           }
           writeConfig(patch);
           // Deliberately logs the ACT, never the key or any part of it.
-          console.log('[burnglass] meshy credits enabled from the dashboard' +
+          console.log('[nightglass] meshy credits enabled from the dashboard' +
             (Object.prototype.hasOwnProperty.call(patch, 'meshyApiKey')
               ? (patch.meshyApiKey ? ' (api key set)' : ' (api key cleared)') : ''));
           // A new key deserves a fresh attempt: drop the 401 latch and any
@@ -13758,13 +13878,13 @@ function startServer(port, host, opts) {
             aapiSessionOff = true;
             aapiState.status = 'error';
             aapiState.error = 'couldn’t save config.json (' + ((!wrote ? configWriteError : configReadError) || 'unknown') +
-              '): Anthropic API usage is off until Burnglass restarts, but it is still on in the file. Check that the file isn’t read-only or locked, then turn it off again';
-            console.warn('[burnglass] anthropic api: ' + aapiState.error);
+              '): Anthropic API usage is off until ' + BRAND + ' restarts, but it is still on in the file. Check that the file isn’t read-only or locked, then turn it off again';
+            console.warn('[nightglass] anthropic api: ' + aapiState.error);
             reply(500, { ok: false, error: aapiState.error, anthropicApi: anthropicApiForPayload() });
             return;
           }
           aapiSessionOff = false;
-          console.log('[burnglass] Anthropic API usage disabled from the dashboard');
+          console.log('[nightglass] Anthropic API usage disabled from the dashboard');
           reply(200, { ok: true, anthropicApi: anthropicApiForPayload() });
           return;
         }
@@ -13815,7 +13935,7 @@ function startServer(port, host, opts) {
           // Another key may be another organization: its rows start afresh.
           if (keyChanged) removeAapiStore();
           // Deliberately logs the ACT, never the key or any part of it.
-          console.log('[burnglass] Anthropic API usage ' + (keyRoute ? 'key ' : 'enabled from the dashboard') +
+          console.log('[nightglass] Anthropic API usage ' + (keyRoute ? 'key ' : 'enabled from the dashboard') +
             (Object.prototype.hasOwnProperty.call(patch, 'anthropicAdminKey')
               ? (patch.anthropicAdminKey ? (keyRoute ? 'set from the dashboard' : ' (key set)') : (keyRoute ? 'removed from the dashboard' : ' (key removed)'))
               : ''));
@@ -13837,7 +13957,7 @@ function startServer(port, host, opts) {
         // what gets written into the Run key comes from THIS binary's own
         // path, never from anything a loopback caller supplies.
         const r = setStartup(on);
-        console.log('[burnglass] run at startup ' + (on ? 'enabled' : 'disabled') + ' from the dashboard'
+        console.log('[nightglass] run at startup ' + (on ? 'enabled' : 'disabled') + ' from the dashboard'
           + (r.ok ? '' : ' — FAILED: ' + r.error));
         res.writeHead(r.ok ? 200 : 500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(r.ok
@@ -13863,7 +13983,7 @@ function startServer(port, host, opts) {
         }
         writeConfig({ currency: code === 'USD' ? null : code, currencyRate: rate });
         const next = readConfig(); // what is really stored (writeConfig returns only whether it wrote)
-        console.log('[burnglass] display currency ' + code +
+        console.log('[nightglass] display currency ' + code +
           (code === 'USD' ? '' : rate != null ? ' (typed rate ' + rate + ' per USD)' : ' (ECB reference rates)') + ' from the dashboard');
         const reply = () => {
           res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -13890,7 +14010,7 @@ function startServer(port, host, opts) {
           return;
         }
         writeConfig({ ...ap.patch, budgetPeriod: period });
-        console.log('[burnglass] budget ' + (target ? target + ' ' + code + '/' + period : 'cleared') + ' from the dashboard');
+        console.log('[nightglass] budget ' + (target ? target + ' ' + code + '/' + period : 'cleared') + ' from the dashboard');
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, budget: target ? { target: ap.usd, period, currency: code, amount: target } : null }));
         return;
@@ -13929,7 +14049,7 @@ function startServer(port, host, opts) {
         const rawLabel = typeof q.label === 'string' ? q.label.replace(CONTROL_CHARS, '').trim() : '';
         const planLabel = planCost && rawLabel ? rawLabel.slice(0, 60) : null;
         writeConfig({ ...pp.patch, planLabel });
-        console.log('[burnglass] plan ' + (planCost ? amount + ' ' + planCode + '/mo' + (planLabel ? ' (' + planLabel + ')' : '') : 'cleared') + ' from the dashboard');
+        console.log('[nightglass] plan ' + (planCost ? amount + ' ' + planCode + '/mo' + (planLabel ? ' (' + planLabel + ')' : '') : 'cleared') + ' from the dashboard');
         // Echo the payload block, not just the config, so the caller can render
         // the new state without a second round trip. writeConfig busted the
         // summary memo, so this build already reflects the new plan. If the
@@ -13975,9 +14095,9 @@ function startServer(port, host, opts) {
 
       // Frontend not built.
       res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end('<h1>Burnglass frontend not built</h1><p>Run <code>npm run build</code> (installs and builds <code>web/</code>), then reload.</p>');
+      res.end('<h1>' + BRAND + ' frontend not built</h1><p>Run <code>npm run build</code> (installs and builds <code>web/</code>), then reload.</p>');
     } catch (err) {
-      console.error('[burnglass] request error:', err && err.stack ? err.stack : err);
+      console.error('[nightglass] request error:', err && err.stack ? err.stack : err);
       res.writeHead(500, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: String(err && err.message || err) }));
     }
@@ -14017,10 +14137,13 @@ function startServer(port, host, opts) {
     // exactly what was just copied.
     migrateHome();
     if (logOpenDeferred) { logOpenDeferred = false; openLogFile(true); }
-    console.log(`\n  Burnglass v${PULSE_VERSION} — local usage dashboard for Claude Code, Codex and more`);
+    console.log(`\n  ${BRAND} v${PULSE_VERSION} — local usage dashboard for Claude Code, Codex and more`);
     console.log(`  reading (read-only): ${claudeDir()}`);
     console.log(`  home: ${appHome()}${homeMigration && homeMigration.status === 'failed' ? '  (the old Pulse folder — the move to ~/.burnglass failed, retried next start)' : ''}`);
     console.log(`  listening: http://${host}:${port}${IS_DAEMON_CHILD ? '  (background)' : ''}`);
+    // The one-time Burnglass → Nightglass marker (port owner only, after the
+    // home is settled; see RENAME NOTICE).
+    try { noteRename(); } catch (_) {}
     // Record where this instance is listening so the short-lived `--statusline`
     // process (and any other helper) can find it. Writes ONLY to the home
     // (+ the legacy server.json mirror when that file exists).
@@ -14043,7 +14166,7 @@ function startServer(port, host, opts) {
         accountsTimer = setInterval(() => { try { pollClaudeAccount(false); persistAccounts(false); } catch (_) {} }, ACCOUNT_TIMER_MS);
         if (accountsTimer.unref) accountsTimer.unref();
       }
-    } catch (e) { console.warn('[burnglass] Claude accounts: ' + e.message); }
+    } catch (e) { console.warn('[nightglass] Claude accounts: ' + e.message); }
     // The last good account-meter reading (and any 429 backoff) from before
     // this restart — or the file's removal when the meters are off. Only the
     // port owner does this, after the migration settled the home.
@@ -14058,7 +14181,7 @@ function startServer(port, host, opts) {
     anthropicApiOwner = true;
     if (anthropicApiEnabled()) {
       const legacyWhy = anthropicApiLegacyHomeReason();
-      if (legacyWhy) console.warn('[burnglass] Anthropic API usage is on in config.json but was not started: ' + legacyWhy);
+      if (legacyWhy) console.warn('[nightglass] Anthropic API usage is on in config.json but was not started: ' + legacyWhy);
     }
     // Packaged exe on Windows: open the dashboard for the user.
     if (seaApi && process.platform === 'win32' && (!opts || opts.open !== false) && LOOPBACK_HOSTS.has(host)) {
@@ -14093,10 +14216,10 @@ function startServer(port, host, opts) {
     phoneOwner = true;
     if (phoneEnabled()) {
       const legacyWhy = phoneLegacyHomeReason();
-      if (legacyWhy) console.warn('[burnglass] phone access is on in config.json but was not started: ' + legacyWhy);
+      if (legacyWhy) console.warn('[nightglass] phone access is on in config.json but was not started: ' + legacyWhy);
       else startPhoneServer(null, { retryUntil: Date.now() + PHONE_BIND_RETRY_MS });
     }
-    // Burnglass Strip (opt-in) — the own taskbar strip companion. On the
+    // Nightglass Strip (opt-in) — the own taskbar strip companion. On the
     // start right after a one-click update the strip exe is first brought up
     // to this release (refreshStripAfterUpdate — async, never blocks this
     // callback) and the launch happens ONCE, after it: a strip launched now
@@ -14107,12 +14230,12 @@ function startServer(port, host, opts) {
     stripLaunchLoopback = stripLoopback; // the retry timer's launch gate
     const afterStripRefresh = once((res) => {
       if (readConfig().strip === true && stripLoopback) launchStripAfterRefresh(res);
-      else if (res && res.swapped > 0) console.log('[burnglass] strip refresh: the strip runs v' + PULSE_VERSION + ' from its next start');
+      else if (res && res.swapped > 0) console.log('[nightglass] strip refresh: the strip runs v' + PULSE_VERSION + ' from its next start');
     });
     try {
       refreshStripAfterUpdate({ updateCheck: !!(opts && opts.updateCheck) }, afterStripRefresh);
     } catch (e) { // never let it take the rest of this callback down
-      console.warn('[burnglass] strip refresh failed: ' + ((e && e.message) || e));
+      console.warn('[nightglass] strip refresh failed: ' + ((e && e.message) || e));
       afterStripRefresh(null);
     }
     if (LOOPBACK_HOSTS.has(host)) {
@@ -14164,7 +14287,7 @@ function daemonize(args, port, host) {
     if (inst.kind === 'pulse' && versionNum(inst.version) >= versionNum(PULSE_VERSION)) {
       // --no-open is what the sign-in (Run key) launch passes: a second copy
       // racing the first at sign-in must not pop a browser window.
-      console.log(`[burnglass] v${inst.version || PULSE_VERSION} is already running` +
+      console.log(`[nightglass] v${inst.version || PULSE_VERSION} is already running` +
         (args.noOpen ? ' — nothing to do (--no-open).' : ' — opening the dashboard.'));
       if (!args.noOpen) openBrowser(port);
       setTimeout(() => process.exit(0), 1200);
@@ -14173,17 +14296,17 @@ function daemonize(args, port, host) {
     if (inst.kind === 'pulse') {
       // An OLDER Pulse holds the port. v1.1.0+ accepts a local stop request;
       // anything older must be closed by hand.
-      console.log(`[burnglass] replacing running ${instanceName(inst.version)} ${inst.version ? 'v' + inst.version : '(pre-1.1.0)'}…`);
+      console.log(`[nightglass] replacing running ${instanceName(inst.version, inst.brand)} ${inst.version ? 'v' + inst.version : '(pre-1.1.0)'}…`);
       requestShutdown(port, (ok) => {
         if (!ok) {
-          console.error('\n[burnglass] The running Pulse is too old to stop automatically.');
-          console.error('[burnglass] Close it (Task Manager → pulse.exe → End task), then run this again.');
+          console.error('\n[nightglass] The running Pulse is too old to stop automatically.');
+          console.error('[nightglass] Close it (Task Manager → pulse.exe → End task), then run this again.');
           holdOpenAndExit(1);
           return;
         }
         waitForPortFree(port, 8000, (free) => {
           if (!free) {
-            console.error('[burnglass] The old instance did not exit — close it manually and retry.');
+            console.error('[nightglass] The old instance did not exit — close it manually and retry.');
             holdOpenAndExit(1);
             return;
           }
@@ -14193,8 +14316,8 @@ function daemonize(args, port, host) {
       return;
     }
     if (inst.kind === 'other') {
-      console.error(`\n[burnglass] Port ${port} is already in use by another program.`);
-      console.error('[burnglass] Try: ' + path.basename(process.execPath) + ' --port 4748');
+      console.error(`\n[nightglass] Port ${port} is already in use by another program.`);
+      console.error('[nightglass] Try: ' + path.basename(process.execPath) + ' --port 4748');
       holdOpenAndExit(1);
       return;
     }
@@ -14242,12 +14365,12 @@ function spawnDaemon(args, port, host) {
       { detached: true, stdio: 'ignore', windowsHide: true });
     child.unref();
   } catch (e) {
-    console.error('[burnglass] failed to start the background process: ' + e.message);
-    console.error('[burnglass] falling back to running in this window.');
+    console.error('[nightglass] failed to start the background process: ' + e.message);
+    console.error('[nightglass] falling back to running in this window.');
     startServer(port, host, serverOpts(args));
     return;
   }
-  console.log(`\n  Burnglass v${PULSE_VERSION} is starting in the background.`);
+  console.log(`\n  ${BRAND} v${PULSE_VERSION} is starting in the background.`);
   console.log(`  Dashboard: http://localhost:${port}  (opens automatically)`);
   console.log(`  Logs, updates and Stop live in the dashboard's Server panel.`);
   console.log('  Tip: ' + path.basename(process.execPath) + ' --install-shortcuts adds Start/Stop buttons to your Desktop.');
@@ -14268,23 +14391,23 @@ function stopRunning(port) {
     seaApi && process.platform === 'win32' && process.stdin.isTTY ? 1600 : 0);
   probeInstance(port, (inst) => {
     if (inst.kind === 'free') {
-      console.log(`[burnglass] nothing is running on port ${port}.`);
+      console.log(`[nightglass] nothing is running on port ${port}.`);
       return exitSoon(0);
     }
     if (inst.kind === 'other') {
-      console.log(`[burnglass] port ${port} is in use by another program — nothing to stop.`);
+      console.log(`[nightglass] port ${port} is in use by another program — nothing to stop.`);
       return exitSoon(1);
     }
     requestShutdown(port, (ok) => {
       if (!ok) {
-        console.error(`[burnglass] the running ${instanceName(inst.version)} (${inst.version ? 'v' + inst.version : 'pre-1.1.0'}) does not support remote stop.`);
-        console.error('[burnglass] Close it via Task Manager → pulse.exe / burnglass.exe → End task.');
+        console.error(`[nightglass] the running ${instanceName(inst.version, inst.brand)} (${inst.version ? 'v' + inst.version : 'pre-1.1.0'}) does not support remote stop.`);
+        console.error('[nightglass] Close it via Task Manager → ' + EXE_BASES.map((b) => b + '.exe').join(' / ') + ' → End task.');
         return exitSoon(1);
       }
       waitForPortFree(port, 8000, (free) => {
         console.log(free
-          ? `[burnglass] stopped ${instanceName(inst.version)} ${inst.version ? 'v' + inst.version + ' ' : ''}on port ${port}.`
-          : '[burnglass] stop acknowledged — the instance is taking a while to exit.');
+          ? `[nightglass] stopped ${instanceName(inst.version, inst.brand)} ${inst.version ? 'v' + inst.version + ' ' : ''}on port ${port}.`
+          : '[nightglass] stop acknowledged — the instance is taking a while to exit.');
         exitSoon(free ? 0 : 1);
       });
     });
@@ -14341,29 +14464,37 @@ function desktopDirs() {
 function installShortcuts(targetExe) {
   const me = path.basename(process.execPath);
   if (process.platform !== 'win32') {
-    console.log('[burnglass] Desktop shortcuts are Windows-only.');
-    console.log('[burnglass] Start: run the binary (idempotent). Stop: --stop.');
+    console.log('[nightglass] Desktop shortcuts are Windows-only.');
+    console.log('[nightglass] Start: run the binary (idempotent). Stop: --stop.');
     return false;
   }
   if (!seaApi) {
-    console.log('[burnglass] run this from the packaged burnglass.exe so shortcuts point at it.');
+    console.log('[nightglass] run this from the packaged ' + BRAND + ' executable so shortcuts point at it.');
     return false;
   }
   const exe = targetExe || process.execPath;
   const desktop = desktopDirs()[0];
   try {
     createShortcuts([
-      { path: path.join(desktop, 'Burnglass.lnk'), target: exe,
-        description: 'Start Burnglass (opens the dashboard if already running)' },
-      { path: path.join(desktop, 'Burnglass - Stop.lnk'), target: exe, args: '--stop',
-        description: 'Stop the running Burnglass' },
+      { path: path.join(desktop, BRAND + '.lnk'), target: exe,
+        description: 'Start ' + BRAND + ' (opens the dashboard if already running)' },
+      { path: path.join(desktop, BRAND + ' - Stop.lnk'), target: exe, args: '--stop',
+        description: 'Stop the running ' + BRAND },
     ]);
-    console.log('[burnglass] created Desktop shortcuts (-> ' + (targetExe ? path.basename(exe) : me) + '):');
-    console.log('  "Burnglass"        — start (or open the dashboard if already running)');
-    console.log('  "Burnglass - Stop" — stop the running Burnglass');
+    console.log('[nightglass] created Desktop shortcuts (-> ' + (targetExe ? path.basename(exe) : me) + '):');
+    console.log('  "' + BRAND + '"        — start (or open the dashboard if already running)');
+    console.log('  "' + BRAND + ' - Stop" — stop the running ' + BRAND);
+    // Older-named shortcuts on that Desktop that start the SAME exe would now
+    // be duplicates: removed (an explicit action on our own footprint; ones
+    // pointing anywhere else are not ours and stay).
+    const olds = shortcutTargets(FORMER_BRANDS.flatMap((b) => [b + '.lnk', b + ' - Stop.lnk']).map((n) => path.join(desktop, n)));
+    for (const [lnk, tgt] of Object.entries(olds)) {
+      if (!tgt || !samePath(path.resolve(tgt), path.resolve(exe))) continue;
+      try { fs.unlinkSync(lnk); console.log('  (removed the older shortcut ' + path.basename(lnk) + ')'); } catch (_) {}
+    }
     return true;
   } catch (e) {
-    console.error('[burnglass] could not create shortcuts: ' + ((e && e.message) || e));
+    console.error('[nightglass] could not create shortcuts: ' + ((e && e.message) || e));
     return false;
   }
 }
@@ -14380,17 +14511,20 @@ function installShortcuts(targetExe) {
 // are not ours to delete.
 //
 // PARITY WITH THE INSTALLER (build/installer.iss) — both must pick the SAME
-// folder, or a v1 `--install` user who runs BurnglassSetup ends up with two
+// folder, or a v1/v2 `--install` user who runs NightglassSetup ends up with two
 // installs, two Apps entries and two sign-in launches:
 //   1. an Inno install (its {AppId}_is1 key's InstallLocation) — the installer
 //      reuses it via UsePreviousAppDir;
-//   2. else %LOCALAPPDATA%\Programs\Pulse when it holds pulse.exe or
-//      burnglass.exe (a v1 install of either kind) — the installer's
-//      DefaultDirName applies the same rule;
-//   3. else %LOCALAPPDATA%\Programs\Burnglass (fresh).
-// The main exe is burnglass.exe; a pulse.exe already in that folder is kept
-// and refreshed as a byte-identical COMPAT TWIN (Claude Code hooks, pinned
-// taskbar items and old Run values hold its absolute path, and Burnglass may
+//   2. else %LOCALAPPDATA%\Programs\Pulse when it holds pulse.exe,
+//      burnglass.exe or nightglass.exe (a v1/v2 install of either kind) —
+//      the installer's DefaultDirName applies the same rule;
+//   3. else %LOCALAPPDATA%\Programs\Burnglass when it holds one of them (a
+//      v2 --install);
+//   4. else %LOCALAPPDATA%\Programs\Nightglass (fresh).
+// The main exe is nightglass.exe; a burnglass.exe / pulse.exe already in that
+// folder is kept and refreshed as a byte-identical COMPAT TWIN (Claude Code
+// hooks, pinned taskbar items and old Run values hold its absolute path, and
+// Nightglass may
 // never edit ~/.claude to re-point them). The HKCU Run value keeps its FROZEN
 // name 'Pulse'. Inno-managed folders (unins000.exe present) are left to the
 // installer: files written there outside it would be orphaned by its log.
@@ -14398,8 +14532,10 @@ function installShortcuts(targetExe) {
 // target / InstallLocation is inside THIS install's folder.
 // ---------------------------------------------------------------------------
 const UNINSTALL_ROOT = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall';
-const UNINSTALL_KEY = UNINSTALL_ROOT + '\\Burnglass';
-const LEGACY_UNINSTALL_KEY = UNINSTALL_ROOT + '\\Pulse'; // written by v1 --install
+const UNINSTALL_KEY = UNINSTALL_ROOT + '\\' + BRAND;
+// Written by v2 / v1 --install: read and deleted (same folder only), never created.
+const LEGACY_UNINSTALL_KEYS = FORMER_BRANDS.map((b) => UNINSTALL_ROOT + '\\' + b);
+const ALL_UNINSTALL_KEYS = [UNINSTALL_KEY, ...LEGACY_UNINSTALL_KEYS];
 const INNO_UNINSTALL_KEY = UNINSTALL_ROOT + '\\{76C28179-9CBE-42EA-B9E6-7BE166115AD3}_is1'; // installer AppId: NEVER change
 function localProgramsDir() {
   const local = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
@@ -14438,26 +14574,36 @@ function innoInstallDir() {
   const v = stripTrailingSep(regQueryValue(INNO_UNINSTALL_KEY, 'InstallLocation'));
   return v && isDir(v) ? v : null;
 }
+// Every exe name an install folder may hold (nightglass.exe first).
+const EXE_NAMES = EXE_BASES.map((b) => b + '.exe');
+function holdsApp(dir) { return EXE_NAMES.some((n) => isFileAt(path.join(dir, n))); }
 function programsDir() {
   const inno = innoInstallDir();
   if (inno) return inno;
-  const legacy = path.join(localProgramsDir(), 'Pulse');
-  if (isFileAt(path.join(legacy, 'pulse.exe')) || isFileAt(path.join(legacy, 'burnglass.exe'))) return legacy;
-  return path.join(localProgramsDir(), 'Burnglass');
+  // Converge on an older install folder, never split: Programs\Pulse (v1),
+  // then Programs\Burnglass (v2 --install), then the fresh Programs\Nightglass.
+  for (const b of FORMER_BRANDS.slice().reverse()) {
+    const d = path.join(localProgramsDir(), b);
+    if (holdsApp(d)) return d;
+  }
+  return path.join(localProgramsDir(), BRAND);
 }
 function installManagedByInno(dir) { return isFileAt(path.join(dir, 'unins000.exe')); }
-function installedExePath(dir) { return path.join(dir || programsDir(), 'burnglass.exe'); }
+function installedExePath(dir) { return path.join(dir || programsDir(), EXE_NAMES[0]); }
 function startMenuDir() {
   const appdata = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
   return path.join(appdata, 'Microsoft', 'Windows', 'Start Menu', 'Programs');
 }
-function startMenuLnk() { return path.join(startMenuDir(), 'Burnglass.lnk'); }
-// Every shortcut name either version creates (Start Menu + each Desktop).
+function startMenuLnk() { return path.join(startMenuDir(), BRAND + '.lnk'); }
+// Every shortcut name any version creates (Start Menu + each Desktop). Only
+// the Nightglass names are ever created; the older ones are only read or
+// deleted (when they target this install's folder).
+const SHORTCUT_NAMES = [BRAND, ...FORMER_BRANDS].flatMap((b) => [b + '.lnk', b + ' - Stop.lnk']);
+const OLD_SHORTCUT_RE = new RegExp('[\\\\/](?:' + FORMER_BRANDS.join('|') + ')( - Stop)?\\.lnk$', 'i');
 function shortcutCandidates() {
-  const out = [path.join(startMenuDir(), 'Burnglass.lnk'), path.join(startMenuDir(), 'Pulse.lnk'),
-    path.join(startMenuDir(), 'Burnglass - Stop.lnk'), path.join(startMenuDir(), 'Pulse - Stop.lnk')];
+  const out = SHORTCUT_NAMES.map((n) => path.join(startMenuDir(), n));
   for (const d of desktopDirs()) {
-    for (const n of ['Burnglass.lnk', 'Burnglass - Stop.lnk', 'Pulse.lnk', 'Pulse - Stop.lnk']) out.push(path.join(d, n));
+    for (const n of SHORTCUT_NAMES) out.push(path.join(d, n));
   }
   return out;
 }
@@ -14499,22 +14645,21 @@ function replaceFileFrom(src, dst) {
 function installApp() {
   const me = path.basename(process.execPath);
   if (process.platform !== 'win32') {
-    console.log('[burnglass] --install is Windows-only. Elsewhere: put the binary on your PATH.');
+    console.log('[nightglass] --install is Windows-only. Elsewhere: put the binary on your PATH.');
     return;
   }
   if (!seaApi) {
-    console.log('[burnglass] run --install from the packaged burnglass.exe (a source checkout has nothing to install).');
+    console.log('[nightglass] run --install from the packaged ' + BRAND + ' executable (a source checkout has nothing to install).');
     return;
   }
   const dir = programsDir();
   if (installManagedByInno(dir)) {
-    console.log('[burnglass] ' + dir + ' is managed by the Burnglass (formerly Pulse) installer.');
-    console.log('  Update it with BurnglassSetup.exe or the dashboard\'s one-click update;');
+    console.log('[nightglass] ' + dir + ' is managed by the ' + BRAND + ' (formerly ' + FORMER_BRANDS.join(' / ') + ') installer.');
+    console.log('  Update it with ' + BRAND + 'Setup.exe or the dashboard\'s one-click update;');
     console.log('  remove it from Settings > Apps. Nothing was changed.');
     return;
   }
   const target = installedExePath(dir);
-  const twin = path.join(dir, 'pulse.exe');
   const changed = [];
 
   if (samePath(process.execPath, target)) {
@@ -14525,34 +14670,37 @@ function installApp() {
       replaceFileFrom(process.execPath, target);
       changed.push('copied ' + me + ' -> ' + target);
     } catch (e) {
-      console.error('[burnglass] could not copy the executable to ' + target + ': ' + errMsg(e));
-      console.error('[burnglass] if Burnglass is running from there, stop it first:  ' + me + ' --stop');
+      console.error('[nightglass] could not copy the executable to ' + target + ': ' + errMsg(e));
+      console.error('[nightglass] if ' + BRAND + ' is running from there, stop it first:  ' + me + ' --stop');
       return;
     }
   }
-  // Upgrading a v1 --install folder: keep pulse.exe as a same-bytes twin.
-  if (isFileAt(twin) && !samePath(process.execPath, twin)) {
+  // Upgrading a v1/v2 --install folder: keep an EXISTING burnglass.exe /
+  // pulse.exe as a same-bytes twin (never created; never the running file).
+  for (const n of EXE_NAMES.slice(1)) {
+    const twin = path.join(dir, n);
+    if (!isFileAt(twin) || samePath(process.execPath, twin) || samePath(target, twin)) continue;
     try { replaceFileFrom(target, twin); changed.push('refreshed the compat copy ' + twin + ' (older shortcuts, hooks and sign-in entries point at it)'); }
-    catch (e) { console.warn('[burnglass] could not refresh ' + twin + ': ' + errMsg(e) + ' (it keeps working; retry after stopping it)'); }
+    catch (e) { console.warn('[nightglass] could not refresh ' + twin + ': ' + errMsg(e) + ' (it keeps working; retry after stopping it)'); }
   }
 
   // Shortcuts point at the INSTALLED copy, not at wherever this exe was run
   // from (the download in ~/Downloads is often deleted afterwards). Old
-  // "Pulse" shortcuts are replaced only when they point into this folder — a
-  // portable copy's own shortcuts are not ours.
-  const olds = shortcutTargets(shortcutCandidates().filter((p) => /[\\/]Pulse( - Stop)?\.lnk$/i.test(p)));
+  // "Burnglass" / "Pulse" shortcuts are replaced only when they point into
+  // this folder — a portable copy's own shortcuts are not ours.
+  const olds = shortcutTargets(shortcutCandidates().filter((p) => OLD_SHORTCUT_RE.test(p)));
   for (const [lnk, tgt] of Object.entries(olds)) {
     if (!pathInside(tgt, dir)) continue;
     try { fs.unlinkSync(lnk); changed.push('removed old shortcut ' + lnk); } catch (_) {}
   }
   try {
     fs.mkdirSync(startMenuDir(), { recursive: true });
-    createShortcuts([{ path: startMenuLnk(), target, description: 'Start Burnglass (local usage dashboard)' }]);
+    createShortcuts([{ path: startMenuLnk(), target, description: 'Start ' + BRAND + ' (local usage dashboard)' }]);
     changed.push('Start Menu shortcut -> ' + startMenuLnk());
   } catch (e) {
-    console.warn('[burnglass] could not create the Start Menu shortcut: ' + errMsg(e));
+    console.warn('[nightglass] could not create the Start Menu shortcut: ' + errMsg(e));
   }
-  if (installShortcuts(target)) changed.push('Desktop shortcuts "Burnglass" and "Burnglass - Stop"');
+  if (installShortcuts(target)) changed.push('Desktop shortcuts "' + BRAND + '" and "' + BRAND + ' - Stop"');
 
   // Add/Remove Programs. HKCU\...\Uninstall is the per-user list, so this shows
   // up in Settings > Apps without any elevation.
@@ -14572,17 +14720,19 @@ function installApp() {
         ['add', UNINSTALL_KEY, '/v', name, '/t', type, '/d', data, '/f'],
         { windowsHide: true, timeout: 10000, stdio: ['ignore', 'ignore', 'pipe'] });
     }
-    changed.push('registered in Add/Remove Programs (uninstall with:  burnglass --uninstall)');
-    // v1 --install's own entry for this same folder → one Apps entry, not two.
-    if (samePath(stripTrailingSep(regQueryValue(LEGACY_UNINSTALL_KEY, 'InstallLocation') || ''), stripTrailingSep(dir))) {
-      try { if (regDeleteKey(LEGACY_UNINSTALL_KEY)) changed.push('removed the old "Pulse" Add/Remove Programs entry'); } catch (_) {}
+    changed.push('registered in Add/Remove Programs (uninstall with:  ' + path.basename(target) + ' --uninstall)');
+    // v1 / v2 --install's own entry for this same folder → one Apps entry, not two.
+    for (const key of LEGACY_UNINSTALL_KEYS) {
+      if (!samePath(stripTrailingSep(regQueryValue(key, 'InstallLocation') || ''), stripTrailingSep(dir))) continue;
+      try { if (regDeleteKey(key)) changed.push('removed the old "' + key.split('\\').pop() + '" Add/Remove Programs entry'); } catch (_) {}
     }
   } catch (e) {
-    console.warn('[burnglass] could not register in Add/Remove Programs: ' + errMsg(e));
+    console.warn('[nightglass] could not register in Add/Remove Programs: ' + errMsg(e));
   }
 
   // A sign-in entry (FROZEN value name 'Pulse') that launches a copy in this
-  // folder is re-pointed at burnglass.exe; one elsewhere is not ours to touch.
+  // folder (pulse.exe, burnglass.exe…) is re-pointed at nightglass.exe; one
+  // elsewhere is not ours to touch.
   const st = startupState(true);
   if (st.enabled && pathInside(commandTarget(st.command), dir)) {
     const r = setStartup(true, target);
@@ -14590,36 +14740,35 @@ function installApp() {
   }
 
   console.log('');
-  console.log('[burnglass] installed v' + PULSE_VERSION + ':');
+  console.log('[nightglass] installed v' + PULSE_VERSION + ':');
   for (const c of changed) console.log('  • ' + c);
   console.log('');
   console.log('  Your data stays in ' + appHome() + ' (config + archived history).');
-  console.log('  Run at sign-in:  burnglass --startup on   (off again with --startup off)');
-  console.log('  Note: Burnglass binaries are UNSIGNED, so Windows SmartScreen may warn');
+  console.log('  Run at sign-in:  ' + path.basename(target) + ' --startup on   (off again with --startup off)');
+  console.log('  Note: ' + BRAND + ' binaries are UNSIGNED, so Windows SmartScreen may warn');
   console.log('  the first time you run one. "More info" -> "Run anyway".');
   console.log('');
 }
 
 function uninstallApp() {
   if (process.platform !== 'win32') {
-    console.log('[burnglass] --uninstall is Windows-only. Elsewhere: delete the binary you downloaded.');
+    console.log('[nightglass] --uninstall is Windows-only. Elsewhere: delete the binary you downloaded.');
     return;
   }
   if (!seaApi) {
-    console.log('[burnglass] run --uninstall from the packaged burnglass.exe (a source checkout was never installed).');
+    console.log('[nightglass] run --uninstall from the packaged ' + BRAND + ' executable (a source checkout was never installed).');
     return;
   }
   // The folder to remove: the one this exe runs from when it is an install
   // folder (the Apps entry's UninstallString runs exactly that), else the
   // folder --install would pick.
   const exeDir = path.dirname(process.execPath);
-  const isInstallDir = (d) => samePath(stripTrailingSep(d), stripTrailingSep(path.join(localProgramsDir(), 'Burnglass'))) ||
-    samePath(stripTrailingSep(d), stripTrailingSep(path.join(localProgramsDir(), 'Pulse'))) ||
-    samePath(stripTrailingSep(regQueryValue(UNINSTALL_KEY, 'InstallLocation') || ''), stripTrailingSep(d)) ||
-    samePath(stripTrailingSep(regQueryValue(LEGACY_UNINSTALL_KEY, 'InstallLocation') || ''), stripTrailingSep(d));
+  const isInstallDir = (d) =>
+    [BRAND, ...FORMER_BRANDS].some((b) => samePath(stripTrailingSep(d), stripTrailingSep(path.join(localProgramsDir(), b)))) ||
+    ALL_UNINSTALL_KEYS.some((k) => samePath(stripTrailingSep(regQueryValue(k, 'InstallLocation') || ''), stripTrailingSep(d)));
   const dir = isInstallDir(exeDir) ? exeDir : programsDir();
   if (installManagedByInno(dir)) {
-    console.log('[burnglass] ' + dir + ' was installed by the Burnglass (formerly Pulse) installer —');
+    console.log('[nightglass] ' + dir + ' was installed by the ' + BRAND + ' (formerly ' + FORMER_BRANDS.join(' / ') + ') installer —');
     console.log('  uninstall it from Settings > Apps so its own uninstaller cleans up. Nothing was changed.');
     return;
   }
@@ -14639,14 +14788,14 @@ function uninstallApp() {
   }
 
   // 2. Add/Remove Programs entries that describe THIS folder.
-  for (const key of [UNINSTALL_KEY, LEGACY_UNINSTALL_KEY]) {
+  for (const key of ALL_UNINSTALL_KEYS) {
     const loc = regQueryValue(key, 'InstallLocation');
     if (loc == null || !samePath(stripTrailingSep(loc), stripTrailingSep(dir))) continue;
     try { if (regDeleteKey(key)) removed.push('Add/Remove Programs entry (' + key.split('\\').pop() + ')'); }
     catch (e) { left.push('Add/Remove Programs entry — ' + errMsg(e)); }
   }
 
-  // 3. Shortcuts of either name whose target is inside this folder (every
+  // 3. Shortcuts of any name whose target is inside this folder (every
   // Desktop candidate: the folder may be OneDrive-redirected).
   for (const [lnk, tgt] of Object.entries(shortcutTargets(shortcutCandidates()))) {
     if (!pathInside(tgt, dir)) continue;
@@ -14657,7 +14806,7 @@ function uninstallApp() {
   // 4. The installed copies. Windows will not let a running process delete
   // its own image, so say so plainly instead of pretending it worked.
   let selfLeft = null;
-  for (const n of ['burnglass.exe', 'pulse.exe', 'burnglass-strip.exe', 'pulse-strip.exe']) {
+  for (const n of [...EXE_NAMES, ...STRIP_NAMES]) {
     const f = path.join(dir, n);
     if (!fs.existsSync(f)) continue;
     if (samePath(process.execPath, f)) {
@@ -14667,14 +14816,14 @@ function uninstallApp() {
     }
     try { fs.unlinkSync(f); removed.push(f); }
     catch (e) {
-      left.push(f + ' — ' + errMsg(e) + (String(errMsg(e)).match(/EBUSY|EPERM/) ? ' (stop it first:  burnglass --stop)' : ''));
+      left.push(f + ' — ' + errMsg(e) + (String(errMsg(e)).match(/EBUSY|EPERM/) ? ' (stop it first:  ' + path.basename(process.execPath) + ' --stop)' : ''));
     }
   }
   if (!selfLeft) { try { fs.rmdirSync(dir); } catch (_) { /* other files there: leave the folder */ } }
 
   console.log('');
-  console.log('[burnglass] uninstalled:');
-  if (!removed.length) console.log('  • nothing to remove — Burnglass was not installed in ' + dir);
+  console.log('[nightglass] uninstalled:');
+  if (!removed.length) console.log('  • nothing to remove — ' + BRAND + ' was not installed in ' + dir);
   for (const r of removed) console.log('  • removed ' + r);
   for (const l of left) console.log('  ! could not remove ' + l);
   for (const k of kept) console.log('  • kept ' + k);
@@ -14698,38 +14847,41 @@ function startupCli(mode) {
     ? 'stub file ' + startupStubFile() + ' (BURNGLASS_STARTUP_STUB)'
     : STARTUP_RUN_KEY + '\\' + STARTUP_VALUE_NAME;
   if (!startupSupported()) {
-    console.log('[burnglass] run at startup is Windows-only.');
-    console.log('[burnglass] on macOS/Linux use launchd / a systemd --user unit running:');
+    console.log('[nightglass] run at startup is Windows-only.');
+    console.log('[nightglass] on macOS/Linux use launchd / a systemd --user unit running:');
     console.log('        ' + startupCommand());
     return;
   }
   if (m !== 'on' && m !== 'off' && m !== 'status') {
-    console.log('[burnglass] usage: burnglass --startup on|off|status  (got "' + mode + '")');
+    console.log('[nightglass] usage: ' + cliCommand() + ' --startup on|off|status  (got "' + mode + '")');
   }
   if (m === 'on' || m === 'off') {
     const r = setStartup(m === 'on');
     if (!r.ok) {
-      console.error('[burnglass] could not ' + (m === 'on' ? 'enable' : 'disable') + ' run at startup: ' + r.error);
+      console.error('[nightglass] could not ' + (m === 'on' ? 'enable' : 'disable') + ' run at startup: ' + r.error);
       return; // still exit 0 — a startup toggle is never worth a failing shell
     }
     if (m === 'on') {
-      console.log('[burnglass] run at startup ENABLED.');
+      console.log('[nightglass] run at startup ENABLED.');
       console.log('  ' + where);
       console.log('  = ' + r.command);
       if (!seaApi) console.log('  (source checkout — the entry runs node with this script; it breaks if either moves)');
-      console.log('  Burnglass will start silently at sign-in (--no-open: no browser tab).');
-      console.log('  Turn it off with:  burnglass --startup off');
+      console.log('  ' + BRAND + ' will start silently at sign-in (--no-open: no browser tab).');
+      console.log('  Turn it off with:  ' + cliCommand() + ' --startup off');
     } else {
-      console.log('[burnglass] run at startup DISABLED — removed ' + where);
+      console.log('[nightglass] run at startup DISABLED — removed ' + where);
     }
     return;
   }
   const s = startupState(true); // status must never answer from the memo
-  console.log('[burnglass] run at startup: ' + (s.enabled ? 'ON' : 'off'));
+  console.log('[nightglass] run at startup: ' + (s.enabled ? 'ON' : 'off'));
   console.log('  ' + where);
   if (s.enabled) console.log('  = ' + s.command);
-  console.log('  Change with:  burnglass --startup ' + (s.enabled ? 'off' : 'on'));
+  console.log('  Change with:  ' + cliCommand() + ' --startup ' + (s.enabled ? 'off' : 'on'));
 }
+// The command a user types to run THIS copy again: its own file name when
+// packaged (an upgraded install keeps burnglass.exe / pulse.exe), else node.
+function cliCommand() { return seaApi ? path.basename(process.execPath) : 'node server.js'; }
 
 // ---------------------------------------------------------------------------
 // CONFIG + CLI ENTRY
@@ -14934,10 +15086,10 @@ function effortSetup() {
   const snippet = { hooks: { SessionStart: hookEntry, UserPromptSubmit: hookEntry } };
 
   const settingsPath = path.join(claudeDir(), 'settings.json');
-  console.log('\nBurnglass — effort logging setup');
+  console.log('\n' + BRAND + ' — effort logging setup');
   console.log('─'.repeat(64));
   console.log('Claude Code 2.1.212 and newer records the effort level on every');
-  console.log('message, and Burnglass reads it (and `/effort` commands) straight from');
+  console.log('message, and ' + BRAND + ' reads it (and `/effort` commands) straight from');
   console.log('your transcripts — that needs NO setup and works retroactively.');
   console.log('This optional hook covers what transcripts never show: the level on');
   console.log('Claude Code builds before 2.1.212, and a session that starts with');
@@ -14953,11 +15105,11 @@ function effortSetup() {
   console.log('');
   console.log('3. Restart your Claude Code sessions. New sessions log their');
   console.log(`   effort level to ${modesFilePath()}`);
-  console.log('   and Burnglass picks it up automatically (nothing is ever written');
-  console.log('   under ~/.claude by Burnglass).');
+  console.log('   and ' + BRAND + ' picks it up automatically (nothing is ever written');
+  console.log('   under ~/.claude by ' + BRAND + ').');
   console.log('');
   console.log('Note: ultracode started by `--effort ultracode`, `--settings`, an SDK');
-  console.log('request or an MDM / server-managed policy leaves no trace Burnglass can');
+  console.log('request or an MDM / server-managed policy leaves no trace ' + BRAND + ' can');
   console.log('read; typing "ultracode" in a prompt or `/effort ultracode` always shows.');
   console.log('');
 }
@@ -15174,7 +15326,8 @@ function summaryLines(s) {
   const row = (label, value, tail) => out.push('  ' + dim(label.padEnd(10)) + value + (tail ? ' ' + dim(tail) : ''));
 
   out.push('');
-  out.push('  ' + accent(BRAND + ' v' + (s.version || PULSE_VERSION)) + dim(' — usage summary'));
+  // The answering server may be an older one (a running 2.7.x says Burnglass).
+  out.push('  ' + accent((cleanBrand(s.brand) || (s.version ? instanceName(s.version) : BRAND)) + ' v' + (s.version || PULSE_VERSION)) + dim(' — usage summary'));
   out.push('');
 
   const p30 = (s.periods || []).find((p) => p.key === 'last30');
@@ -15257,7 +15410,7 @@ function runSummary() {
   const render = (s) => {
     let text;
     try { text = summaryLines(s); }
-    catch (_) { text = '\n  Burnglass — summary unavailable (could not format the payload).\n'; }
+    catch (_) { text = '\n  ' + BRAND + ' — summary unavailable (could not format the payload).\n'; }
     done(text);
   };
   const local = () => {
@@ -15271,7 +15424,7 @@ function runSummary() {
     let s = null, err = null;
     try { s = buildSummary(null, { background: true }); } catch (e) { err = e; }
     [console.log, console.warn, console.error] = saved;
-    if (err) return done('\n  Burnglass — could not read your usage logs: ' + (err.message || err) + '\n');
+    if (err) return done('\n  ' + BRAND + ' — could not read your usage logs: ' + (err.message || err) + '\n');
     render(s);
   };
   const rt = readRuntimeFile();
@@ -15289,7 +15442,7 @@ function runSummary() {
 // an ABSOLUTE path to whichever exe printed the snippet (…\Programs\Pulse\
 // pulse.exe, ~/Downloads/pulse-linux, ~/pulse/server.js …). The rename keeps
 // those paths valid (in-place self-update, the installer's compat twin) —
-// they only break if the file is deleted. Burnglass may never write under
+// they only break if the file is deleted. Nightglass may never write under
 // ~/.claude, so the fix is detection: parse the commands that carry
 // --statusline / --mode-hook, resolve their target, and say so (server log,
 // payload.integrations, the setup printers) when it no longer exists.
@@ -15342,6 +15495,16 @@ function integrationTargetExists(raw, opts) {
   return win && tilde ? null : false;
 }
 let integrationsMemo = { sig: '', list: [] };
+// An older product name (burnglass*, pulse*) still works — the in-place update
+// and the compat twins keep those files current. The running copy's OWN file
+// name is never "old": a self-updated install keeps burnglass.exe / pulse.exe.
+const LEGACY_EXE_RE = new RegExp('^(?:' + EXE_BASES.slice(1).join('|') + ')([.-]|$)', 'i');
+function legacyExeName(target) {
+  if (!target) return false;
+  const b = path.basename(String(target).replace(/\\/g, '/'));
+  if (!LEGACY_EXE_RE.test(b)) return false;
+  return !(seaApi && b.toLowerCase() === path.basename(process.execPath).toLowerCase());
+}
 function claudeIntegrations() {
   const f = path.join(claudeDir(), 'settings.json');
   let st;
@@ -15360,7 +15523,7 @@ function claudeIntegrations() {
     list.push({
       kind, event: event || null, command, target: target || null,
       exists: integrationTargetExists(raw), // null = not a path we can check (on PATH, env var, Git Bash mount…)
-      legacyName: !!target && /^pulse([.-]|$)/i.test(path.basename(target)),
+      legacyName: legacyExeName(target),
     });
   };
   if (j && typeof j === 'object') {
@@ -15384,9 +15547,9 @@ function warnBrokenIntegrations() {
   integrationsWarned = key;
   const me = seaApi ? path.basename(process.execPath) : 'node server.js';
   for (const b of broken) {
-    console.warn('[burnglass] Claude Code ' + (b.kind === 'statusline' ? 'status line' : 'effort hook (' + b.event + ')') +
+    console.warn('[nightglass] Claude Code ' + (b.kind === 'statusline' ? 'status line' : 'effort hook (' + b.event + ')') +
       ' points at a file that no longer exists: ' + b.target + ' — run `' + me + ' ' +
-      (b.kind === 'statusline' ? '--statusline-setup' : '--effort-setup') + '` for the command to paste (Burnglass never edits ~/.claude).');
+      (b.kind === 'statusline' ? '--statusline-setup' : '--effort-setup') + '` for the command to paste (' + BRAND + ' never edits ~/.claude).');
   }
 }
 // For the setup printers: what an existing entry of this kind needs.
@@ -15400,7 +15563,7 @@ function printExistingIntegration(kind, cmdValue) {
     console.log('  which no longer exists. Replace that command with the one below.');
   } else {
     console.log('Note: your settings.json already runs:  ' + cur.command);
-    console.log('  ' + (cur.legacyName ? 'That older Pulse name still works; to' : 'To') + ' use THIS copy instead, replace it with the command below.');
+    console.log('  ' + (cur.legacyName ? 'That older ' + FORMER_BRANDS.join(' / ') + ' name still works; to' : 'To') + ' use THIS copy instead, replace it with the command below.');
   }
   console.log('');
 }
@@ -15413,15 +15576,15 @@ function statuslineSetup() {
     : `${q(process.execPath)} ${q(__filename)} --statusline`;
   const snippet = { statusLine: { type: 'command', command: cmdValue, padding: 0, refreshInterval: 30 } };
   const settingsPath = path.join(claudeDir(), 'settings.json');
-  console.log('\nBurnglass — status line setup');
+  console.log('\n' + BRAND + ' — status line setup');
   console.log('─'.repeat(64));
-  console.log('Adds a Claude Code status line fed by Burnglass: your model + context');
+  console.log('Adds a Claude Code status line fed by ' + BRAND + ': your model + context');
   console.log('from Claude Code, plus today\'s cross-tool spend, the current 5-hour');
-  console.log('block, and official meter %s that Burnglass already caches (so the');
+  console.log('block, and official meter %s that ' + BRAND + ' already caches (so the');
   console.log('status line never polls a provider endpoint itself).');
   console.log('');
   printExistingIntegration('statusline', cmdValue);
-  console.log(`1. Make sure Burnglass is running (the status line reads it over loopback).`);
+  console.log(`1. Make sure ${BRAND} is running (the status line reads it over loopback).`);
   console.log('');
   console.log(`2. Open:  ${settingsPath}`);
   console.log('   (create it if missing; merge this key if the file already exists)');
@@ -15429,8 +15592,8 @@ function statuslineSetup() {
   console.log('3. Add:');
   console.log(JSON.stringify(snippet, null, 2));
   console.log('');
-  console.log('4. Start a new Claude Code session. Burnglass never writes under ~/.claude;');
-  console.log('   if Burnglass is stopped the line still shows model + context from');
+  console.log('4. Start a new Claude Code session. ' + BRAND + ' never writes under ~/.claude;');
+  console.log('   if ' + BRAND + ' is stopped the line still shows model + context from');
   console.log('   Claude Code alone. Set NO_COLOR=1 to disable the ANSI colors.');
   console.log('');
 }
@@ -15504,7 +15667,7 @@ function resolveHost(args) {
 // handful of real records so accessors can be confirmed against real data.
 function inspectSchema() {
   const files = walkJsonl(projectsRoot());
-  console.log(`[burnglass] --inspect-schema: found ${files.length} .jsonl file(s) under ${projectsRoot()}`);
+  console.log(`[nightglass] --inspect-schema: found ${files.length} .jsonl file(s) under ${projectsRoot()}`);
   const topKeys = {}, msgKeys = {}, usageKeys = {}, entrypoints = {}, models = {};
   let sampled = 0, assistantWithUsage = 0;
   const SAMPLE_FILES = 8, SAMPLE_RECS = 200;
@@ -15549,33 +15712,35 @@ function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
     const me = seaApi ? path.basename(process.execPath) : 'node server.js';
-    console.log(`Burnglass v${PULSE_VERSION} (formerly Pulse) — local usage dashboard for Claude Code, Codex and more\n`);
+    console.log(`${BRAND} v${PULSE_VERSION} (formerly ${FORMER_BRAND}, originally Pulse) — local usage dashboard for Claude Code, Codex and more\n`);
     console.log('Usage: ' + me + ' [--port N] [--host H] [--inspect-schema]');
     console.log('  --port N          listen port (default 4747, or $PORT)');
     console.log('  --host H          bind address (default 127.0.0.1, or $HOST).');
     console.log('                    Use 0.0.0.0 to expose on the network — see the');
     console.log('                    warning it prints; prefer an SSH tunnel instead.');
     console.log('  --effort-setup    print the Claude Code hooks snippet that enables');
-    console.log('                    reasoning-effort logging (Burnglass never edits ~/.claude)');
+    console.log('                    reasoning-effort logging (' + BRAND + ' never edits ~/.claude)');
     console.log('  --summary         print today / 7d / 30d spend, limit meters and top');
     console.log('                    models to the terminal and exit (no browser). Reads');
     console.log('                    the running server when there is one. NO_COLOR works.');
     console.log('  --statusline      run as a Claude Code status line (reads the JSON on');
-    console.log('                    stdin, prints a line enriched with Burnglass\'s numbers)');
+    console.log('                    stdin, prints a line enriched with ' + BRAND + '\'s numbers)');
     console.log('  --statusline-setup  print the settings.json snippet to enable it');
     console.log('  --mode-hook       (internal) run as a Claude Code hook — records the');
     console.log('                    effort level to ' + modesFilePath());
     console.log('  --no-open         do not auto-open the browser (packaged exe only)');
-    console.log('  --stop            stop the running Burnglass (or Pulse) instance and exit');
+    console.log('  --stop            stop the running ' + BRAND + ' (or an older Burnglass / Pulse)');
+    console.log('                    instance and exit');
     console.log('  --tray            (Windows) notification-area icon: live spend/limit');
     console.log('                    tooltip, open dashboard/mini, stop. Or {"tray": true}.');
-    console.log('  --install-shortcuts  (Windows) add "Burnglass" and "Burnglass - Stop"');
+    console.log('  --install-shortcuts  (Windows) add "' + BRAND + '" and "' + BRAND + ' - Stop"');
     console.log('                    shortcuts to the Desktop');
-    console.log('  --startup on|off|status  (Windows) start Burnglass silently when you');
+    console.log('  --startup on|off|status  (Windows) start ' + BRAND + ' silently when you');
     console.log('                    sign in. Written outside ' + homeLabel() + ': a value under');
     console.log('                    HKCU\\...\\CurrentVersion\\Run (no admin).');
-    console.log('  --install         (Windows exe) install to %LOCALAPPDATA%\\Programs\\Burnglass');
-    console.log('                    (or the existing Programs\\Pulse folder when upgrading)');
+    console.log('  --install         (Windows exe) install to %LOCALAPPDATA%\\Programs\\' + BRAND);
+    console.log('                    (or an existing Programs\\Burnglass / Programs\\Pulse');
+    console.log('                    folder when upgrading)');
     console.log('                    with Start Menu + Desktop shortcuts and an');
     console.log('                    Add/Remove Programs entry. The binaries are unsigned,');
     console.log('                    so SmartScreen may still warn.');
@@ -15585,20 +15750,22 @@ function main() {
     console.log('                    instead of backgrounding');
     console.log('  --no-update-check disable the GitHub version check and community counters');
     console.log('                    (and the strip refresh after a one-click update —');
-    console.log('                    Burnglass\'s only default-on network calls; also:');
-    console.log('                    BURNGLASS_NO_UPDATE_CHECK=1 or {"updateCheck":false} in');
+    console.log('                    ' + BRAND + '\'s only default-on network calls; also:');
+    console.log('                    NIGHTGLASS_NO_UPDATE_CHECK=1 or {"updateCheck":false} in');
     console.log('                    ' + homeLabel('config.json') + ')');
     console.log('  --version         print the version and exit');
     console.log('  --inspect-schema  print observed record schema and exit');
-    console.log('  env BURNGLASS_HOME  settings/history folder (default ~/.burnglass; a v1');
-    console.log('                    ~/.pulse is copied there once, and kept as a backup).');
-    console.log('                    Every BURNGLASS_* variable also answers to PULSE_*.');
+    console.log('  env NIGHTGLASS_HOME  settings/history folder (default ~/.burnglass — the');
+    console.log('                    data folder keeps its Burnglass name; a v1 ~/.pulse is');
+    console.log('                    copied there once, and kept as a backup).');
+    console.log('                    Every NIGHTGLASS_* variable also answers to BURNGLASS_*');
+    console.log('                    and PULSE_*.');
     console.log('  env CLAUDE_DIR    override ~/.claude location');
     console.log('  env CODEX_DIR     override ~/.codex location (OpenAI Codex CLI logs,');
     console.log('                    ingested automatically when present)');
     return;
   }
-  if (args.version) { console.log('burnglass v' + PULSE_VERSION); return; }
+  if (args.version) { console.log(BRAND_SLUG + ' v' + PULSE_VERSION); return; }
   if (args.modeHook) { runModeHook(); return; }
   if (args.summary) { runSummary(); return; }
   if (args.statusline) { runStatusline(); return; }
@@ -15645,4 +15812,6 @@ module.exports = {
   sealHistory, aapiBilledRecords, aapiEstimateRecords, aapiCentsToUsd, aapiEstimateCost, validAapiStore, API_SOURCE,
   compactAapiStore, anthropicApiCoverage, mergeDayRecord, buildSummary,
   identityFromOauthAccount, maskEmail, accountSplitBucket, addAccountSplit, cleanCellAccounts,
+  BRAND, BRAND_SLUG, FORMER_BRAND, FORMER_BRANDS, EXE_BASES, STRIP_NAMES, envv,
+  platformAssetNames, instanceName, legacyExeName, cleanBrand,
 };

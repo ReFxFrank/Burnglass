@@ -1,11 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Burnglass Strip (formerly Pulse Strip): the taskbar strip + popover,
-       ported from CheesyPoofs346/openusage-windows (MIT, (c) 2026 Robin Ebers)
-       and fed by Burnglass's local /api/summary instead of the upstream Swift
-       engine. Build-time component only — server.js stays zero-dependency.
-       Published as burnglass-strip.exe (CI also ships the same bytes as
-       pulse-strip.exe for Pulse 1.x layouts). -->
+  <!-- Nightglass Strip (formerly Burnglass Strip, formerly Pulse Strip): the taskbar
+       strip + popover, ported from CheesyPoofs346/openusage-windows (MIT, (c) 2026
+       Robin Ebers) and fed by Nightglass's local /api/summary instead of the upstream
+       Swift engine. Build-time component only — server.js stays zero-dependency.
+       Published as nightglass-strip.exe (CI also ships the same bytes as
+       burnglass-strip.exe and pulse-strip.exe for older layouts). -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net9.0-windows</TargetFramework>
@@ -13,16 +13,16 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
-    <AssemblyName>burnglass-strip</AssemblyName>
-    <RootNamespace>BurnglassStrip</RootNamespace>
+    <AssemblyName>nightglass-strip</AssemblyName>
+    <RootNamespace>NightglassStrip</RootNamespace>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <!-- Explorer / Task Manager identity. The exe icon is the app icon; the
          strip itself never paints it (brand rule: the taskbar/tray surfaces
          must not show the ember dot as if it were a status). -->
-    <ApplicationIcon>..\build\brand\burnglass.ico</ApplicationIcon>
-    <Product>Burnglass Strip</Product>
-    <AssemblyTitle>Burnglass Strip</AssemblyTitle>
+    <ApplicationIcon>..\build\brand\nightglass.ico</ApplicationIcon>
+    <Product>Nightglass Strip</Product>
+    <AssemblyTitle>Nightglass Strip</AssemblyTitle>
     <Company>ReFxFrank</Company>
     <Copyright>Copyright (c) 2026 ReFxFrank. Portions (c) 2026 Robin Ebers (openusage-windows, MIT).</Copyright>
   </PropertyGroup>
