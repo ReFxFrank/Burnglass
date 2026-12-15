@@ -60,7 +60,8 @@
 @container (min-width: 540px) {
   .sec-limits .lb { flex-direction: row; align-items: center; gap: var(--sp-8); }
   .sec-limits .g-wrap { flex: none; }
-  .sec-limits .lb-side { flex: 1 1 0; margin-top: 0; max-width: 520px; }
+  .sec-limits .lb-side { flex: 1 1 0; margin-top: 0; }
+  .sec-limits .g-wrap { margin-inline: var(--sp-4); }
 }
 
 /* ---- plan value ------------------------------------------------------------------ */

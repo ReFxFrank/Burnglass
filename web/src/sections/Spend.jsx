@@ -254,7 +254,7 @@ function EconPanel({ period }) {
     ? <>Cache and fast mode: all {money(cov.cost)} of this window is still in the live logs.</>
     : <span className="spend-cov">Cache and fast mode cover the <b>{money(cov.live)}</b> of {money(cov.cost)} still in your logs.</span>;
   return (
-    <Panel span={7} className="spend-eco-p" title="Economics" ctx={period.label} flush footer={foot}>
+    <Panel span={12} className="spend-eco-p" title="Economics" ctx={period.label} flush footer={foot}>
       <div className="spend-eco">
         <CacheCol period={period} cov={cov} />
         <FastCol period={period} />
@@ -498,7 +498,7 @@ function SourcePanel({ data, period, colorMap }) {
   if (period.singleSource) {
     const s = (period.sources && period.sources[0]) || rows[0]?.s || '';
     return (
-      <Panel span={5} className="spend-src" title="By source" ctx={period.label} bodyClassName="fcol">
+      <Panel span={12} className="spend-src" title="By source" ctx={period.label} bodyClassName="fcol spend-src-body">
         <div className="spend-src-main">
           <div className="hint spend-single">
             Single source: <b>{srcLabel(s, meta)}</b>{estimatedIn(s, data, period) ? <> <Est title={s === API_SOURCE ? API_EST_TITLE : undefined} /></> : null} accounts for 100% of this view.
@@ -516,7 +516,7 @@ function SourcePanel({ data, period, colorMap }) {
     : 'no spend');
 
   return (
-    <Panel span={5} className="spend-src" title="By source" ctx={period.label} bodyClassName="fcol">
+    <Panel span={12} className="spend-src" title="By source" ctx={period.label} bodyClassName="fcol spend-src-body">
       <div className="spend-src-main">
         {spent.length && total > 0 ? (
           <Donut rows={rows} total={total} colorMap={colorMap} meta={meta} label={donutLabel} />

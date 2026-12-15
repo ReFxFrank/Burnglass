@@ -38,7 +38,7 @@
    ============================================================================= */
 .sec-breakdown .bd-mq { container: bdm / inline-size; min-width: 0; }
 .sec-breakdown .tbl-model .tr {
-  grid-template-columns: minmax(120px, 1.5fr) 84px minmax(96px, 1.3fr) 64px 60px minmax(64px, .8fr);
+  grid-template-columns: minmax(168px, 2.2fr) 80px minmax(80px, 1fr) 60px 56px minmax(56px, .8fr);
   gap: 12px; min-height: 52px; padding-top: 9px; padding-bottom: 9px;
 }
 .sec-breakdown .tbl-model .th { min-height: 34px; padding-top: 4px; padding-bottom: 4px; }
@@ -92,7 +92,7 @@
 /* a narrower model card (the c-7 column at ~1100–1400 px screens) */
 @container bdm (max-width: 619px) {
   .sec-breakdown .tbl-model .tr {
-    grid-template-columns: minmax(104px, 1.4fr) 72px minmax(60px, 1fr) 54px 48px minmax(76px, .7fr);
+    grid-template-columns: minmax(144px, 2fr) 68px minmax(64px, .9fr) 50px 44px minmax(72px, .9fr);
     gap: 8px;
   }
   .sec-breakdown .bd-pct { width: 42px; }
@@ -249,6 +249,13 @@
 .sec-breakdown .tbl-acct .acc-badge { flex: none; }
 .sec-breakdown .tbl-acct .barcell .v { font: var(--fw-med) var(--fs-sm)/18px var(--font-mono); color: var(--text); }
 .sec-breakdown .tbl-acct .tr:not(.th) .r { font: var(--fw-med) var(--fs-xs)/16px var(--font-mono); color: var(--text-2); }
+/* wide: keep the bar next to its figures instead of a dead run between them */
+@container (min-width: 1100px) {
+  .sec-breakdown .tbl-acct .tr { grid-template-columns: minmax(0, 300px) minmax(160px, 1fr) minmax(72px, .2fr) minmax(88px, .22fr) minmax(88px, .22fr); }
+}
+@container (min-width: 2000px) {
+  .sec-breakdown .tbl-acct .tr { grid-template-columns: minmax(0, 300px) minmax(200px, 640px) 96px 112px 96px; justify-content: start; column-gap: 24px; }
+}
 @container (max-width: 619px) {
   .sec-breakdown .tbl-acct .tr { grid-template-columns: minmax(0, 160px) minmax(80px, 1fr) 52px; }
   .sec-breakdown .tbl-acct .c-tok,

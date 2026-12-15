@@ -1,6 +1,6 @@
 # How it works
 
-Where Burnglass's numbers come from, how they're priced, how accurate they are, and what it can and can't see.
+Where Nightglass's numbers come from, how they're priced, how accurate they are, and what it can and can't see.
 
 [← Back to the README](../README.md) · [All docs](README.md)
 
@@ -12,7 +12,7 @@ Where Burnglass's numbers come from, how they're priced, how accurate they are, 
   `~/.claude/projects/`, and Codex writes rollouts under `~/.codex/sessions/` (archived
   threads move to `~/.codex/archived_sessions/`, which is read too, and so are rollouts
   that Codex's optional compression stored as `.jsonl.zst`; that needs Node 22.15 or
-  later, which the packaged executables have). Burnglass
+  later, which the packaged executables have). Nightglass
   walks those trees (and the [other agents' logs](#other-agents)), parses every entry
   that carries usage, and normalizes it. It only ever reads them.
 - **Fast rebuilds.** Parsed files are cached by modification time, so unchanged files are
@@ -25,17 +25,17 @@ Where Burnglass's numbers come from, how they're priced, how accurate they are, 
 ### Claude Code
 
 - **Deduplication.** Claude Code writes the same message several times as it streams.
-  Burnglass dedupes on `message.id + requestId`; without this, costs would be inflated
-  about 3×. When the copies differ, Burnglass keeps the fullest one: Claude Code ≥ 2.1.281
+  Nightglass dedupes on `message.id + requestId`; without this, costs would be inflated
+  about 3×. When the copies differ, Nightglass keeps the fullest one: Claude Code ≥ 2.1.281
   writes subagent messages as several lines whose *first* line carries a partial
   streaming count.
 - **Subagents** are counted with their parent session.
 - **Set-aside transcripts.** When Claude Code sets a session's earlier transcript aside as
-  `<session>.orphaned-<timestamp>-<suffix>.jsonl`, Burnglass reads it like any other
+  `<session>.orphaned-<timestamp>-<suffix>.jsonl`, Nightglass reads it like any other
   transcript, and messages it shares with the current one are deduplicated.
   `<session>.jsonl.superseded-<timestamp>` copies are not read.
 - **Advisor calls.** Claude Code's advisor runs as a separate server-side inference whose
-  usage appears only inside the message's `usage.iterations`. Burnglass counts each call
+  usage appears only inside the message's `usage.iterations`. Nightglass counts each call
   as its own entry at the advisor model's price.
 
 ### Codex
@@ -59,7 +59,7 @@ Where Burnglass's numbers come from, how they're priced, how accurate they are, 
 
 ### Other agents
 
-| Agent | What Burnglass reads | Cost |
+| Agent | What Nightglass reads | Cost |
 | --- | --- | --- |
 | **Gemini CLI** | `~/.gemini/tmp/*/chats/session-*.jsonl`, plus `~/.cache/.gemini/tmp/…` for sessions run in the macOS sandbox | Google Gemini API list prices |
 | **Continue** | `~/.continue/dev_data/*/tokensGenerated.jsonl` | Priced from Continue's own **local token estimates**, so the source is badged `est`; models on a local provider (Ollama, LM Studio, llama.cpp…) cost $0 |
@@ -72,9 +72,9 @@ Where Burnglass's numbers come from, how they're priced, how accurate they are, 
   `~/.vscode-server` on Linux remote installs.
 - A Cline task's model comes from the task's own metadata. Roo records the model on each
   request when it can; otherwise it comes from the task metadata, or shows as `unknown`
-  (Roo keeps its exact model state in a SQLite database Burnglass doesn't read).
-- Gemini's input count already includes its cached tokens; Burnglass splits them.
-- Antigravity stores each model call as protobuf inside SQLite. Burnglass reads both with
+  (Roo keeps its exact model state in a SQLite database Nightglass doesn't read).
+- Gemini's input count already includes its cached tokens; Nightglass splits them.
+- Antigravity stores each model call as protobuf inside SQLite. Nightglass reads both with
   its own read-only code (Node built-ins only): the database and its `-wal` file, committed
   transactions only, never writing, locking or checkpointing. Each call keeps the model
   Antigravity used; a reasoning suffix (`claude-opus-5-5-high`, `gemini-3.1-pro-low`,
@@ -137,10 +137,10 @@ February 28, 2027 (6× from March 1, Pacific time, priced by each turn's own dat
 as fast-mode spend. The Codex TUI selects Fast for GPT-6 Sol and Luna by default; GPT-6.2 Sol
 (the default model since Codex 0.171.0) and the other GPT-6.x models start on Standard.
 Codex records the tier the session asked for and drops it on a model that doesn't offer
-it, so Burnglass prices and counts Fast and Ultrafast only on models with a published
+it, so Nightglass prices and counts Fast and Ultrafast only on models with a published
 multiplier. Fast mode is priced only where the rollout records the tier, and Codex doesn't
 record it for a brand-new session until it's resumed, compacted or its settings change.
-Until then, those turns price at standard: Burnglass can under-count, but it doesn't guess
+Until then, those turns price at standard: Nightglass can under-count, but it doesn't guess
 a tier the session never selected. Auto-review requests carry no tier (Codex 0.151 or
 later) and price at standard. Web searches on OpenAI models add $10 per 1,000 searches,
 OpenAI's price for its web search tool; the search results themselves are already in the
@@ -154,13 +154,13 @@ model and says it bills at the newer model's rates, the old id prices as that mo
 that day (Gemini 2.5 Pro as 3.8 Flash since 2026-12-01); where Google doesn't say, the old
 price stays. Gemma 4 on the Gemini API is free. From 12 January 2027 Google charges 1.25×
 the input rate for Gemini 4 cache writes. Neither the Gemini CLI nor Antigravity records
-how many tokens were written, so Burnglass prices them as plain input, and Gemini 4 spend
+how many tokens were written, so Nightglass prices them as plain input, and Gemini 4 spend
 can read slightly low.
 
 **DeepSeek** (through Claude Code's `ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic`,
 or as a Codex model provider): DeepSeek's list prices, with cache hits at their own rate and
 no cache-write charge. DeepSeek bills **half price off-peak**: peak is 01:00–04:00 and
-06:00–10:00 UTC, Monday to Friday, except Chinese public holidays. Burnglass applies that per
+06:00–10:00 UTC, Monday to Friday, except Chinese public holidays. Nightglass applies that per
 entry, from the entry's own timestamp. The holiday list covers 2026 and 2027; a year that isn't
 listed yet prices its holidays at peak. A web search Claude Code or Codex runs on DeepSeek costs
 nothing per call, except from 31 October 2026 16:00 UTC to 18 November 2026 04:00 UTC, when
@@ -201,7 +201,7 @@ Moonshot (Kimi), DeepSeek).
 On a Pro / Max / Ultra or ChatGPT subscription they express your **relative** usage (which
 sessions, models and time windows are heavy), not an amount you'll be charged.
 
-- Cline and Roo report their own recorded cost, which Burnglass uses as-is.
+- Cline and Roo report their own recorded cost, which Nightglass uses as-is.
 - Continue's token counts are its own local estimates (badged `est`).
 - Custom sources are $0 unless their records carry a cost.
 - In another [display currency](configuration.md#display-currency), amounts are these US
@@ -213,37 +213,37 @@ Check current list prices with each provider (for Claude,
 
 ## Reasoning effort
 
-Burnglass shows which sessions ran at which reasoning effort (`low` → `max`, Codex's
+Nightglass shows which sessions ran at which reasoning effort (`low` → `max`, Codex's
 `ultra`, plus ultracode) and when fast mode was used, with **zero setup**:
 
 - Claude Code ≥ 2.1.212 records the effort level on every assistant message, and
-  Burnglass reads it directly.
-- For older sessions, Burnglass reads the `/effort` commands you typed (including the
+  Nightglass reads it directly.
+- For older sessions, Nightglass reads the `/effort` commands you typed (including the
   interactive picker's confirmation) straight from the transcripts, **retroactively**.
 - `/effort ultracode`, or typing `ultracode` in a prompt, flags the session ULTRA
   (ultracode is never recorded as data). Since Claude Code 2.1.284 Ultracode is its own
   toggle: `/effort ultracode off` turns it off, and changing the level leaves it on.
   Older transcripts keep their old meaning, where another level ended it. A session that
   **starts** with `"ultracode": true` in a Claude Code settings file is flagged too when the
-  optional hook below is installed; `--effort ultracode` leaves no trace Burnglass can read.
+  optional hook below is installed; `--effort ultracode` leaves no trace Nightglass can read.
 - Codex effort comes from each turn's context in the rollout, including its `ultra` level
   (above `max`), which keeps its own name and is never shown as ultracode.
-- A session that never set a level shows no chip. Burnglass won't guess, and `auto` /
+- A session that never set a level shows no chip. Nightglass won't guess, and `auto` /
   `default` never become chips.
 
 The levels feed the **By effort** breakdown and the effort mix in **By model**.
 
 **Optional hook:** for Claude Code before 2.1.212 (whose transcripts carry no level) and for
 sessions that start with ultracode on from the `ultracode` settings key,
-`burnglass --effort-setup` prints a hook snippet to paste into `~/.claude/settings.json`
-(Burnglass never edits `~/.claude` itself). New sessions then log the level Claude Code
+`nightglass --effort-setup` prints a hook snippet to paste into `~/.claude/settings.json`
+(Nightglass never edits `~/.claude` itself). New sessions then log the level Claude Code
 hands its hooks to `~/.burnglass/modes.jsonl`; `auto` or `unset` log nothing.
 
 ## Live state
 
-The top bar (and the Discord presence) shows what Claude or Codex is doing right now:
+The Live panel (and the Discord presence) shows what Claude or Codex is doing right now:
 *working*, *thinking*, *waiting on you* or *idle*, with the model, effort and session
-count. For Claude, Burnglass reads Claude Code's own live-session files
+count. For Claude, Nightglass reads Claude Code's own live-session files
 (`~/.claude/sessions/`, read-only) together with the transcript, and falls back to the
 transcript alone on older builds. For Codex it reads the rollout: an open Plan-mode
 question shows *waiting on you*; approval prompts aren't logged by Codex, so they show as
@@ -252,7 +252,7 @@ working. An archived thread is never shown as live.
 ## 5-hour blocks
 
 With [account meters](limits-and-budgets.md#account-meters) on, the 5-hour block uses
-Anthropic's official window (marked *official*). Otherwise Burnglass reconstructs it
+Anthropic's official window (marked *official*). Otherwise Nightglass reconstructs it
 from this machine's logs: the first message after a gap of 5 hours or more (or past the
 previous window's end) opens a block, floored to the hour. A verified Ultra account has no
 5-hour window: with account meters on, the tile says *No limit* and the status line drops
@@ -262,7 +262,7 @@ previous window's end) opens a block, floored to the hour. A verified Ultra acco
 > **A reconstructed countdown can differ from Claude's.** The *real* window is opened by
 > your first message on **any** surface: claude.ai in the browser, mobile, or another
 > computer. Those messages aren't in this machine's logs. If they anchored the real
-> window earlier, the actual reset happens **earlier** than Burnglass shows. Treat a
+> window earlier, the actual reset happens **earlier** than Nightglass shows. Treat a
 > reconstructed countdown as an upper bound, or turn on account meters for the true one.
 
 ## History
@@ -286,7 +286,7 @@ when it's well below the period total.
 ## Several Claude accounts
 
 Claude Code keeps one login per config folder. When you switch accounts with `/logout`
-and `/login`, Burnglass notices it (read-only) from the account block in Claude Code's
+and `/login`, Nightglass notices it (read-only) from the account block in Claude Code's
 `.claude.json` together with a change of `.credentials.json`, and records the time in
 `~/.burnglass/accounts.json`. Claude Code entries are then given to the account that was
 signed in at their timestamp. Claude Code doesn't write the account into each transcript
@@ -295,14 +295,14 @@ organization record copies the same shared, last-writer-wins cache), so the time
 evidence. See [Limits → Two or more Claude accounts](limits-and-budgets.md#two-or-more-claude-accounts)
 for what that means in practice.
 
-## What Burnglass can and can't see
+## What Nightglass can and can't see
 
-- Burnglass reads the logs on **this machine only**. Usage from other computers,
+- Nightglass reads the logs on **this machine only**. Usage from other computers,
   claude.ai in the browser or the mobile apps won't appear in spend. Only the opt-in
   account meters cover them, and only as percentages.
 - **Claude Code prunes old transcripts** (after about 30 days by default, via
-  `cleanupPeriodDays`). Burnglass archives each past day's totals before they're pruned,
-  so long windows and all-time totals stay intact from your first Burnglass run on (the
+  `cleanupPeriodDays`). Nightglass archives each past day's totals before they're pruned,
+  so long windows and all-time totals stay intact from your first Nightglass run on (the
   spend chart and by-model / by-source; per-session detail stays recent-only). To keep
   older raw logs, raise the retention in `~/.claude/settings.json`:
 
@@ -314,7 +314,7 @@ for what that means in practice.
   or Cowork** keeps its transcript at any age. The exceptions include setting
   `desktopSessionCleanupPeriodDays`, your organization's managed settings setting
   `cleanupPeriodDays`, and the HIPAA configuration. Those sessions stay fully live in
-  Burnglass (By effort, By project, heatmap, cache and fast-mode figures), while CLI
+  Nightglass (By effort, By project, heatmap, cache and fast-mode figures), while CLI
   sessions from the same days are shown from the archive.
 
 - *Last 30 days* is a **rolling window**. Use the calendar months in the period list for
@@ -326,7 +326,7 @@ for what that means in practice.
 
 ## Anthropic API usage
 
-API calls you make with your own Anthropic API keys leave no local log, so Burnglass reads
+API calls you make with your own Anthropic API keys leave no local log, so Nightglass reads
 them from your Console **organization's** usage and cost reports (opt-in, with an Admin API
 key you paste; see [Privacy & security](privacy-security.md#keys-you-paste-meshy-anthropic-admin-api)).
 An Admin key needs an organization: an individual Console account has to set one up first.
@@ -368,13 +368,13 @@ They become the source *Anthropic API* in the totals, charts, By source, exports
 
 ## Meshy credits
 
-[Meshy](https://www.meshy.ai) has no local log, so Burnglass reads it over the network with
+[Meshy](https://www.meshy.ai) has no local log, so Nightglass reads it over the network with
 a key **you** provide (opt-in; see
 [Privacy & security](privacy-security.md#keys-you-paste-meshy-anthropic-admin-api)).
 
 - Credits stay credits. There's no published credit-to-dollar rate, so they never enter
   your spend, budget or plan value.
-- Burnglass refreshes at most every 15 minutes and keeps task history in
+- Nightglass refreshes at most every 15 minutes and keeps task history in
   `~/.burnglass/meshy.json` (credits and task types, never your prompts), so the all-time
   total never shrinks as old tasks age out.
 - A rejected key isn't retried until you change it, and 429 / 5xx responses back off while

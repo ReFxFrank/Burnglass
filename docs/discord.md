@@ -26,7 +26,7 @@ advisor calls never make it flicker. A session counts as live if it had activity
 last 15 minutes, and the line disappears when you go idle. `{"discordShowModel": false}`
 hides it.
 
-The activity has a **Get Burnglass** button, and its elapsed timer carries on across
+The activity has a **Get Nightglass** button, and its elapsed timer carries on across
 self-updates and quick restarts instead of starting from zero.
 
 ## Turn it on
@@ -36,14 +36,14 @@ self-updates and quick restarts instead of starting from zero.
 2. In the dashboard, open **System** and switch **Discord presence** on. The row turns
    *Connected*.
 
-That's all. Burnglass ships with the official Burnglass application ID built in (a public
+That's all. Nightglass ships with the official Nightglass application ID built in (a public
 identifier, which is how every rich-presence tool works). To present as your own Discord
 application instead, set `{"discordClientId": "…"}`.
 
 ## Images that follow what you're doing
 
 The large image shows Claude art while you use Claude Code, Codex art while you use
-Codex, Antigravity art while you use Antigravity, and Burnglass art when you're idle.
+Codex, Antigravity art while you use Antigravity, and Nightglass art when you're idle.
 For Claude it also follows the live state:
 
 | State | When | Dashboard slot | Config key |
@@ -59,23 +59,23 @@ For Claude it also follows the live state:
 **Built-in art (since v2.0.1):** with nothing set, the four Claude slots show the
 animated Clawd below (hammering, typing, "!", asleep), Codex the animated terminal and
 Antigravity the animated Gemini star (both follow the live state too), and Idle the
-Burnglass mark. The GIFs are `https://` links to the 512 px files in this repository,
+Nightglass mark. The GIFs are `https://` links to the 512 px files in this repository,
 pinned so they never change: the Clawd set to the `v2.0.0` tag
-(`https://raw.githubusercontent.com/ReFxFrank/Burnglass/v2.0.0/.github/assets/discord/<state>-512.gif`),
+(`https://raw.githubusercontent.com/ReFxFrank/Nightglass/v2.0.0/.github/assets/discord/<state>-512.gif`),
 the Codex and Antigravity sets to the commit that added them
-(`…/Burnglass/6ded8285b7f84b7098ebdee062d5c4aec42eb6b5/.github/assets/discord/codex-<state>-512.gif`,
+(`…/Nightglass/6ded8285b7f84b7098ebdee062d5c4aec42eb6b5/.github/assets/discord/codex-<state>-512.gif`,
 same for `antigravity-`).
-Discord's media proxy loads them; Burnglass itself makes no request. For a Claude state,
+Discord's media proxy loads them; Nightglass itself makes no request. For a Claude state,
 the order is: that state's own slot, then your **Claude Code** image, then the built-in
 Clawd. Codex uses its own slot, then the built-in GIF; Antigravity uses its own slot,
 then your **Idle** image, then the built-in GIF. `"discordShowState": false` turns live
-state off and shows the static `claude`, `codex` and Burnglass art instead.
+state off and shows the static `claude`, `codex` and Nightglass art instead.
 
 With presence on, **System → Discord images** has a field for each slot. Each field takes
 an **art-asset key** or an **`https://` link**; an empty field falls back to the built-in
 art. Click **Save images** and the new art is published straight away.
 
-- **How the state is read:** Burnglass reads Claude Code's own live status files
+- **How the state is read:** Nightglass reads Claude Code's own live status files
   (`~/.claude/sessions/`, read-only) plus the transcript, and falls back to the
   transcript alone on older Claude Code builds.
 - **No flicker:** Claude switches between working and thinking every few seconds, and
@@ -102,7 +102,7 @@ Uploaded art assets are always stills. Here's a ready-made set, one per Claude s
 <img src="../.github/assets/discord/clawd-pixel.gif" alt="A hand-drawn pixel Clawd that blinks, shuffles and throws both claws up" width="160" height="160" align="right" />
 
 **Pixel Clawd** ([clawd-pixel.gif](../.github/assets/discord/clawd-pixel.gif), 512 px): a
-separate hand-drawn Clawd made for Burnglass. It blinks, shuffles its legs and throws both
+separate hand-drawn Clawd made for Nightglass. It blinks, shuffles its legs and throws both
 claws up (3.6 s loop). It works in any slot, for example **Idle**.
 
 The last row names the slot each GIF goes in. The sleeping Clawd is Claude between turns,
@@ -141,7 +141,7 @@ username / password, and be at most 256 characters. An art-asset key is letters,
 so nothing is half-applied. Avoid Discord attachment links, because they expire.
 
 The dashboard deliberately shows no preview of your links: rendering one would make the
-dashboard fetch it. Discord fetches the image, not Burnglass, and **anyone who can see
+dashboard fetch it. Discord fetches the image, not Nightglass, and **anyone who can see
 your presence can see where the image is hosted**. If Discord rejects an image, **System**
 shows the error until the next accepted update.
 
@@ -155,9 +155,9 @@ and are not affiliated with or endorsed by Anthropic.
 
 ## Built-in art and your own application
 
-The built-in keys `claude`, `codex` and `pulse` name art uploaded to the Burnglass Discord
+The built-in keys `claude`, `codex` and `pulse` name art uploaded to the Nightglass Discord
 application (the idle key is still called `pulse` from before the rename; it now holds
-the Burnglass art). If you use your own application ID, upload images under those keys in
+the Nightglass art). If you use your own application ID, upload images under those keys in
 the Discord Developer Portal (your application → Rich Presence → Art Assets), or put
 links in the slots. A key that doesn't exist just shows no image. Use square images,
 1024×1024 if you can (512×512 is Discord's minimum), with an opaque background or a mark
@@ -166,11 +166,11 @@ disappears on Discord's dark themes.
 
 ## How it works and privacy
 
-- Burnglass speaks the Discord **desktop app's local IPC socket** directly (a named pipe
+- Nightglass speaks the Discord **desktop app's local IPC socket** directly (a named pipe
   on Windows, a Unix socket elsewhere, including the Snap and Flatpak locations), with no
-  SDK and no network traffic from Burnglass. The Discord app does the publishing.
+  SDK and no network traffic from Nightglass. The Discord app does the publishing.
 - It updates at most every 15 seconds, and only when something changes. If Discord
-  isn't running yet or restarts, Burnglass keeps retrying and reconnects on its own.
+  isn't running yet or restarts, Nightglass keeps retrying and reconnects on its own.
 - **Your presence is visible to anyone who can see your Discord profile.** That's the
   point, but it's why presence is off by default. Turn it off at any time and the
   activity clears at once.
@@ -180,7 +180,7 @@ disappears on Discord's dark themes.
 | Key | Default | Effect |
 | --- | --- | --- |
 | `discordPresence` | off | The switch in **System**. |
-| `discordClientId` | Burnglass's app | Present as your own application. |
+| `discordClientId` | Nightglass's app | Present as your own application. |
 | `discordRotateSecs` | `45` | Seconds per page, 15 to 300. |
 | `discordShowModel` | on | `false` hides the model · effort · sessions line. |
 | `discordShowState` | on | `false` turns off the state-following images and hover text. |
