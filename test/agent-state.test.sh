@@ -35,7 +35,7 @@ case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) WIN=1 ;; esac
 # inherited HISTORY_DIR / MODES_FILE would do the same for those two paths;
 # unset, they default to inside $PH. Windows: the Claude desktop session-title
 # store is read from %APPDATA% on every summary — point that at an empty dir.
-unset BURNGLASS_HISTORY_DIR PULSE_HISTORY_DIR BURNGLASS_MODES_FILE PULSE_MODES_FILE
+unset NIGHTGLASS_HOME NIGHTGLASS_HISTORY_DIR NIGHTGLASS_MODES_FILE BURNGLASS_HISTORY_DIR PULSE_HISTORY_DIR BURNGLASS_MODES_FILE PULSE_MODES_FILE
 export BURNGLASS_HOME=$PH PULSE_HOME=$PH
 [ "$WIN" = 1 ] && { mkdir -p "$TMP/noappdata"; export APPDATA=$TMP/noappdata; }
 # Another process on the port would get every curl below — Part 2's mutating
@@ -380,7 +380,7 @@ ok(img("quiet-waiting") === "https://x.test/waiting.gif | Claude Code · waiting
 ok(img("recent-idle") === "https://x.test/claude.gif | Using Claude Code", "D: between turns -> the Claude Code image (" + img("recent-idle") + ")");
 ok(img("showstate-off") === "https://x.test/claude.gif | Using Claude Code", "D: discordShowState:false ignores live state (" + img("showstate-off") + ")");
 const hopImgs = [];
-const CX_WORK = "https://raw.githubusercontent.com/ReFxFrank/Burnglass/6ded8285b7f84b7098ebdee062d5c4aec42eb6b5/.github/assets/discord/codex-working-512.gif";
+const CX_WORK = "https://raw.githubusercontent.com/ReFxFrank/Nightglass/6ded8285b7f84b7098ebdee062d5c4aec42eb6b5/.github/assets/discord/codex-working-512.gif";
 for (let i = marks["hop-before"]; i < marks["hop-after"]; i++) { const f = frames[i];
   if (f.op === 1 && f.payload.cmd === "SET_ACTIVITY" && f.payload.args.activity) hopImgs.push(f.payload.args.activity.assets.large_image); }
 ok(img("hop-before").startsWith(CX_WORK + " |") && hopImgs.every((x) => x === CX_WORK),

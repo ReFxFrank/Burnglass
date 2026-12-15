@@ -3,6 +3,7 @@
 // drawn in currentColor so an icon always takes its text colour. Inline SVG,
 // no dependency, no sprite fetch.
 //
+//   <Icon name="overview" size={20} />  20 px (class "ic-lg" — the icon rail)
 //   <Icon name="download" />            16 px (class "ic")
 //   <Icon name="info" size={14} />      14 px (class "ic-sm")
 //   <Icon name="bolt" size={12} />      12 px (class "ic-xs")
@@ -11,9 +12,10 @@
 // Replaces the old Unicode glyphs: ◧ → mini · ⏻ → power · ⇩ → download ·
 // ▾ → down · ⚠ → alert · ★ → star · ↓ → arrowdown · ⓘ → info · ▲▼ → caretup/caretdown.
 //
-// Brand (bottom of this file): <BrandMark> is the Burnglass "Glass" mark and
-// <Wordmark> the outlined Inter 620 wordmark — "Burn" in --text, "glass" in
-// --accent. <Icon name="brand"> is the one-colour silhouette for tight spots.
+// Brand (bottom of this file): <BrandMark> is the Nightglass mark (inline SVG,
+// themed by the --brand-* paints) and <Wordmark> the outlined lowercase
+// "nightglass" in --text. <Icon name="brand"> is the one-colour silhouette
+// for tight spots.
 // =============================================================================
 import { BRAND } from './lib.js';
 import markMaster from './brand/app-icon.svg';
@@ -22,10 +24,10 @@ import mark24 from './brand/mark-small-24.svg';
 const F = { fill: 'currentColor', stroke: 'none' }; // for the few solid glyphs
 
 const PATHS = {
-  // brand + navigation. `brand` = the one-colour mark (brand/mark-mono-16):
-  // lens · beam · focal dot. `pulse` is the pre-2.0 name, kept as an alias so a
-  // stray <Icon name="pulse"> draws the Burnglass mark, not the old heartbeat.
-  brand: <g {...F}><path d="M3.5.5L6 5.5v5l-2.5 5L1 10.5v-5z" /><path d="M5.5 6L10 7v2l-4.5 1z" /><circle cx="12" cy="8" r="3" /></g>,
+  // brand + navigation. `brand` = the one-colour Nightglass mark (ring bitten at
+  // 4 o'clock + the point). `pulse` is the pre-2.0 name, kept as an alias so a
+  // stray <Icon name="pulse"> draws the mark, not the old heartbeat.
+  brand: <g {...F}><path d="M11.921 13.799A7 7 0 1 1 14.962 8.73A3 3 0 0 0 13 8A5 5 0 1 0 10.353 12.412A3 3 0 0 0 11.921 13.799Z" /><circle cx="13" cy="11" r="2" /></g>,
   overview: <><rect x="2" y="2" width="5" height="5" rx="1.2" /><rect x="9" y="2" width="5" height="5" rx="1.2" /><rect x="2" y="9" width="5" height="5" rx="1.2" /><rect x="9" y="9" width="5" height="5" rx="1.2" /></>,
   gauge: <><path d="M2.3 12.2a6 6 0 1 1 11.4 0" /><path d="M8 10.5l2.8-3.3" /></>,
   chart: <><path d="M2 13.5h12" /><path d="M4 11V7.5M7 11V4M10 11V8M13 11V5.5" /></>,
@@ -73,12 +75,15 @@ const PATHS = {
 
 PATHS.pulse = PATHS.brand;
 
-const SIZE_CLASS = { 16: 'ic', 14: 'ic-sm', 12: 'ic-xs' };
+const SIZE_CLASS = { 20: 'ic-lg', 16: 'ic', 14: 'ic-sm', 12: 'ic-xs' };
 
-export function Icon({ name, size = 16, className, title, ...rest }) {
+export function Icon({ name, size = 16, className, title, style, ...rest }) {
   const body = PATHS[name];
   if (!body) return null;
   const cls = (SIZE_CLASS[size] || 'ic') + (className ? ' ' + className : '');
+  // A size without its own class sets its box inline (the 16 px class's
+  // width/height would otherwise win over the attributes).
+  const box = SIZE_CLASS[size] ? style : { width: size, height: size, ...(style || null) };
   const a11y = title ? { role: 'img', 'aria-label': title } : { 'aria-hidden': true, focusable: 'false' };
   return (
     <svg
@@ -93,6 +98,7 @@ export function Icon({ name, size = 16, className, title, ...rest }) {
       strokeLinejoin="round"
       {...a11y}
       {...rest}
+      style={box}
     >
       {title ? <title>{title}</title> : null}
       {body}
@@ -103,42 +109,67 @@ export function Icon({ name, size = 16, className, title, ...rest }) {
 export default Icon;
 
 // =============================================================================
-// Brand — the Burnglass "Glass" identity (brand/final/BRAND.md).
+// Brand — the Nightglass mark and wordmark (redesign-wip/brand-final).
 // =============================================================================
 
-// The mark on its dark tile, so it reads on both themes. It ships as an image
-// asset (Vite inlines it — no fetch): the brand is never recoloured, so its
-// fixed paints (ice lens, ember focal dot) live in the drawing, never in a UI
-// token. Size rule: 28 px and up use the master drawing; below that the
-// pixel-snapped 24 px drawing — a small size is never a scaled-down master.
-export function BrandMark({ size = 30, className }) {
+// A lens seen head-on: a violet ring around a graphite lens, a lens-shaped facet of light at
+// 10 o'clock and the mint live point ON the rim at 4 o'clock, in a round bite cut out of ring
+// + lens. Drawn INLINE (no <img>, no mask, no ids) so it follows the theme through the brand
+// paint tokens (styles.css: --brand-ring / --brand-lens / --brand-point, dark + light values
+// in brand-final/tokens.md). Size rule: every size picks the frame that is pixel-fitted
+// nearest to it, never a scaled master:
+//   < 18 px → 16 grid (no facet; 4 px point on whole pixels)
+//   18–21   → 20 grid (no facet; 5 px point)
+//   22–27   → 24 grid (ring on whole pixels, 5 px point)
+//   28–39   → 32 grid (the 32 px favicon drawing: 3 px ring, 6 px point)
+//   ≥ 40    → the master (24-unit grid)
+// `tile` draws the app icon instead (graphite tile, always dark) — the old <img> behaviour,
+// for a spot that wants the icon look (e.g. the rail, if the owner keeps a tiled mark there).
+// Callers today: App rail 34, mobile header 30, footer 18, boot page 40, mini 24.
+
+const BM16 = { box: 16, lens: 'M10.973 13.212A6 6 0 1 1 13.998 8.171A3 3 0 0 0 10.973 13.212Z', ring: 'M11.921 13.799A7 7 0 1 1 14.962 8.73A3 3 0 0 0 13 8A5 5 0 1 0 10.353 12.412A3 3 0 0 0 11.921 13.799Z', facet: null, point: [13, 11, 2] };
+const BM20 = { box: 20, lens: 'M13.883 15.824A7 7 0 1 1 17 10.036A3.5 3.5 0 0 0 13.883 15.824Z', ring: 'M14.679 16.489A8 8 0 1 1 17.993 10.334A3.5 3.5 0 0 0 16 10.036A6 6 0 1 0 13.333 14.989A3.5 3.5 0 0 0 14.679 16.489Z', facet: null, point: [16.5, 13.5, 2.5] };
+const BM24 = { box: 24, lens: 'M18.648 19.47A10 10 0 1 1 21.915 13.299A3.5 3.5 0 0 0 18.648 19.47Z', ring: 'M19.657 19.897A11 11 0 1 1 22.836 13.893A3.5 3.5 0 0 0 20.941 13.028A9 9 0 1 0 17.876 18.817A3.5 3.5 0 0 0 19.657 19.897Z', facet: 'M4.794 11.881A6.118 6.118 0 0 1 8.294 5.819A6.118 6.118 0 0 1 4.794 11.881Z', point: [20.5, 16.5, 2.5] };
+const BM32 = { box: 32, lens: 'M25.41 25.68A13.5 13.5 0 1 1 29.39 17.72A4.5 4.5 0 0 0 25.41 25.68Z', ring: 'M26.855 26.352A15 15 0 1 1 30.795 18.473A4.5 4.5 0 0 0 27.906 17.501A12 12 0 1 0 24.344 24.624A4.5 4.5 0 0 0 26.855 26.352Z', facet: 'M6.177 15.814A8.271 8.271 0 0 1 10.927 7.586A8.271 8.271 0 0 1 6.177 15.814Z', point: [28, 22, 3] };
+const BMM = { box: 24, lens: 'M18.713 19.412A10 10 0 1 1 21.775 14.108A3.1 3.1 0 0 0 18.713 19.412Z', ring: 'M19.63 19.924A11 11 0 1 1 22.677 14.646A3.1 3.1 0 0 0 20.797 13.903A9 9 0 1 0 18.046 18.667A3.1 3.1 0 0 0 19.63 19.924Z', facet: 'M4.284 12.164A8.896 8.896 0 0 1 8.284 5.236A8.896 8.896 0 0 1 4.284 12.164Z', point: [20.66, 17, 2.2] };
+const bmFrame = (s) => (s < 18 ? BM16 : s < 22 ? BM20 : s < 28 ? BM24 : s < 40 ? BM32 : BMM);
+
+export function BrandMark({ size = 30, className, tile = false }) {
+  const cls = 'bmark' + (className ? ' ' + className : '');
+  if (tile) {
+    return <img className={cls} src={size >= 28 ? markMaster : mark24} width={size} height={size} alt="" aria-hidden="true" draggable="false" />;
+  }
+  const f = bmFrame(size);
   return (
-    <img
-      className={'bmark' + (className ? ' ' + className : '')}
-      src={size >= 28 ? markMaster : mark24}
-      width={size}
-      height={size}
-      alt=""
-      aria-hidden="true"
-      draggable="false"
-    />
+    <svg className={cls} viewBox={`0 0 ${f.box} ${f.box}`} width={size} height={size} aria-hidden="true" focusable="false">
+      <path className="bm-lens" d={f.lens} />
+      <path className="bm-ring" d={f.ring} />
+      {f.facet ? <path className="bm-ring" d={f.facet} /> : null}
+      <circle className="bm-point" cx={f.point[0]} cy={f.point[1]} r={f.point[2]} />
+    </svg>
   );
 }
 
-// Outlined Inter 620 wordmark (−0.018 em tracking baked in), font units, 2048 upm.
-// "Burn" is ink (.wm-i → --text), "glass" is the accent (.wm-g → --accent), so
-// it follows the theme. `cap` is the cap height in px; the lockup sets it to
-// 26/64 of the mark (30 px mark → 12.19 px). The box runs from the cap line to
-// the g's descender; `centered` adds equal room above so the cap band sits on
-// the box's vertical centre (a one-line lockup, e.g. #mini).
-const WM_BURN = 'M147 0V-1490H721Q883-1490 990-1439Q1097-1389 1151-1302Q1204-1215 1204-1104Q1204-1014 1169-949Q1134-884 1075-844Q1016-804 943-786V-771Q1023-768 1096-723Q1169-679 1216-599Q1262-519 1262-407Q1262-291 1206-199Q1150-107 1037-53Q924 0 754 0ZM421-229H708Q853-229 918-285Q983-341 983-429Q983-495 950-547Q918-600 858-630Q799-661 717-661H421ZM421-857H685Q755-857 810-882Q865-908 897-955Q929-1002 929-1067Q929-1152 869-1207Q809-1263 691-1263H421ZM1833 14Q1718 14 1632-35Q1545-85 1498-179Q1450-274 1450-407V-1118H1718V-450Q1718-339 1776-276Q1833-213 1934-213Q2002-213 2055-243Q2107-272 2138-329Q2168-385 2168-465V-1118H2436V0H2182L2179-277H2198Q2152-132 2060-59Q1969 14 1833 14ZM2671 0V-1118H2931V-929H2943Q2973-1028 3048-1081Q3122-1133 3218-1133Q3240-1133 3267-1131Q3294-1129 3313-1125V-880Q3296-886 3260-890Q3223-894 3189-894Q3117-894 3060-864Q3003-833 2971-779Q2939-725 2939-653V0ZM3738-653V0H3470V-1118H3724L3728-841H3708Q3754-985 3845-1058Q3936-1132 4073-1132Q4189-1132 4275-1083Q4361-1033 4408-939Q4456-845 4456-711V0H4188V-668Q4188-779 4131-842Q4073-905 3973-905Q3905-905 3852-875Q3799-846 3768-790Q3738-734 3738-653Z';
-const WM_GLASS = 'M5176 442Q5041 442 4941 408Q4841 373 4777 314Q4713 255 4686 180L4914 103Q4930 134 4961 166Q4992 198 5044 219Q5096 240 5176 240Q5295 240 5367 185Q5438 129 5438 11V-200H5416Q5396-158 5359-116Q5322-74 5260-45Q5198-16 5102-16Q4974-16 4870-77Q4766-137 4704-258Q4643-379 4643-562Q4643-747 4705-874Q4767-1001 4871-1066Q4976-1132 5104-1132Q5202-1132 5266-1099Q5330-1067 5368-1020Q5407-973 5427-932H5440V-1118H5703V1Q5703 150 5635 248Q5567 346 5448 394Q5329 442 5176 442ZM5179-226Q5263-226 5321-266Q5379-307 5409-382Q5439-458 5439-564Q5439-669 5409-747Q5379-825 5321-869Q5263-913 5179-913Q5093-913 5035-867Q4977-822 4947-743Q4917-665 4917-564Q4917-462 4947-386Q4977-310 5035-268Q5094-226 5179-226ZM6206-1490V0H5939V-1490ZM6754 23Q6648 23 6563-15Q6478-54 6429-129Q6380-204 6380-314Q6380-408 6415-470Q6450-532 6511-570Q6571-607 6648-626Q6724-645 6805-654Q6903-664 6963-673Q7024-681 7052-699Q7081-717 7081-754V-759Q7081-813 7059-850Q7037-888 6994-907Q6952-927 6889-927Q6826-927 6779-908Q6733-888 6703-857Q6673-826 6660-789L6412-837Q6444-936 6513-1001Q6582-1067 6678-1099Q6775-1132 6889-1132Q6970-1132 7051-1113Q7132-1094 7200-1050Q7267-1006 7308-932Q7349-858 7349-748V0H7093V-154H7082Q7057-106 7013-66Q6969-25 6905-1Q6841 23 6754 23ZM6824-174Q6903-174 6961-205Q7018-236 7050-288Q7082-340 7082-401V-531Q7069-521 7040-512Q7010-503 6973-496Q6937-490 6901-485Q6866-480 6841-476Q6783-469 6737-450Q6691-432 6665-400Q6639-368 6639-318Q6639-271 6663-239Q6687-207 6729-190Q6771-174 6824-174ZM8011 22Q7881 22 7781-15Q7681-52 7617-123Q7553-195 7534-296L7784-342Q7807-261 7865-221Q7923-181 8017-181Q8111-181 8166-218Q8221-255 8221-311Q8221-358 8184-389Q8147-420 8071-436L7880-477Q7721-511 7643-589Q7565-667 7565-791Q7565-895 7622-972Q7679-1048 7782-1090Q7884-1132 8019-1132Q8147-1132 8240-1096Q8332-1060 8389-995Q8447-930 8469-842L8230-796Q8211-854 8161-894Q8111-933 8023-933Q7942-933 7887-898Q7833-863 7833-807Q7833-760 7869-728Q7904-697 7988-679L8181-639Q8340-605 8418-530Q8495-455 8495-337Q8495-230 8434-149Q8372-68 8263-23Q8153 22 8011 22ZM9104 22Q8974 22 8874-15Q8774-52 8710-123Q8647-195 8627-296L8878-342Q8900-261 8958-221Q9016-181 9110-181Q9204-181 9259-218Q9314-255 9314-311Q9314-358 9277-389Q9241-420 9164-436L8974-477Q8814-511 8736-589Q8658-667 8658-791Q8658-895 8715-972Q8772-1048 8875-1090Q8977-1132 9112-1132Q9240-1132 9333-1096Q9425-1060 9483-995Q9540-930 9562-842L9323-796Q9304-854 9254-894Q9205-933 9116-933Q9035-933 8980-898Q8926-863 8926-807Q8926-760 8962-728Q8997-697 9082-679L9274-639Q9433-605 9511-530Q9589-455 9589-337Q9589-230 9527-149Q9465-68 9356-23Q9247 22 9104 22Z';
-const WM_W = 9672, WM_CAP = 1490, WM_DESC = 442;
+// Space Grotesk 600, font kerning on, tracking -0.01em baked in; font units (1000 upm), ink
+// from x = 0, baseline y = 0. ONE colour: the whole word is ink (.wm-i → --text); the
+// two-tone "Burn"/"glass" split is gone, so the .wm .wm-g rule in styles.css is unused.
+// `cap` keeps its job and its callers: it is the px height of the tallest letters above the
+// baseline — here the ascender of h / l (700 units; the i dot overshoots to 707). The box
+// runs from the ink top (707) to the g's descender (200). `centered` puts the x-height
+// midline (243 units up) on the box's vertical centre — where the lockup centres the mark —
+// for a one-line lockup (#mini); it adds 21 units below the descender.
+// Sizes at today's callers: topbar cap 10.5 → 73 × 13.6 px; mobile header 12.1875 → 85 × 15.8;
+// mini 9.75 centered → 68 × 12.9. Full logo lockup ratio (brand-final/wordmark.json):
+// cap = 0.64 × BrandMark size, CSS gap = 0.22 × BrandMark size, mark centre on the x-height midline.
+const WM_D = 'M0 0L0-494L113-494L113-425L130-425Q143-453 177-478Q211-503 280-503Q337-503 381-477Q425-451 449.5-405Q474-359 474-296L474 0L359 0L359-287Q359-347 329.5-376.5Q300-406 246-406Q185-406 150-365.5Q115-325 115-250L115 0ZM605 0L605-494L720-494L720 0ZM662-557Q631-557 608.5-577.5Q586-598 586-632Q586-666 608.5-686.5Q631-707 662-707Q695-707 716.5-686.5Q738-666 738-632Q738-598 716.5-577.5Q695-557 662-557ZM832-245L832-260Q832-338 863-393.5Q894-449 946-478.5Q998-508 1060-508Q1130-508 1166.5-483Q1203-458 1220-429L1237-429L1237-494L1349-494L1349 94Q1349 143 1321 171.5Q1293 200 1245 200L913 200L913 100L1206 100Q1235 100 1235 70L1235-73L1218-73Q1207-56 1188-38.5Q1169-21 1138-9Q1107 3 1060 3Q998 3 946-26.5Q894-56 863-111.5Q832-167 832-245ZM1092-98Q1154-98 1195-137.5Q1236-177 1236-248L1236-258Q1236-330 1195.5-369Q1155-408 1092-408Q1030-408 988.5-369Q947-330 947-258L947-248Q947-177 988.5-137.5Q1030-98 1092-98ZM1485 0L1485-700L1600-700L1600-429L1617-429Q1625-446 1643-463Q1661-480 1690.5-491Q1720-502 1765-502Q1822-502 1866-476.5Q1910-451 1934.5-405Q1959-359 1959-296L1959 0L1844 0L1844-287Q1844-347 1814.5-376.5Q1785-406 1731-406Q1670-406 1635-365.5Q1600-325 1600-250L1600 0ZM2264 0Q2216 0 2187.5-28.5Q2159-57 2159-106L2159-399L2030-399L2030-494L2159-494L2159-653L2274-653L2274-494L2416-494L2416-399L2274-399L2274-125Q2274-95 2302-95L2401-95L2401 0ZM2481-245L2481-260Q2481-338 2512-393.5Q2543-449 2595-478.5Q2647-508 2709-508Q2779-508 2815.5-483Q2852-458 2869-429L2886-429L2886-494L2998-494L2998 94Q2998 143 2970 171.5Q2942 200 2894 200L2562 200L2562 100L2855 100Q2884 100 2884 70L2884-73L2867-73Q2856-56 2837-38.5Q2818-21 2787-9Q2756 3 2709 3Q2647 3 2595-26.5Q2543-56 2512-111.5Q2481-167 2481-245ZM2741-98Q2803-98 2844-137.5Q2885-177 2885-248L2885-258Q2885-330 2844.5-369Q2804-408 2741-408Q2679-408 2637.5-369Q2596-330 2596-258L2596-248Q2596-177 2637.5-137.5Q2679-98 2741-98ZM3134 0L3134-700L3249-700L3249 0ZM3538 14Q3486 14 3444-4.5Q3402-23 3377.5-58Q3353-93 3353-144Q3353-194 3377.5-228Q3402-262 3445-279.5Q3488-297 3543-297L3686-297L3686-327Q3686-366 3662-390.5Q3638-415 3587-415Q3537-415 3511.5-391.5Q3486-368 3478-331L3372-366Q3384-405 3410.5-437Q3437-469 3481-488.5Q3525-508 3589-508Q3686-508 3741.5-459.5Q3797-411 3797-319L3797-125Q3797-95 3825-95L3867-95L3867 0L3786 0Q3750 0 3727-18Q3704-36 3704-67L3704-69L3687-69Q3681-55 3666-35Q3651-15 3620.5-0.5Q3590 14 3538 14ZM3557-80Q3614-80 3650-112.5Q3686-145 3686-200L3686-210L3550-210Q3513-210 3490-194Q3467-178 3467-147Q3467-117 3491-98.5Q3515-80 3557-80ZM4152 14Q4056 14 3994-28Q3932-70 3919-151L4025-178Q4032-140 4050-118Q4068-96 4094.5-87Q4121-78 4152-78Q4199-78 4222.5-95Q4246-112 4246-138Q4246-165 4223.5-178Q4201-191 4155-200L4124-205Q4073-215 4031-232.5Q3989-250 3963.5-280.5Q3938-311 3938-358Q3938-430 3991.5-469Q4045-508 4132-508Q4215-508 4269-471Q4323-434 4339-372L4233-340Q4225-382 4198-399.5Q4171-417 4132-417Q4092-417 4070.5-403Q4049-389 4049-363Q4049-337 4071-324Q4093-311 4130-305L4161-299Q4216-289 4260.5-273Q4305-257 4331-227Q4357-197 4357-146Q4357-69 4301.5-27.5Q4246 14 4152 14ZM4667 14Q4571 14 4509-28Q4447-70 4434-151L4540-178Q4547-140 4565-118Q4583-96 4609.5-87Q4636-78 4667-78Q4714-78 4737.5-95Q4761-112 4761-138Q4761-165 4738.5-178Q4716-191 4670-200L4639-205Q4588-215 4546-232.5Q4504-250 4478.5-280.5Q4453-311 4453-358Q4453-430 4506.5-469Q4560-508 4647-508Q4730-508 4784-471Q4838-434 4854-372L4748-340Q4740-382 4713-399.5Q4686-417 4647-417Q4607-417 4585.5-403Q4564-389 4564-363Q4564-337 4586-324Q4608-311 4645-305L4676-299Q4731-289 4775.5-273Q4820-257 4846-227Q4872-197 4872-146Q4872-69 4816.5-27.5Q4761 14 4667 14Z';
+const WM_W = 4872, WM_TOP = 707, WM_ASC = 700, WM_DESC = 200, WM_XMID = 243;
 
 export function Wordmark({ cap = 12.1875, centered = false, label = BRAND, className }) {
-  const top = centered ? -(WM_CAP + WM_DESC) : -WM_CAP;
-  const vh = WM_DESC - top;
-  const k = cap / WM_CAP;
+  const half = Math.max(WM_TOP - WM_XMID, WM_DESC + WM_XMID);
+  const top = -WM_TOP;
+  const bottom = centered ? half - WM_XMID : WM_DESC;
+  const vh = bottom - top;
+  const k = cap / WM_ASC;
   return (
     <svg
       className={'wm' + (className ? ' ' + className : '')}
@@ -148,8 +179,7 @@ export function Wordmark({ cap = 12.1875, centered = false, label = BRAND, class
       role="img"
       aria-label={label}
     >
-      <path className="wm-i" d={WM_BURN} />
-      <path className="wm-g" d={WM_GLASS} />
+      <path className="wm-i" d={WM_D} />
     </svg>
   );
 }

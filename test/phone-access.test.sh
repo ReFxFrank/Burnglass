@@ -96,7 +96,7 @@ echo '{}' > "$PH/config.json"
 WINENV=(); [ "$IS_WIN" = 1 ] && WINENV=(APPDATA="$TMP/noappdata")
 # Inherited BURNGLASS_* overrides win over the PULSE_* spellings (envv), so
 # every one is dropped; every agent folder points at an empty one.
-UNSET=(); for v in $(compgen -e | grep '^BURNGLASS_'); do UNSET+=(-u "$v"); done
+UNSET=(); for v in $(compgen -e | grep -E '^(BURNGLASS|NIGHTGLASS)_'); do UNSET+=(-u "$v"); done
 AGENTS=(CODEX_DIR="$TMP/nocodex" GEMINI_DIR="$TMP/noagents" ANTIGRAVITY_DIR="$TMP/noagents"
   CONTINUE_DIR="$TMP/noagents" CLINE_DIR="$TMP/noagents" ROO_DIR="$TMP/noagents")
 PPENV=(PULSE_PHONE_PORT=$PPORT)
@@ -183,6 +183,13 @@ ok "$(! grep -q "$CODE" "$TMP/e.hdr" && echo 1)" "E: the cookie is not the code 
 code=$(curl -s -o "$TMP/e1.json" -w '%{http_code}' -b "$TMP/jar" "$P/api/summary")
 ok "$([ "$code" = 200 ] && jv "$TMP/e1.json" 's.access.mode === "phone" && s.access.readOnly === true && s.totals && s.totals.cost > 0 ? 1 : 0')" "E: a paired phone reads the dashboard, marked read-only"
 ok "$(! grep -q "$CODE" "$TMP/e1.json" && echo 1)" "E: ...without the code in it"
+# Nightglass: the rename notice is for the PC's own dashboard only; the pair page / POST accepts X-Nightglass.
+curl -s "$M/api/summary" > "$TMP/e1-pc.json"
+ok "$(jv "$TMP/e1-pc.json" 's.rename && s.rename.from === "Burnglass" ? 1 : 0')" "E: the PC summary carries the rename notice (the home already held config.json)"
+ok "$(jv "$TMP/e1.json" 's.rename === null && s.brand === "Nightglass" ? 1 : 0')" "E: ...a paired phone's summary has rename null (brand Nightglass)"
+code=$(curl -s -o /dev/null -w '%{http_code}' -c "$TMP/jar-ng" -X POST -H 'Content-Type: application/json' -H 'X-Nightglass: 1' --data-binary "{\"code\":\"$CODE\"}" "$P/pair")
+ok "$([ "$code" = 204 ] && echo 1)" "E: /pair accepts X-Nightglass as the request header (got $code)"
+ok "$(grep -q 'burnglass_phone' "$TMP/jar-ng" && echo 1)" "E: ...and the cookie keeps its frozen name burnglass_phone"
 code=$(curl -s -o /dev/null -w '%{http_code}' -b "$TMP/jar" "$P/")
 ok "$([ "$code" = 200 ] && echo 1)" "E: a paired GET / serves the app (got $code)"
 code=$(curl -s -o /dev/null -w '%{http_code}' -b "$TMP/jar" "$P/api/export?format=csv&data=daily")

@@ -1,5 +1,89 @@
 # Changelog
 
+## v3.0.0-rc.1 — Nightglass (release candidate)
+
+Burnglass is now **Nightglass**, with a redesigned dashboard, the **Observatory**. This is a
+release candidate: it is published as a pre-release, so installed copies are not offered it.
+
+**The rename**
+
+- **New name, same everything else.** The product, the window title, the installer, the
+  shortcuts, the tray tooltip, the status line, `--summary`, the pairing page and the
+  Discord presence button (*Get Nightglass*) all say Nightglass. The wordmark is lowercase
+  *nightglass*, the new mark replaces the Burnglass one (app icon, favicon, tray icons,
+  Strip popover footer, README lockups), and the sub-line reads *Every agent, under one
+  glass*. The repository is `ReFxFrank/Nightglass`; the owner renames it before the release
+  is built, and GitHub keeps redirecting the old name.
+- **What did not change.** The data folder is still **`~/.burnglass`** (no copy, no
+  migration, `burnglass.log` and every file name in it unchanged), so your settings,
+  budget, plan cost, history, Meshy cache, Claude accounts, Discord timer and **paired
+  phones** are exactly where they were. Port 4747, every CLI flag, every `/api` route and
+  response shape, the `X-Pulse: 1` header (`X-Burnglass` and `X-Nightglass` are accepted
+  too), the Windows start-with-sign-in entry (value name `Pulse`), the installer's upgrade
+  identity and task names, the `pulse-*` browser preferences and the Discord application
+  and its `pulse` idle art key stay as they were. A one-time notice on the dashboard says
+  so (14 days at most, dismissible; a fresh install shows nothing), recorded by a
+  `renamed-to-nightglass.json` marker in the data folder and an additive `rename` field in
+  the payload.
+- **One-click updates keep working from every old name.** A copy running as
+  `burnglass.exe`, `burnglass-linux`, `burnglass-macos`, `pulse.exe`… updates in place and
+  keeps its file name and path, so hooks, status lines, shortcuts and start with Windows
+  need nothing. The updater looks for its own file name first, then `nightglass-*`, then
+  `burnglass-*`, then `pulse-*`, and refreshes the `nightglass.exe` / `burnglass.exe` /
+  `pulse.exe` twins and the strip under its own name that already exist in the folder.
+- **New file names, 14 release assets.** `nightglass.exe`, `nightglass-linux`,
+  `nightglass-macos`, `nightglass-strip.exe` and `NightglassSetup.exe`, each with
+  byte-identical `burnglass-*` / `BurnglassSetup.exe` and `pulse-*` aliases, so old
+  download links, Burnglass 2.x updaters and Pulse 1.x updaters all keep working. The
+  workflow compares every alias with its twin before publishing and after.
+- **Environment variables.** `NIGHTGLASS_*` is the documented spelling; `BURNGLASS_*` and
+  `PULSE_*` stay permanent aliases (`NIGHTGLASS_` wins, then `BURNGLASS_`, then `PULSE_`; an
+  empty value never hides a real one). `install.sh` reads the same three.
+- **Windows install.** `NightglassSetup.exe` (also published as `BurnglassSetup.exe` for old links) over a Burnglass or Pulse install converges on
+  that folder (a new install goes to `Programs\Nightglass`), installs `nightglass.exe`,
+  re-points the sign-in entry, and replaces the old shortcuts and Add/Remove Programs
+  entry with Nightglass ones, only where they point into its own folder. `--install` /
+  `--uninstall` follow the same rules. Because Windows Firewall keys on the program file,
+  phone access may ask once more after an installer upgrade (a one-click update does not).
+  Nightglass Strip keeps its popover storage, so it does not start over.
+- **VPS and launchers.** New `nightglass.sh` / `nightglass.cmd`; `burnglass.*` and
+  `pulse.*` remain as shims. `install.sh` reuses an existing `~/burnglass` or `~/pulse`
+  checkout and its `burnglass.service` / `pulse.service` unit; only new installs get
+  `~/nightglass` and `nightglass.service`.
+- **Release slug guard.** `server.js` hard-codes the repository slug (update check, reach
+  counters, strip refresh, Discord art links), and the new slug only resolves once the
+  GitHub repository is renamed. The release workflow now runs
+  `build/check-release-slug.mjs` before building anything and stops if the slug in `server.js` isn't the
+  repository being built, so a release can't ship copies whose update check 404s.
+- **Small things.** Exports download as `nightglass-…csv` / `nightglass-export-….json`;
+  `/api/health` adds `brand`; the console log tag is `[nightglass]` (the tray still
+  recognises older `[burnglass]` / `[pulse]` lines); the docs gain
+  [Upgrading from Burnglass](docs/upgrading-from-burnglass.md).
+
+**The Observatory redesign**
+
+- **A new frame.** A slim **icon rail** (section icons with tooltips, the alert count on
+  Limits & budget, Mini view, Stop and the signed-in account) replaces the wide left rail.
+  The **period** (7D…180D plus a Month menu) and the **sources** (one toggle chip each,
+  with its spend; double-click or *only* keeps one) moved into a **controls bar** at the
+  top of the page. Below 1024 px the compact header and bottom sheets are unchanged.
+- **A Live panel.** Whether an agent is working, thinking or waiting on you (model,
+  effort, subagents, sessions), the current 5-hour block with its countdown, alerts, the
+  account limits and the newest sessions now sit in one panel on the right at 1280 px and
+  wider, and inline under the headline tiles on narrower windows.
+- **Reworked sections**, in page order: Overview (headline spend tiles), Live, Spend, Limits
+  & budget, Breakdown, Activity, Meshy, System. **Spend** gets a **Daily / Cumulative**
+  chart (the running total against your budget), a by-source **donut** beside the table and
+  an **Economics** panel (cache savings, fast mode, daily pattern). Limits use new gauge
+  (**Arc**) and figure (**Stat**) primitives.
+- **Segmented meters** (a 20-segment bar with threshold ticks and the hatched projection at
+  reset) on the dashboard, the Mini view and the Strip popover.
+- **New look and type.** A graphite-and-violet palette for dark and light themes with six
+  source colours, Inter for text, Space Grotesk for display figures and JetBrains Mono for
+  numbers (all bundled, nothing fetched). Still no content cap up to 4K, no
+  `backdrop-filter`, nothing that animates forever.
+- **Strip and tray** follow the new palette, mark and wordmark.
+
 ## v2.7.5 — Claude meters stop retrying a stale login
 
 - **No more 401 loop.** When the saved Claude login was expired (typical if you mostly use

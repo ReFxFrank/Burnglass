@@ -11,8 +11,8 @@ dist-installer/
 build/sea-prep.blob
 build/sea-config.json
 
-# Burnglass Strip (strip/) — C# build outputs. Only the SOURCE is committed; the
-# exe is built by CI and shipped as a release asset (dist-strip/burnglass-strip.exe
+# Nightglass Strip (strip/) — C# build outputs. Only the SOURCE is committed; the
+# exe is built by CI and shipped as a release asset (dist-strip/nightglass-strip.exe
 # alone is ~105 MB, so this must never reach git history).
 strip/bin/
 strip/obj/

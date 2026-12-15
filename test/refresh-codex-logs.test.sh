@@ -37,7 +37,7 @@ done
 
 # ---- containment: every path the server or a parser could touch is in $WORK --
 IS_WIN=0; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) IS_WIN=1 ;; esac
-for v in $(compgen -e); do case $v in BURNGLASS_*) unset "$v" ;; esac; done
+for v in $(compgen -e); do case $v in BURNGLASS_*|NIGHTGLASS_*) unset "$v" ;; esac; done
 unset PULSE_HISTORY_DIR PULSE_MODES_FILE CODEX_HOME CLAUDE_CONFIG_DIR GEMINI_CLI_HOME CONTINUE_GLOBAL_DIR 2>/dev/null
 FAKEHOME=$WORK/userhome
 mkdir -p "$FAKEHOME/AppData/Roaming" "$FAKEHOME/AppData/Local" "$FAKEHOME/tmp"

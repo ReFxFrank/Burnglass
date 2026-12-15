@@ -3,7 +3,7 @@
 // OWNER: the Activity section engineer. Styles: ./Activity.css, scoped .sec-activity.
 //
 // PROPS (SectionProps — built in App.jsx):
-//   id          'activity' — root <Section id={id} title="Activity">
+//   id          'activity' — root <Section id={id} title="Activity" meta="Weekday × hour">
 //   data        payload; reads heatmap{grid[7][24]{cost,tokens,messages},maxCost,maxMessages}
 //               (LIVE logs only; Sun-first rows; hide the panel when maxCost ≤ 0),
 //               recentSessions[≤20]{sessionId,title,source,models[],speeds[],efforts[],
@@ -14,6 +14,9 @@
 //   srcFilter   carried by the sessions CSV link (lib.exportHref)
 //   (thresholds, notify, gfx, theme, onStopped, onPeriod: unused)
 //
+// LOOK (Observatory): head stats PEAK HOUR / BUSIEST HOUR / BUSIEST DAY + the
+// Less→More ramp over the grid; hour labels on top under the hour-total bars;
+// --q1…--q7 cells, the current local hour outlined (and named in its label).
 // HEATMAP: one tooltip for the whole grid (not 168 Tip instances). Mouse =
 // hover, touch/pen = tap to pin (tap again or outside to close), keyboard =
 // the grid is ONE tab stop (role="grid" + aria-activedescendant): focus lands
@@ -24,7 +27,7 @@
 // =============================================================================
 import { useEffect, useLayoutEffect, useRef, useState, useId } from 'react';
 import { createPortal } from 'react-dom';
-import { Section, Panel, Btn, Seg, Swatch, Est, EffortLabel, FastChip, Tip, Empty, useClamp, placeFloating, cx } from '../ui.jsx';
+import { Section, Panel, Stat, Btn, Seg, Swatch, Est, EffortLabel, FastChip, Tip, Empty, useClamp, placeFloating, cx } from '../ui.jsx';
 import { ModelLogo } from '../logos.jsx';
 import {
   money, moneyAxis, tokens, num, ago, srcLabel, prettyModel, exportHref, effortLabel,
@@ -35,6 +38,7 @@ import './Activity.css';
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const hourLab = (h) => (h === 0 ? '12a' : h < 12 ? h + 'a' : h === 12 ? '12p' : (h - 12) + 'p');
 const hourRange = (h) => hourLab(h) + '–' + hourLab((h + 1) % 24);
+const hourLong = (h) => (h % 12 === 0 ? 12 : h % 12) + (h < 12 ? ' AM' : ' PM');
 // 7-step sequential ramp: sqrt keeps the long tail of small hours visible.
 const binOf = (v, max) => (v > 0 && max > 0 ? 1 + Math.min(6, Math.floor(Math.sqrt(v / max) * 7)) : 0);
 const METRICS = [
@@ -62,6 +66,12 @@ function Heatmap({ hm, metric }) {
   }));
   if (!(max > 0)) max = busiest ? val(grid[busiest.d][busiest.h]) : 0;
   const colMax = Math.max(...colTot, 0);
+  const argMax = (arr) => arr.reduce((bi, v, i) => (v > 0 && (bi < 0 || v > arr[bi]) ? i : bi), -1);
+  const topHour = argMax(colTot);
+  const topDay = argMax(rowTot);
+  // the hour you are in right now (local) is outlined; each payload refresh re-renders it
+  const nowD = new Date();
+  const now = { d: nowD.getDay(), h: nowD.getHours() };
 
   const [active, setActive] = useState(null); // { d, h, mode: 'hover' | 'pin' | 'key' }
   const gridRef = useRef(null);
@@ -97,7 +107,8 @@ function Heatmap({ hm, metric }) {
   const cellAt = (d, h) => (grid[d] && grid[d][h]) || { cost: 0, tokens: 0, messages: 0 };
   const cellText = (d, h) => {
     const c = cellAt(d, h);
-    return `${DAY_NAMES[d]} ${hourRange(h)}: ${money(c.cost)}, ${tokens(c.tokens)} tokens, ${num(c.messages)} msgs`;
+    return `${DAY_NAMES[d]} ${hourRange(h)}: ${money(c.cost)}, ${tokens(c.tokens)} tokens, ${num(c.messages)} msgs`
+      + (d === now.d && h === now.h ? ' (current hour)' : '');
   };
 
   function onKeyDown(e) {
@@ -123,8 +134,41 @@ function Heatmap({ hm, metric }) {
   const activeId = active ? `${uid}-c${active.d}-${active.h}` : undefined;
   const bc = busiest ? cellAt(busiest.d, busiest.h) : null;
 
+  // two facts per stat; on a phone they stack instead of wrapping mid-phrase
+  const pair = (a, b) => <><span>{a}</span><span className="hm-dot"> · </span><span>{b}</span></>;
   return (
     <>
+      <div className="hm-stats">
+        <Stat
+          label="Peak hour"
+          size="row"
+          value={busiest ? `${WEEKDAYS[busiest.d]} ${hourLong(busiest.h)}` : '—'}
+          title={busiest ? `Busiest: ${DAY_NAMES[busiest.d]} ${hourRange(busiest.h)}` : undefined}
+          sub={bc ? (isMsgs ? pair(num(bc.messages) + ' msgs', money(bc.cost)) : pair(money(bc.cost), num(bc.messages) + ' msgs')) : 'No activity yet'}
+        />
+        <Stat
+          label="Busiest hour"
+          size="row"
+          value={topHour >= 0 ? hourLong(topHour) : '—'}
+          title={topHour >= 0 ? `${hourRange(topHour)}, every weekday added up` : undefined}
+          sub={topHour >= 0 ? pair(fmtFull(colTot[topHour]), 'all days') : null}
+        />
+        <Stat
+          label="Busiest day"
+          size="row"
+          value={topDay >= 0 ? WEEKDAYS[topDay] : '—'}
+          title={topDay >= 0 ? DAY_NAMES[topDay] : undefined}
+          sub={topDay >= 0 ? pair(fmtFull(rowTot[topDay]), 'all hours') : null}
+        />
+        <div className="stat hm-legend" aria-hidden="true">
+          <span className="mlabel">Less · More</span>
+          <span className="hm-ramp">
+            {[1, 2, 3, 4, 5, 6, 7].map((i) => <i key={i} style={{ background: `var(--q${i})` }} />)}
+          </span>
+          <span className="stat-sub">peak {fmtFull(max)}/h · <i className="hm-nowkey" /> now</span>
+        </div>
+      </div>
+
       <div
         ref={gridRef}
         className="hm"
@@ -158,6 +202,14 @@ function Heatmap({ hm, metric }) {
         </div>
         <span className="hm-t hm-tot" aria-hidden="true">total</span>
 
+        <span aria-hidden="true" />
+        <div className="hm-x" aria-hidden="true">
+          {Array.from({ length: 24 }, (_, h) => (
+            <span key={h} className={cx(h % 6 === 3 && 'alt', active && active.h === h && 'on')}>{h % 3 === 0 ? hourLab(h) : ''}</span>
+          ))}
+        </div>
+        <span className="hm-sp" aria-hidden="true" />
+
         {grid.map((row, d) => (
           <HmRow
             key={d}
@@ -167,6 +219,7 @@ function Heatmap({ hm, metric }) {
             max={max}
             val={val}
             busiest={busiest}
+            now={now}
             active={active}
             total={fmtShort(rowTot[d])}
             cells={cells}
@@ -178,28 +231,6 @@ function Heatmap({ hm, metric }) {
             }}
           />
         ))}
-
-        <span aria-hidden="true" />
-        <div className="hm-x" aria-hidden="true">
-          {Array.from({ length: 24 }, (_, h) => (
-            <span key={h} className={cx(h % 6 === 3 && 'alt', active && active.h === h && 'on')}>{h % 3 === 0 ? hourLab(h) : ''}</span>
-          ))}
-        </div>
-        <span aria-hidden="true" />
-      </div>
-
-      <div className="hm-foot">
-        <div className="hm-legend" aria-hidden="true">
-          Less
-          {[1, 2, 3, 4, 5, 6, 7].map((i) => <i key={i} style={{ background: `var(--q${i})` }} />)}
-          More · peak {fmtFull(max)}/h
-        </div>
-        {bc ? (
-          <div className="hint">
-            Busiest: <b>{WEEKDAYS[busiest.d]} {hourRange(busiest.h)}</b>
-            {' · '}{isMsgs ? `${num(bc.messages)} msgs · ${money(bc.cost)}` : `${money(bc.cost)} · ${num(bc.messages)} msgs`}
-          </div>
-        ) : null}
       </div>
 
       {active && act ? createPortal(
@@ -217,7 +248,7 @@ function Heatmap({ hm, metric }) {
   );
 }
 
-function HmRow({ d, row, uid, max, val, busiest, active, total, cells, cellText, onHover, onTap }) {
+function HmRow({ d, row, uid, max, val, busiest, now, active, total, cells, cellText, onHover, onTap }) {
   return (
     <>
       <span className={cx('hm-d', active && active.d === d && 'on')} aria-hidden="true">{WEEKDAYS[d]}</span>
@@ -234,7 +265,7 @@ function HmRow({ d, row, uid, max, val, busiest, active, total, cells, cellText,
               role="gridcell"
               aria-label={cellText(d, h)}
               aria-selected={isActive || undefined}
-              className={cx(busiest && busiest.d === d && busiest.h === h && 'hl', isActive && 'on')}
+              className={cx(busiest && busiest.d === d && busiest.h === h && 'hl', now.d === d && now.h === h && 'now', isActive && 'on')}
               style={b ? { background: `var(--q${b})` } : undefined}
               onPointerEnter={(e) => { if (e.pointerType === 'mouse') onHover(h); }}
               onClick={() => onTap(h)}
@@ -344,7 +375,7 @@ function SessionsTable({ sessions, meta, estimated, colorMap }) {
   return (
     <>
       <div className="act-cq">
-        <div className="tbl tbl-sess" role="table" aria-label="Recent sessions">
+        <div className="tbl bleed tbl-sess" role="table" aria-label="Recent sessions">
           <div className="tr th" role="row">
             <span role="columnheader">Session</span>
             <span role="columnheader">Source</span>
@@ -404,12 +435,13 @@ export default function Activity({ id, data, period, srcFilter, colorMap }) {
   let hmTotal = 0, hmMsgs = 0;
   if (showHm) hm.grid.forEach((r) => (r || []).forEach((c) => { hmTotal += (c && c.cost) || 0; hmMsgs += (c && c.messages) || 0; }));
   return (
-    <Section id={id} title="Activity">
+    <Section id={id} title="Activity" meta="Weekday × hour">
       {showHm && (
         <Panel
           span={12}
           className="act-hm"
           title="When you work"
+          desc="Spend or messages by weekday and hour, local time."
           ctx={`live logs · local time · ${metric === 'messages' ? num(hmMsgs) + ' msgs' : money(hmTotal)}`}
           info="Spend (or messages) by local weekday and hour, across the sessions still in your logs — archived days keep no hourly detail. Darker = more in that hour; bars on top and the right column are the hour and weekday totals. Hover or tap a cell for the details."
           actions={<Seg options={METRICS} value={metric} onChange={setMetric} label="Heatmap metric" />}
@@ -421,7 +453,8 @@ export default function Activity({ id, data, period, srcFilter, colorMap }) {
         span={12}
         className="act-sess"
         title="Recent sessions"
-        ctx={`latest ${sessions.length} across all periods · title = project · first prompt · session id`}
+        desc={sessions.length ? `The latest ${sessions.length} across all periods. Title = project · first prompt · session id.` : undefined}
+        ctx={`${sessions.length} ${sessions.length === 1 ? 'session' : 'sessions'}`}
         actions={(
           <Btn size="sm" icon="download" href={exportHref({ format: 'csv', data: 'sessions' }, period && period.key, srcFilter)} download="" title="Download the recent sessions as CSV">
             CSV

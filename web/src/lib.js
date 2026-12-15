@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { addDismissed, isDismissed } from './notices.js';
+import { effortLabel as effortName } from './effort.js';
 
 // =============================================================================
 // lib.js — shared, framework-light helpers for the dashboard (formatters,
@@ -8,24 +9,27 @@ import { addDismissed, isDismissed } from './notices.js';
 // =============================================================================
 
 // ---- brand -------------------------------------------------------------------
-// The ONE place the product name lives (Burnglass was called Pulse up to
-// v1.34): every visible product name in the UI reads this constant, never a
-// string literal. The server also reports it as payload.brand.
-export const BRAND = 'Burnglass';
-// The pre-2.0 name — ONLY for copy about the rename itself (the one-time
-// "settings were copied" notice). Everything else says BRAND.
-export const FORMER_BRAND = 'Pulse';
+// The ONE place the product name lives (Nightglass was Burnglass in 2.0–2.7
+// and Pulse up to v1.34): every visible product name in the UI reads this
+// constant, never a string literal. The server also reports it as payload.brand.
+export const BRAND = 'Nightglass';
+// The previous name — ONLY for copy about the rename itself (the one-time
+// "Burnglass is now Nightglass" notice, the data-folder tip). Everything else
+// says BRAND. FORMER_BRANDS lists every earlier name, newest first.
+export const FORMER_BRAND = 'Burnglass';
+export const FORMER_BRANDS = ['Burnglass', 'Pulse'];
 // The exe users double-click to start the server again (EXE_NAME, a DEFAULT
 // only), the running exe's own file name (exeName(data) — a self-updated v1
-// install is still pulse.exe) and the COMMAND that runs this server
-// (launchInfo(data).cmd: `node server.js` from source, `./burnglass-linux`
-// on Linux, `burnglass.exe` on Windows) live in the pure notices.js, so a
+// install is still pulse.exe or burnglass.exe) and the COMMAND that runs this server
+// (launchInfo(data).cmd: `node server.js` from source, `./nightglass-linux`
+// on Linux, `nightglass.exe` on Windows) live in the pure notices.js, so a
 // Node test can import them without React.
-export { EXE_NAME, exeName, launchInfo } from './notices.js';
+export { EXE_NAME, exeName, startFileNames, launchInfo } from './notices.js';
 // The Windows taskbar-strip companion's executable (System panel help copy).
-export const STRIP_EXE_NAME = 'burnglass-strip.exe';
+export const STRIP_EXE_NAME = 'nightglass-strip.exe';
 // A path inside the server's REAL home folder (payload.home: ~/.burnglass, a
-// pinned BURNGLASS_HOME/PULSE_HOME, or ~/.pulse while a failed move is retried).
+// pinned NIGHTGLASS_HOME/BURNGLASS_HOME/PULSE_HOME, or ~/.pulse while a failed move
+// is retried). The folder keeps its Burnglass-era name on purpose.
 // Never hard-code ~/.pulse or ~/.burnglass in copy — use this. Joins with the
 // home's own separator so a Windows path stays a Windows path.
 export function homePath(data, sub) {
@@ -306,6 +310,54 @@ export function estSinceMap(data) {
 export function providerWord(p) {
   return p === 'codex' ? 'Codex' : p === 'antigravity' ? 'Antigravity' : 'Claude';
 }
+
+// ---- live status ---------------------------------------------------------------
+// What the agents are doing right now — ONE reading shared by the top bar's live
+// chip, the mobile header and the Live panel. Sources: payload.agentState (the
+// live-state registry / transcripts), payload.activeNow (newest main-conversation
+// entry), payload.latestTs; `error` = useSummary's error (the last poll failed).
+//   tone    'ok' | 'warn' (offline)
+//   state   'working' | 'thinking' | 'waiting' | 'idle' | 'active' | 'none' | 'offline'
+//           ('active' = recent usage without a live-state reading; 'none' = no usage yet)
+//   active  an agent is doing something now (working / thinking / waiting / active)
+//   word    the state as one short word for compact chips: "Working", "Waiting on you"…
+//   head    "Claude working" / "No live session" (the long form)
+//   parts   ["Opus 5.5", "Extra High", "3 sessions", …] (from activeNow)
+//   latest  "3m ago" (newest usage) or null; stale = that is over 3 h old
+export function liveStatus(data, error) {
+  if (error) {
+    return { tone: 'warn', state: 'offline', active: false, provider: null, word: 'Offline', head: 'Offline', parts: ['server unreachable, retrying'], latest: null, stale: false };
+  }
+  const st = data && data.agentState;
+  const an = data && data.activeNow;
+  const WORD = { working: 'Working', thinking: 'Thinking', waiting: 'Waiting on you', idle: 'Idle' };
+  let head, state, word, provider = null;
+  if (st) {
+    provider = st.provider || null;
+    state = WORD[st.state] ? st.state : 'active';
+    word = WORD[st.state] || 'Active';
+    head = providerWord(st.provider) + ' ' + (st.state === 'waiting' ? 'waiting on you' : st.state);
+  } else if (an) {
+    provider = an.provider || null;
+    state = 'active'; word = 'Active';
+    head = providerWord(an.provider) + ' active';
+  } else {
+    state = data && data.latestTs ? 'idle' : 'none';
+    word = 'Idle';
+    head = data && data.latestTs ? 'No live session' : 'No usage yet';
+  }
+  const parts = [];
+  if (an) {
+    if (an.model) parts.push(prettyModel(an.model));
+    if (an.ultracode) parts.push('Ultracode');
+    else if (an.effort) parts.push(effortName(an.effort));
+    if (an.sessions) parts.push(an.sessions + (an.sessions === 1 ? ' session' : ' sessions'));
+    if (an.subagents) parts.push(an.subagents + (an.subagents === 1 ? ' subagent' : ' subagents'));
+  }
+  const stale = !!(data && data.latestTs && data.generatedAt - data.latestTs > 3 * 3600 * 1000);
+  const active = state === 'working' || state === 'thinking' || state === 'waiting' || state === 'active';
+  return { tone: 'ok', state, active, provider, word, head, parts, latest: data && data.latestTs ? ago(data.latestTs) : null, stale };
+}
 // UI label for a source: custom label (payload.sourceMeta) → builtin → raw key.
 // Keys stay RAW everywhere that matters (filters, React keys, CSV, ?sources=).
 export function srcLabel(key, meta) {
@@ -467,7 +519,7 @@ export function useSummary(intervalMs = 10000, sources = null) {
   return state;
 }
 
-// POST to a Pulse mutation endpoint. The X-Pulse header is required by the
+// POST to a mutation endpoint. The X-Pulse header is required by the
 // server's cross-site guard (it forces a CORS preflight for foreign origins).
 // `body` (optional) is sent as JSON. Anything secret — the Meshy API key — MUST
 // travel this way and never as a query parameter: a URL ends up in the server
@@ -546,6 +598,13 @@ export function writePeriod(key) { if (key) lsSet(PERIOD_KEY, key); }
 const HOME_NOTICE_KEY = 'pulse-home-notice';
 export function homeNoticeDismissed(at) { return lsGet(HOME_NOTICE_KEY) === String(at); }
 export function dismissHomeNotice(at) { lsSet(HOME_NOTICE_KEY, String(at)); }
+
+// The one-time "Burnglass is now Nightglass" notice (payload.rename = {from, at}):
+// remembers the dismissed marker's timestamp. The key keeps the frozen `pulse-`
+// prefix like every other stored key.
+const RENAME_NOTICE_KEY = 'pulse-rename-notice';
+export function renameNoticeDismissed(at) { return lsGet(RENAME_NOTICE_KEY) === String(at); }
+export function dismissRenameNotice(at) { lsSet(RENAME_NOTICE_KEY, String(at)); }
 
 // Per-issue dismissals of page-level fix-it notices (a Claude Code status line /
 // effort hook running a file that no longer exists): JSON {signature: ms},
@@ -677,9 +736,12 @@ export function fireAlertNotifications(alerts) {
 }
 
 // Live media-query match: useMedia('(max-width: 760px)') → boolean.
-// Breakpoints (styles.css): 1360 layout reflow · 1024 rail → mobile header ·
-// 760 phone · 420 narrow phone.
-export const BP = { lg: '(max-width: 1360px)', md: '(max-width: 1024px)', sm: '(max-width: 760px)', xs: '(max-width: 420px)' };
+// Breakpoints (styles.css): ≥1280 the Live panel is a third column (BP.wide) ·
+// 1360 layout reflow · <1024 rail + top bar → mobile header (BP.md) · 760 phone ·
+// 420 narrow phone.
+export const BP = {
+  wide: '(min-width: 1280px)', lg: '(max-width: 1360px)', md: '(max-width: 1023.98px)', sm: '(max-width: 760px)', xs: '(max-width: 420px)',
+};
 export function useMedia(query) {
   const get = () => { try { return window.matchMedia(query).matches; } catch (_) { return false; } };
   const [match, setMatch] = useState(get);

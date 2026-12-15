@@ -33,7 +33,7 @@ trap cleanup EXIT
 
 # envv() reads BURNGLASS_<NAME> before PULSE_<NAME>: drop every inherited one,
 # plus the hooks that would point this run at another folder.
-for v in $(compgen -e); do case $v in BURNGLASS_*) unset "$v" ;; esac; done
+for v in $(compgen -e); do case $v in BURNGLASS_*|NIGHTGLASS_*) unset "$v" ;; esac; done
 unset PULSE_HISTORY_DIR PULSE_MODES_FILE CLAUDE_CONFIG_DIR CODEX_HOME GEMINI_CLI_HOME CONTINUE_GLOBAL_DIR
 
 IS_WIN=0

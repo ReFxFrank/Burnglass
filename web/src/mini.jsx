@@ -8,6 +8,8 @@ import { Icon, BrandMark, Wordmark } from './icons.jsx';
 import { FamilyMark } from './logos.jsx';
 import './mini.css';
 
+// Observatory look: mono caps card heads, display-font figures, the
+// segmented MeterBar, a gapped donut with a TOTAL readout.
 // Compact side overview (#mini) — stacked provider cards sized for a narrow
 // docked window, the 340 px popup or the tray's 380 px app window: official
 // Claude/Codex windows as "% used" meters (the SAME bar, threshold ticks,
@@ -35,7 +37,7 @@ function MiniRows({ buckets, thresholds, provider }) {
           <div className={cx('mini-row', b.stale && 'stale')} key={b.key}>
             <div className="top">
               <span className="mini-lbl">{label}</span>
-              <b className={cx('mini-pct', tone)}>{b.stale ? '—' : Math.round(pct) + '% used'}</b>
+              <b className={cx('mini-pct', tone)}>{b.stale ? '—' : <>{Math.round(pct)}%<small> used</small></>}</b>
             </div>
             <MeterBar
               pct={pct}
@@ -80,14 +82,15 @@ function MiniDonut({ slices, total, colorMap }) {
         const seg = (
           <circle key={s.name} cx="55" cy="55" r={R} fill="none"
             stroke={colorMap.get(s.name) || 'var(--accent)'} strokeWidth="12"
-            strokeDasharray={`${Math.max(0.5, frac * C - (slices.length > 1 ? 1.5 : 0))} ${C}`}
+            strokeDasharray={`${Math.max(0.5, frac * C - (slices.length > 1 ? 2 : 0))} ${C}`}
             strokeDashoffset={-acc * C}
             transform="rotate(-90 55 55)" strokeLinecap="butt" />
         );
         acc += frac;
         return seg;
       })}
-      <text x="55" y="55" textAnchor="middle" dominantBaseline="central" className="minidonutlbl">
+      <text x="55" y="45" textAnchor="middle" dominantBaseline="central" className="minidonutcap" aria-hidden="true">TOTAL</text>
+      <text x="55" y="61" textAnchor="middle" dominantBaseline="central" className="minidonutlbl">
         {total >= 10000 ? moneyAxis(total) : money(total)}
       </text>
     </svg>
@@ -201,7 +204,7 @@ export function MiniOverview({ data }) {
               {filtered ? data.sourceFilter.map((s) => srcLabel(s, data.sourceMeta)).join(' + ') : 'all sources'}
             </span>
           </div>
-          <Seg label="Spend window" className="block minitabs" options={TABS} value={tab} onChange={setTab} />
+          <Seg label="Spend window" className="block mono minitabs" options={TABS} value={tab} onChange={setTab} />
           <div className="minidonutrow">
             <MiniDonut slices={slices} total={tabData.cost} colorMap={colorMap} />
             <div className="minilegend">

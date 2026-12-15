@@ -303,7 +303,7 @@ export default function Meshy({ id, data, viewOnly: ro, phone }) {
                       <div className="tr" role="row" key={t}>
                         <span className="t" role="cell" title={t}>{meshyTypeLabel(t)}</span>
                         <span className="barcell" role="cell">
-                          <MBar value={v.credits || 0} max={maxType} color="var(--q5)" />
+                          <MBar value={v.credits || 0} max={maxType} color="var(--bar)" />
                           <span className="v">{credits(v.credits)}</span>
                         </span>
                         <span className="r muted" role="cell">{num(v.tasks || 0)} {plural(v.tasks || 0, 'task')}</span>

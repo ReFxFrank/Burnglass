@@ -1,24 +1,24 @@
 # Configuration
 
-Every setting Burnglass reads: the `config.json` keys, the command-line flags and the environment variables.
+Every setting Nightglass reads: the `config.json` keys, the command-line flags and the environment variables.
 
 [← Back to the README](../README.md) · [All docs](README.md)
 
 ---
 
-Everything is optional. Burnglass works with no configuration, and most settings have a
+Everything is optional. Nightglass works with no configuration, and most settings have a
 control in the dashboard (mostly in **System**), so you rarely need to edit anything by hand.
 
 ## The config file
 
-Settings live in `~/.burnglass/config.json` (in the folder `BURNGLASS_HOME` names, if you
+Settings live in `~/.burnglass/config.json` (in the folder `NIGHTGLASS_HOME` names, if you
 set it). On Windows that's `C:\Users\<you>\.burnglass\config.json`. The **System** section
 shows the data folder in use.
 
 - Changes made in the dashboard are saved to this file and apply at once.
 - If you edit the file by hand, most settings apply on the next refresh. Restarting
-  Burnglass (`burnglass --stop`, then start it again) always picks everything up.
-- Keep it valid JSON. If the file doesn't parse, Burnglass runs on its defaults, and the
+  Nightglass (`nightglass --stop`, then start it again) always picks everything up.
+- Keep it valid JSON. If the file doesn't parse, Nightglass runs on its defaults, and the
   next change you save from the dashboard rewrites the file with only that change.
 
 Example:
@@ -43,10 +43,10 @@ Example:
 | Key | Default | Effect |
 | --- | --- | --- |
 | `updateCheck` | on | `false` turns off the GitHub version check, the community download and star counters, and the strip refresh after a one-click update. Same as `--no-update-check`. |
-| `accountTracking` | on | `false` stops Burnglass from noticing which Claude account is signed in to Claude Code: no Claude accounts panel, no spend split by account. See [Limits](limits-and-budgets.md#two-or-more-claude-accounts). |
+| `accountTracking` | on | `false` stops Nightglass from noticing which Claude account is signed in to Claude Code: no Claude accounts panel, no spend split by account. See [Limits](limits-and-budgets.md#two-or-more-claude-accounts). |
 | `history` | on | `false` stops archiving past days to `~/.burnglass/history/`. See [How it works](how-it-works.md#history). |
 | `currency` | `USD` | The currency amounts are **shown** in, as an ISO code such as `"EUR"`, `"GBP"` or `"JPY"`. Costs are still computed in US dollars and converted for display. Set it in **System → Appearance → Currency**. See [Display currency](#display-currency). |
-| `currencyRate` | unset | A fixed rate for `currency`: how many units of it one US dollar buys (e.g. `0.92` for EUR). Set, it replaces the ECB's daily rate and Burnglass fetches nothing. Required for a currency the ECB doesn't publish. |
+| `currencyRate` | unset | A fixed rate for `currency`: how many units of it one US dollar buys (e.g. `0.92` for EUR). Set, it replaces the ECB's daily rate and Nightglass fetches nothing. Required for a currency the ECB doesn't publish. |
 
 ### Limits, alerts and budgets
 
@@ -80,7 +80,7 @@ See [Discord Rich Presence](discord.md).
 | Key | Default | Effect |
 | --- | --- | --- |
 | `discordPresence` | off | Publish your usage as a Discord activity. |
-| `discordClientId` | Burnglass's app | Present as your own Discord application instead. |
+| `discordClientId` | Nightglass's app | Present as your own Discord application instead. |
 | `discordRotateSecs` | `45` | Seconds per page (Today, Past 7 days, All-time), 15 to 300. |
 | `discordShowModel` | on | `false` hides the model · effort · sessions line. |
 | `discordShowState` | on | `false` turns off the images and hover text that follow Claude's live state. |
@@ -121,8 +121,8 @@ See the [Windows guide](windows.md).
 | Key | Default | Effect |
 | --- | --- | --- |
 | `tray` | off | The notification-area icon. Same as `--tray`. |
-| `strip` | off | Start Burnglass Strip with Burnglass. |
-| `stripPath` | unset | Full path of the strip exe, if you keep it somewhere Burnglass doesn't look. A path that doesn't exist is not replaced by a search. With `stripPath` set, Burnglass never updates the strip for you. |
+| `strip` | off | Start Nightglass Strip with Nightglass. |
+| `stripPath` | unset | Full path of the strip exe, if you keep it somewhere Nightglass doesn't look. A path that doesn't exist is not replaced by a search. With `stripPath` set, Nightglass never updates the strip for you. |
 
 Start with Windows is not a config key: it's a registry value, set with the **System**
 toggle, the installer or `--startup on`.
@@ -134,22 +134,22 @@ See [Privacy & security](privacy-security.md#phone-access).
 | Key | Default | Effect |
 | --- | --- | --- |
 | `phoneAccess` | off | The view-only listener for paired phones on your home network. Set it with the **System** toggle, which also creates the pairing code. Set by hand, `false` shuts phones out at once but keeps the code; `true` again re-opens the listener the next time the dashboard (or the tray, strip or status line) refreshes, or at the next start, and lets the same phones back in. Turning it on with the dashboard's switch after such an edit makes a new code instead. Not available while the data folder is the old `~/.pulse`. |
-| `phonePort` | main port + 1 | Port of that listener (4748 with the default port; the main port − 1 when the main port is 65535). A change made while the listener runs takes effect when you next turn phone access on, press **Pair a phone**, or restart Burnglass; until then the dashboard keeps showing the port in use. |
-| `phoneToken` | unset | The pairing code. Written by Burnglass; **New code** replaces it and turning phone access off deletes it. If `phoneAccess` is on without a valid code, Burnglass makes a new one. Treat it like a password. |
-| `phoneEditors` | unset | Phones allowed to change settings and install updates: an id, a hash of each phone's edit code and when it was made / scanned. Written by Burnglass; **Revoke editing**, **New code** and turning phone access off remove entries. |
+| `phonePort` | main port + 1 | Port of that listener (4748 with the default port; the main port − 1 when the main port is 65535). A change made while the listener runs takes effect when you next turn phone access on, press **Pair a phone**, or restart Nightglass; until then the dashboard keeps showing the port in use. |
+| `phoneToken` | unset | The pairing code. Written by Nightglass; **New code** replaces it and turning phone access off deletes it. If `phoneAccess` is on without a valid code, Nightglass makes a new one. Treat it like a password. |
+| `phoneEditors` | unset | Phones allowed to change settings and install updates: an id, a hash of each phone's edit code and when it was made / scanned. Written by Nightglass; **Revoke editing**, **New code** and turning phone access off remove entries. |
 
 ## Display currency
 
-Every cost Burnglass computes is at the providers' list prices in **US dollars**. Picking
+Every cost Nightglass computes is at the providers' list prices in **US dollars**. Picking
 another currency in **System → Appearance → Currency** converts what you *see* — the
 dashboard and mini view, the status line, `--summary`, Discord presence, the tray tooltip
-and Burnglass Strip:
+and Nightglass Strip:
 
 - **ECB daily rates (default for a listed currency).** The picker lists US dollars plus the
   29 currencies in the European Central Bank's daily reference rates. While one of them is
   in use, the server downloads the ECB's public rates file about twice a day and keeps the
   last good copy in `fx-rates.json`, so a restart or an offline day keeps working. Nothing
-  about you is sent. With US dollars selected, Burnglass never makes this request.
+  about you is sent. With US dollars selected, Nightglass never makes this request.
 - **A fixed rate.** Tick *Use a fixed rate* and type how many units one US dollar buys. No
   download happens. **Other currency** does the same for a currency the ECB doesn't publish.
 - **Budget and plan cost** are entered in the display currency and remembered in it: a
@@ -164,59 +164,64 @@ and Burnglass Strip:
 | Flag | Effect |
 | --- | --- |
 | `--port N` | Listen port (default `4747`, or `$PORT`). |
-| `--host H` | Bind address (default `127.0.0.1`, or `$HOST`). `0.0.0.0` exposes Burnglass on the network and prints a warning; prefer an SSH tunnel. |
+| `--host H` | Bind address (default `127.0.0.1`, or `$HOST`). `0.0.0.0` exposes Nightglass on the network and prints a warning; prefer an SSH tunnel. |
 | `--no-open` | Don't open the browser (packaged exe). |
 | `--no-daemon` | (Windows exe) Stay in the console window instead of running in the background. |
 | `--no-update-check` | Turn off the GitHub version check, the community counters and the post-update strip refresh. |
-| `--stop` | Stop the running Burnglass (or Pulse) instance and exit. |
+| `--stop` | Stop the running Nightglass (or Burnglass, or Pulse) instance and exit. |
 | `--summary` | Print today / 7-day / 30-day spend, limits and top models, then exit. |
 | `--statusline` | Run as a Claude Code status line (reads Claude Code's JSON on stdin). |
 | `--statusline-setup` | Print the `settings.json` snippet for the status line. |
 | `--effort-setup` | Print the optional effort-logging hook snippet. |
 | `--mode-hook` | Internal: the hook that `--effort-setup` sets up. |
 | `--tray` | (Windows) Show the notification-area icon. |
-| `--startup on\|off\|status` | (Windows) Start Burnglass silently when you sign in. |
+| `--startup on\|off\|status` | (Windows) Start Nightglass silently when you sign in. |
 | `--install` · `--uninstall` | (Windows exe) Per-user install with shortcuts and an Add/Remove Programs entry · undo it. See the [Windows guide](windows.md#install-from-the-portable-exe). |
-| `--install-shortcuts` | (Windows) Add **Burnglass** and **Burnglass - Stop** shortcuts to the Desktop. |
+| `--install-shortcuts` | (Windows) Add **Nightglass** and **Nightglass - Stop** shortcuts to the Desktop. |
 | `--inspect-schema` | Print the record keys observed in a sample of your Claude Code transcripts, then exit (a troubleshooting aid). |
 | `--version` · `--help` | Print the version or the help text. |
 
-Every flag from Pulse 1.x still works.
+Every flag from Burnglass 2.x and Pulse 1.x still works.
 
 ## Environment variables
 
-Every Burnglass variable has a `BURNGLASS_` name and an older `PULSE_` alias. When both
-are set, `BURNGLASS_` wins, and an empty `BURNGLASS_X=` doesn't hide a real `PULSE_X`.
+Every Nightglass variable has a `NIGHTGLASS_` name and two older aliases, `BURNGLASS_` and
+`PULSE_`, which keep working for good. When several are set, `NIGHTGLASS_` wins, then
+`BURNGLASS_`, then `PULSE_`; an empty value (`NIGHTGLASS_X=`) never hides a real one
+further down.
 
 | Variable | Effect |
 | --- | --- |
-| `BURNGLASS_HOME` | Where Burnglass keeps its own files (default `~/.burnglass`). Used exactly as given and never migrated from `~/.pulse`. Alias `PULSE_HOME`. |
-| `BURNGLASS_NO_UPDATE_CHECK=1` | Same as `--no-update-check`. |
+| `NIGHTGLASS_HOME` | Where Nightglass keeps its own files (default `~/.burnglass`). Used exactly as given and never migrated from `~/.pulse`. Aliases `BURNGLASS_HOME`, `PULSE_HOME`. |
+| `NIGHTGLASS_NO_UPDATE_CHECK=1` | Same as `--no-update-check`. |
 | `PORT` · `HOST` | Default port and bind address when `--port` / `--host` aren't given. |
 | `CLAUDE_DIR` · `CLAUDE_CONFIG_DIR` | Where Claude Code keeps its data (default `~/.claude`). |
 | `CODEX_DIR` · `CODEX_HOME` | Where Codex keeps its data (default `~/.codex`). |
 | `GEMINI_DIR` | Gemini CLI's data folder itself (default `~/.gemini`). Wins over `GEMINI_CLI_HOME`, and turns off the extra macOS-sandbox folder `~/.cache/.gemini`. |
-| `GEMINI_CLI_HOME` | Gemini CLI's own variable: the home folder it uses. Burnglass reads its data from `<GEMINI_CLI_HOME>/.gemini` (and `<GEMINI_CLI_HOME>/.cache/.gemini` for sandboxed sessions). It does not move Antigravity's folder. |
+| `GEMINI_CLI_HOME` | Gemini CLI's own variable: the home folder it uses. Nightglass reads its data from `<GEMINI_CLI_HOME>/.gemini` (and `<GEMINI_CLI_HOME>/.cache/.gemini` for sandboxed sessions). It does not move Antigravity's folder. |
 | `CONTINUE_DIR` · `CONTINUE_GLOBAL_DIR` | Continue's folder (default `~/.continue`). |
 | `CLINE_DIR` | Cline's extension folder, the `…/globalStorage/saoudrizwan.claude-dev` directory. |
 | `ROO_DIR` | Roo Code's extension folder. |
 | `ANTIGRAVITY_DIR` | Antigravity's data folder (default `~/.gemini/antigravity`, under `GEMINI_DIR` when set; `GEMINI_CLI_HOME` doesn't move it). |
 | `NO_COLOR` | Plain output for `--statusline` and `--summary`. |
 
-The VPS installer (`install.sh`) reads `BURNGLASS_PORT`, `BURNGLASS_HOST`,
-`BURNGLASS_DIR`, `BURNGLASS_BRANCH` and `BURNGLASS_REPO` (and their `PULSE_` names), plus
-`CLAUDE_DIR`.
+The VPS installer (`install.sh`) reads `NIGHTGLASS_PORT`, `NIGHTGLASS_HOST`,
+`NIGHTGLASS_DIR`, `NIGHTGLASS_BRANCH` and `NIGHTGLASS_REPO` (and their `BURNGLASS_` and
+`PULSE_` names), plus `CLAUDE_DIR`.
 
-Other `PULSE_*` / `BURNGLASS_*` variables in the source are test hooks for the automated
+Other `NIGHTGLASS_*` / `PULSE_*` variables in the source are test hooks for the automated
 suites; they are listed in `CLAUDE.md`.
 
 ## Files in `~/.burnglass`
+
+The folder keeps the name it had under Burnglass on purpose: renaming the product moves
+nothing.
 
 | File | What it holds |
 | --- | --- |
 | `config.json` | Your settings (above). |
 | `history/YYYY-MM.json` | Sealed daily totals, one file per month. |
-| `burnglass.log` | The server log, written when Burnglass runs in the background (the Windows exe) or restarts after an update; from a terminal it prints to the console instead. **System** shows the latest lines either way. |
+| `burnglass.log` | The server log (it keeps this name too), written when Nightglass runs in the background (the Windows exe) or restarts after an update; from a terminal it prints to the console instead. **System** shows the latest lines either way. |
 | `server.json` | The running server's port and pid, so `--statusline` and `--summary` can find it. |
 | `meters-cache.json` | The last good account-meter reading (percentages and reset times, never a token), tagged with the Claude account it belongs to, plus any active backoff and, after a rejected login, the rejected credentials file's change time and size (`expiredCreds`). Deleted when you turn meters off. |
 | `accounts.json` | The Claude accounts seen on this machine: opaque ids, display name, masked email, plan word (from Claude Code's account block, or `subscriptionType` in its credentials file), your labels and plan costs, which account Claude Desktop uses (your setting), when each was signed in, and each account's last good limits reading. Never a token. |
@@ -226,7 +231,8 @@ suites; they are listed in `CLAUDE.md`.
 | `modes.jsonl` | Effort levels logged by the optional hook. |
 | `discord-presence.json` | The Discord elapsed-timer start, so updates and quick restarts don't reset it. |
 | `tray.ps1` · `tray-error.log` | The tray icon's script and its own output (Windows). |
-| `strip.json` · `strip-ui.json` · `strip_cells.json` · `strip-web/` · `webview-strip/` | Burnglass Strip's position, cached data, unpacked popover and WebView2 profile (Windows). |
-| `bin/` | An optional home for `burnglass-strip.exe`. |
+| `strip.json` · `strip-ui.json` · `strip_cells.json` · `strip-web/` · `webview-strip/` | Nightglass Strip's position, cached data, unpacked popover and WebView2 profile (Windows). |
+| `bin/` | An optional home for `nightglass-strip.exe`. |
 | `strip-refresh.json` | Exists only while a strip update after a one-click update is still owed (Windows). |
 | `migrated-from-pulse.json` | Written once, if your settings were copied from `~/.pulse`. |
+| `renamed-to-nightglass.json` | Written once on the first Nightglass start (`{from, at}`; `fresh: true` on a new install). While it is under 14 days old and not `fresh`, the dashboard shows the one-time "Burnglass is now Nightglass" notice. |

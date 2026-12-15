@@ -93,7 +93,7 @@ assert_home() { # home
   home_env "$1"
   case "$VERIFIED_HOMES" in *$'\n'"$1"$'\n'*) return 0 ;; esac
   local got
-  got=$(env -u PULSE_HOME -u BURNGLASS_HOME "${HENV[@]}" node -e '
+  got=$(env -u PULSE_HOME -u BURNGLASS_HOME -u NIGHTGLASS_HOME "${HENV[@]}" node -e '
 const path = require("path"), os = require("os");
 const norm = (p) => { const r = path.resolve(p); return process.platform === "win32" ? r.toLowerCase() : r; };
 const want = process.argv[1], got = os.homedir();
@@ -181,8 +181,8 @@ SRV=""
 start_srv() { # home port log [NAME=VALUE ...]
   local H=$1 P=$2 L=$3; shift 3
   assert_home "$H" # sets HENV (HOME, + USERPROFILE on Windows) or exits
-  env -u PULSE_HOME -u BURNGLASS_HOME -u PULSE_HISTORY_DIR -u PULSE_MODES_FILE \
-    -u BURNGLASS_HISTORY_DIR -u BURNGLASS_MODES_FILE \
+  env -u PULSE_HOME -u BURNGLASS_HOME -u NIGHTGLASS_HOME -u PULSE_HISTORY_DIR -u PULSE_MODES_FILE \
+    -u BURNGLASS_HISTORY_DIR -u BURNGLASS_MODES_FILE -u NIGHTGLASS_HISTORY_DIR -u NIGHTGLASS_MODES_FILE \
     "${HENV[@]}" CLAUDE_DIR="$CL" CODEX_DIR="$TMP/no-codex" \
     BURNGLASS_NO_TRAY_SPAWN=1 BURNGLASS_NO_STRIP_SPAWN=1 \
     BURNGLASS_MESHY_API=http://127.0.0.1:9 BURNGLASS_SUMMARY_MEMO_MS=0 ${WIN_SRV_ENV[@]+"${WIN_SRV_ENV[@]}"} "$@" \
@@ -198,21 +198,22 @@ hash_tree() { (cd "$1" && find . -type f | LC_ALL=C sort | while read -r f; do p
 H1=$TMP/h1; mkdir -p "$H1"
 start_srv "$H1" 5831 "$TMP/m1.log"; wait_up 5831
 summary 5831 "$TMP/m1.json"
+curl -s "http://127.0.0.1:5831/api/health" > "$TMP/m1-health.json"
 stop_srv $SRV
 # Direct CLI runs bypass start_srv, so each re-asserts its home (sets HENV).
 assert_home "$H1"
-env -u PULSE_HOME -u BURNGLASS_HOME "${HENV[@]}" CLAUDE_DIR="$CL" node "$ROOT/server.js" --statusline-setup > "$TMP/m1-setup.txt" 2>&1
+env -u PULSE_HOME -u BURNGLASS_HOME -u NIGHTGLASS_HOME "${HENV[@]}" CLAUDE_DIR="$CL" node "$ROOT/server.js" --statusline-setup > "$TMP/m1-setup.txt" 2>&1
 # (no exported *_MODES_FILE may redirect the hook's write out of the fixture)
-echo '{"session_id":"sX","effort":"high"}' | env -u PULSE_HOME -u BURNGLASS_HOME -u PULSE_MODES_FILE -u BURNGLASS_MODES_FILE \
+echo '{"session_id":"sX","effort":"high"}' | env -u PULSE_HOME -u BURNGLASS_HOME -u PULSE_MODES_FILE -u BURNGLASS_MODES_FILE -u NIGHTGLASS_MODES_FILE \
   "${HENV[@]}" CLAUDE_DIR="$CL" node "$ROOT/server.js" --mode-hook
 H1B=$TMP/h1b; mkdir -p "$H1B" # short-lived commands only, never a server
 assert_home "$H1B"
-echo '{}' | env -u PULSE_HOME -u BURNGLASS_HOME "${HENV[@]}" PORT=4999 node "$ROOT/server.js" --statusline >/dev/null 2>&1
+echo '{}' | env -u PULSE_HOME -u BURNGLASS_HOME -u NIGHTGLASS_HOME "${HENV[@]}" PORT=4999 node "$ROOT/server.js" --statusline >/dev/null 2>&1
 # --version and the I1 harness need no particular home; a scratch one keeps
 # even their module load off the real profile.
 HX=$TMP/hx; mkdir -p "$HX"
 assert_home "$HX"
-env -u PULSE_HOME -u BURNGLASS_HOME "${HENV[@]}" node "$ROOT/server.js" --version > "$TMP/version.txt"
+env -u PULSE_HOME -u BURNGLASS_HOME -u NIGHTGLASS_HOME "${HENV[@]}" node "$ROOT/server.js" --version > "$TMP/version.txt"
 
 # ---------------------------------------------------------------- M2 migrate
 H2=$TMP/h2; LP=$H2/.pulse
@@ -303,11 +304,46 @@ start_srv "$H5" 5835 "$TMP/m5b.log" PULSE_HOME="$TMP/ph"; wait_up 5835
 summary 5835 "$TMP/m5b.json"; stop_srv $SRV
 start_srv "$H5" 5835 "$TMP/m5c.log" BURNGLASS_HOME= PULSE_HOME="$TMP/ph"; wait_up 5835
 summary 5835 "$TMP/m5c.json"; stop_srv $SRV
+# NIGHTGLASS_HOME > BURNGLASS_HOME > PULSE_HOME; an empty NIGHTGLASS_HOME masks neither
+mkdir -p "$TMP/nh"; echo '{"budget": 3}' > "$TMP/nh/config.json"
+start_srv "$H5" 5835 "$TMP/m5d.log" NIGHTGLASS_HOME="$TMP/nh" BURNGLASS_HOME="$TMP/bh" PULSE_HOME="$TMP/ph"; wait_up 5835
+summary 5835 "$TMP/m5d.json"; stop_srv $SRV
+start_srv "$H5" 5835 "$TMP/m5e.log" NIGHTGLASS_HOME= BURNGLASS_HOME="$TMP/bh" PULSE_HOME="$TMP/ph"; wait_up 5835
+summary 5835 "$TMP/m5e.json"; stop_srv $SRV
+start_srv "$H5" 5835 "$TMP/m5f.log" NIGHTGLASS_HOME= BURNGLASS_HOME= PULSE_HOME="$TMP/ph"; wait_up 5835
+summary 5835 "$TMP/m5f.json"; stop_srv $SRV
 # env alias precedence on a CLI path: BURNGLASS_STARTUP_STUB beats PULSE_STARTUP_STUB
 # (both stubs are fixture files: this --startup on never reaches the registry)
 assert_home "$H5"
 env -u PULSE_HOME "${HENV[@]}" BURNGLASS_HOME="$TMP/bh" BURNGLASS_STARTUP_STUB="$TMP/stub-new.json" PULSE_STARTUP_STUB="$TMP/stub-old.json" \
   node "$ROOT/server.js" --startup on > "$TMP/m5-startup.txt" 2>&1
+# ...and NIGHTGLASS_STARTUP_STUB beats both older spellings
+env -u PULSE_HOME "${HENV[@]}" BURNGLASS_HOME="$TMP/bh" NIGHTGLASS_STARTUP_STUB="$TMP/stub-nn.json" BURNGLASS_STARTUP_STUB="$TMP/stub-new2.json" PULSE_STARTUP_STUB="$TMP/stub-old2.json" \
+  node "$ROOT/server.js" --startup on > "$TMP/m5-startup2.txt" 2>&1
+
+# ---------------------------------------------------------------- R1 rename notice (Burnglass -> Nightglass)
+# An existing home (config.json) with no marker: the first Nightglass start
+# writes renamed-to-nightglass.json and the payload says so for 14 days. The
+# same server pins X-Nightglass as a third accepted mutation header.
+HR=$TMP/hr; mkdir -p "$HR/.burnglass"; echo '{"budget": 8}' > "$HR/.burnglass/config.json"
+start_srv "$HR" 5831 "$TMP/r1.log"; wait_up 5831
+summary 5831 "$TMP/r1.json"
+curl -s "http://127.0.0.1:5831/api/health" > "$TMP/r1-health.json"
+curl -s "http://127.0.0.1:5831/api/summary?sources=cli" > "$TMP/r1-filtered.json"
+for hdr in "X-Pulse: 1" "X-Burnglass: 1" "X-Nightglass: 1" "X-Other: 1"; do
+  printf '%s %s\n' "$hdr" "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "$hdr" "http://127.0.0.1:5831/api/tray/disable")"
+done > "$TMP/r1-headers.txt"
+printf 'none %s\n' "$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:5831/api/tray/disable")" >> "$TMP/r1-headers.txt"
+stop_srv $SRV
+cp "$HR/.burnglass/renamed-to-nightglass.json" "$TMP/r1-marker1.json" 2>/dev/null
+# second start: same marker (shown once, not re-stamped), still in the window
+start_srv "$HR" 5831 "$TMP/r1b.log"; wait_up 5831
+summary 5831 "$TMP/r1b.json"; stop_srv $SRV
+cp "$HR/.burnglass/renamed-to-nightglass.json" "$TMP/r1-marker2.json" 2>/dev/null
+# a marker older than 14 days: payload.rename is gone
+node -e 'const fs=require("fs"), f=process.argv[1]; const m=JSON.parse(fs.readFileSync(f,"utf8")); m.at=Date.now()-15*86400e3; fs.writeFileSync(f, JSON.stringify(m));' "$HR/.burnglass/renamed-to-nightglass.json"
+start_srv "$HR" 5831 "$TMP/r1c.log"; wait_up 5831
+summary 5831 "$TMP/r1c.json"; stop_srv $SRV
 
 # ---------------------------------------------------------------- M6 failure
 H6=$TMP/h6; mkdir -p "$H6/.pulse"
@@ -370,10 +406,10 @@ echo "{\"port\":5840,\"host\":\"127.0.0.1\",\"pid\":${ML_PID:-0},\"startedAt\":$
 # DEFAULT 4747 — a real server on a dev machine. 5856 is suite-owned and was
 # checked free above, so a miss can only ever reach a dead suite port.
 assert_home "$H9"
-echo '{}' | env -u PULSE_HOME -u BURNGLASS_HOME "${HENV[@]}" PORT=5856 NO_COLOR=1 node "$ROOT/server.js" --statusline > "$TMP/m9a.txt" 2>/dev/null
+echo '{}' | env -u PULSE_HOME -u BURNGLASS_HOME -u NIGHTGLASS_HOME "${HENV[@]}" PORT=5856 NO_COLOR=1 node "$ROOT/server.js" --statusline > "$TMP/m9a.txt" 2>/dev/null
 # (b) both alive -> the newer one wins
 echo "{\"port\":5841,\"host\":\"127.0.0.1\",\"pid\":${MN_PID:-0},\"startedAt\":$((NOW+5000))}" > "$H9/.burnglass/server.json"
-echo '{}' | env -u PULSE_HOME -u BURNGLASS_HOME "${HENV[@]}" PORT=5856 NO_COLOR=1 node "$ROOT/server.js" --statusline > "$TMP/m9b.txt" 2>/dev/null
+echo '{}' | env -u PULSE_HOME -u BURNGLASS_HOME -u NIGHTGLASS_HOME "${HENV[@]}" PORT=5856 NO_COLOR=1 node "$ROOT/server.js" --statusline > "$TMP/m9b.txt" 2>/dev/null
 kill $ML $MN 2>/dev/null
 
 # ---------------------------------------------------------------- L1-L3 same-folder homes
@@ -481,7 +517,7 @@ cp "$HQ/.pulse/tray.ps1" "$TMP/q1-tray.ps1" 2>/dev/null
 # IsSingleQuote = ' U+2018 U+2019 U+201A U+201B; a quote followed by any
 # quote is one escaped literal of the second kind; else it ends the string)
 assert_home "$HQ"
-env -u PULSE_HOME -u BURNGLASS_HOME "${HENV[@]}" node -e '
+env -u PULSE_HOME -u BURNGLASS_HOME -u NIGHTGLASS_HOME "${HENV[@]}" node -e '
 const fs = require("fs"), path = require("path");
 const [ROOT, T, HQ] = process.argv.slice(1);
 const SQ = new Set(["\x27", "\u2018", "\u2019", "\u201A", "\u201B"]);
@@ -517,7 +553,7 @@ fs.writeFileSync(T + "/q1-unit.json", JSON.stringify(res));
 
 # ---------------------------------------------------------------- I1 integrations (Windows paths)
 assert_home "$HX"
-env -u PULSE_HOME -u BURNGLASS_HOME "${HENV[@]}" node -e '
+env -u PULSE_HOME -u BURNGLASS_HOME -u NIGHTGLASS_HOME "${HENV[@]}" node -e '
 const fs = require("fs"); const [ROOT, T] = process.argv.slice(1);
 const res = {};
 try {
@@ -594,9 +630,9 @@ asset() { printf '{"name":"%s","browser_download_url":"http://127.0.0.1:9/%s","d
 # burnglass.exe/pulse.exe on win32, burnglass-macos/pulse-macos on darwin,
 # burnglass-linux/pulse-linux elsewhere. The mock releases carry that pair.
 case "$(node -p process.platform)" in
-  win32) A_NEW=burnglass.exe; A_OLD=pulse.exe ;;
-  darwin) A_NEW=burnglass-macos; A_OLD=pulse-macos ;;
-  *) A_NEW=burnglass-linux; A_OLD=pulse-linux ;;
+  win32) A_NEW=nightglass.exe; A_MID=burnglass.exe; A_OLD=pulse.exe ;;
+  darwin) A_NEW=nightglass-macos; A_MID=burnglass-macos; A_OLD=pulse-macos ;;
+  *) A_NEW=nightglass-linux; A_MID=burnglass-linux; A_OLD=pulse-linux ;;
 esac
 rel() { echo "{\"tag_name\":\"$1\",\"assets\":[$2]}" > "$REL"; }
 check() { curl -s -X POST -H 'X-Pulse: 1' "http://127.0.0.1:$1/api/update/check" > "$2"; }
@@ -606,7 +642,7 @@ start_upd() { # port [NAME=VALUE]
   local P=$1; shift
   assert_home "$H10" # sets HENV (HOME, + USERPROFILE on Windows) or exits
   # BURNGLASS_HOME unset too: an exported one would otherwise be honoured.
-  env -u PULSE_HOME -u BURNGLASS_HOME "${HENV[@]}" CLAUDE_DIR="$CL" CODEX_DIR="$TMP/no-codex" \
+  env -u PULSE_HOME -u BURNGLASS_HOME -u NIGHTGLASS_HOME "${HENV[@]}" CLAUDE_DIR="$CL" CODEX_DIR="$TMP/no-codex" \
     BURNGLASS_NO_TRAY_SPAWN=1 BURNGLASS_NO_STRIP_SPAWN=1 ${WIN_SRV_ENV[@]+"${WIN_SRV_ENV[@]}"} \
     PULSE_UPDATE_API="http://127.0.0.1:5843/repos/ReFxFrank/Pulse-Usage-Monitor/releases/latest" "$@" \
     node "$ROOT/server.js" --port "$P" --no-update-check >"$TMP/u-$P.log" 2>&1 &
@@ -614,20 +650,24 @@ start_upd() { # port [NAME=VALUE]
 }
 start_upd 5844; wait_up 5844
 # mock "newer" releases use 99.x so they stay newer than whatever version is running
-rel v99.0.1 "$(asset $A_OLD),$(asset $A_NEW)"; check 5844 "$TMP/u1.json"
+rel v99.0.1 "$(asset $A_OLD),$(asset $A_MID),$(asset $A_NEW)"; check 5844 "$TMP/u1.json"
 rel v99.0.1 "$(asset $A_OLD)";                 check 5844 "$TMP/u2.json"
 rel v2.0.0-rc.1 "$(asset $A_NEW)";             check 5844 "$TMP/u3.json"
 rel v99.0.1-rc.2 "$(asset $A_NEW)";            check 5844 "$TMP/u4.json"
 rel v1.34.0 "$(asset $A_OLD)";                 check 5844 "$TMP/u5.json"
+rel v99.0.1 "$(asset $A_OLD),$(asset $A_MID)"; check 5844 "$TMP/u7.json"  # no nightglass asset: burnglass before pulse
 stop_srv $SRV
 start_upd 5845 BURNGLASS_SELF_EXE_NAME=$A_OLD; wait_up 5845
-rel v99.0.1 "$(asset $A_NEW),$(asset $A_OLD)"; check 5845 "$TMP/u6.json"
+rel v99.0.1 "$(asset $A_NEW),$(asset $A_MID),$(asset $A_OLD)"; check 5845 "$TMP/u6.json"
+stop_srv $SRV
+start_upd 5846 BURNGLASS_SELF_EXE_NAME=$A_MID; wait_up 5846
+rel v99.0.1 "$(asset $A_NEW),$(asset $A_MID),$(asset $A_OLD)"; check 5846 "$TMP/u8.json"
 stop_srv $SRV
 
 # ---------------------------------------------------------------- assertions
 node -e '
 const fs = require("fs"), path = require("path");
-const [T, SECRET, ROOT, DEAD_SL, A_NEW, A_OLD, IS_WIN] = process.argv.slice(1);
+const [T, SECRET, ROOT, DEAD_SL, A_NEW, A_OLD, IS_WIN, A_MID] = process.argv.slice(1);
 const WIN = IS_WIN === "1";
 const V = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
 let fail = 0;
@@ -644,14 +684,20 @@ const stages = (h) => fs.readdirSync(path.join(T, h)).filter((n) => /^\.burnglas
 
 // ---- M1
 const m1 = J("m1.json") || {};
-ok(m1.brand === "Burnglass" && m1.version === V, "M1: payload brand Burnglass v" + V + " (" + m1.brand + " " + m1.version + ")");
+ok((J("m1-health.json") || {}).brand === "Nightglass" && (J("m1-health.json") || {}).ok === true && (J("m1-health.json") || {}).version === V,
+   "M1: /api/health keeps ok + version and adds brand Nightglass (" + JSON.stringify(J("m1-health.json")) + ")");
+ok(m1.rename === null && (J("h1/.burnglass/renamed-to-nightglass.json") || {}).fresh === true && (J("h1/.burnglass/renamed-to-nightglass.json") || {}).from === "Burnglass",
+   "M1: a fresh home gets a silent fresh:true rename marker and payload.rename null (" + JSON.stringify(m1.rename) + ")");
+ok(!/is now Nightglass/.test(R("m1.log")), "M1: a fresh install logs no rename line");
+ok(Array.isArray(m1.formerBrands) && m1.formerBrands.join() === "Burnglass,Pulse", "M1: payload.formerBrands = [Burnglass, Pulse] (" + JSON.stringify(m1.formerBrands) + ")");
+ok(m1.brand === "Nightglass" && m1.version === V, "M1: payload brand Nightglass v" + V + " (" + m1.brand + " " + m1.version + ")");
 ok(m1.home === path.join(T, "h1", ".burnglass"), "M1: fresh home is ~/.burnglass (" + m1.home + ")");
 ok(!exists("h1/.pulse"), "M1: no ~/.pulse is ever created");
 ok(exists("h1/.burnglass/server.json"), "M1: ~/.burnglass appears on the first write (server.json)");
 ok(m1.homeMigration === null, "M1: homeMigration null on a fresh install");
 ok(exists("h1/.burnglass/modes.jsonl") && /"sX"/.test(R("h1/.burnglass/modes.jsonl")), "M1: --mode-hook writes the new home");
 ok(!exists("h1b/.pulse") && !exists("h1b/.burnglass"), "M1: a short-lived --statusline creates no home at all");
-ok(R("version.txt").split(/\r?\n/).includes("burnglass v" + V), "M1: --version says burnglass v" + V);
+ok(R("version.txt").split(/\r?\n/).includes("nightglass v" + V), "M1: --version says nightglass v" + V);
 const integ = m1.integrations || [];
 const sl = integ.find((i) => i.kind === "statusline"), hk = integ.find((i) => i.kind === "effort-hook");
 ok(sl && sl.exists === false && sl.target === DEAD_SL && sl.legacyName === true,
@@ -659,7 +705,7 @@ ok(sl && sl.exists === false && sl.target === DEAD_SL && sl.legacyName === true,
 ok(hk && hk.exists === true && hk.event === "SessionStart", "M1: an effort hook whose exe exists reads exists:true");
 ok(R("m1.log").includes("points at a file that no longer exists: " + DEAD_SL), "M1: server log warns about the dead status-line target (read-only)");
 ok(/no longer exists/.test(R("m1-setup.txt")), "M1: --statusline-setup tells the user to replace the dead command");
-ok(!/\[pulse\]/.test(R("m1.log")) && /\[burnglass\]/.test(R("m1.log")), "M1: log lines carry the [burnglass] tag");
+ok(!/\[pulse\]/.test(R("m1.log")) && /\[nightglass\]/.test(R("m1.log")), "M1: log lines carry the [nightglass] tag");
 
 // ---- M2
 const m2 = J("m2.json") || {};
@@ -746,6 +792,11 @@ ok(!exists("h5/.burnglass"), "M5: an explicit home never migrates (no ~/.burngla
 ok(fs.readFileSync(path.join(T, "h5/.pulse/server.json"), "utf8") === fs.readFileSync(path.join(T, "h5-pulse-before/server.json"), "utf8"),
    "M5: an explicit home never mirrors into ~/.pulse");
 ok(a5.homeMigration === null, "M5: homeMigration null for a pinned home");
+const d5 = J("m5d.json") || {}, e5 = J("m5e.json") || {}, f5 = J("m5f.json") || {};
+ok(samePath(d5.home, path.join(T, "nh")) && d5.budget && d5.budget.target === 3, "M5: NIGHTGLASS_HOME beats BURNGLASS_HOME and PULSE_HOME (" + d5.home + ")");
+ok(samePath(e5.home, path.join(T, "bh")), "M5: an EMPTY NIGHTGLASS_HOME does not mask BURNGLASS_HOME (" + e5.home + ")");
+ok(samePath(f5.home, path.join(T, "ph")), "M5: empty NIGHTGLASS_HOME + empty BURNGLASS_HOME do not mask PULSE_HOME (" + f5.home + ")");
+ok(exists("stub-nn.json") && !exists("stub-new2.json") && !exists("stub-old2.json"), "M5: NIGHTGLASS_STARTUP_STUB beats BURNGLASS_ and PULSE_ ones");
 ok(exists("stub-new.json") && !exists("stub-old.json"), "M5: BURNGLASS_STARTUP_STUB beats PULSE_STARTUP_STUB");
 ok(/BURNGLASS_STARTUP_STUB/.test(R("m5-startup.txt")), "M5: --startup names the v2 variable");
 
@@ -859,17 +910,75 @@ ok(Math.abs(archAdds - 26) < 1e-6, "H1: all-time counts each archived day once (
 const hd2 = day("h1b.json", HD.D);
 ok(hd2 && Math.abs(hd2.total - 24) < 1e-9, "H1: configuring the old name again is picked up without a file change (D = $24, got " + (hd2 && hd2.total) + ")");
 
+// ---- R1 rename notice, health brand, accepted mutation headers
+{
+  const r1 = J("r1.json") || {}, mk1 = J("r1-marker1.json") || {}, mk2 = J("r1-marker2.json") || {};
+  ok(r1.brand === "Nightglass" && r1.rename && r1.rename.from === "Burnglass" && Number.isFinite(r1.rename.at) && Math.abs(Date.now() - r1.rename.at) < 120e3,
+     "R1: an existing home gets payload.rename {from: Burnglass, at: now} (" + JSON.stringify(r1.rename) + ")");
+  ok(mk1.from === "Burnglass" && mk1.fresh !== true && mk1.at === (r1.rename || {}).at && typeof mk1.by === "string",
+     "R1: marker renamed-to-nightglass.json written once, not fresh (" + JSON.stringify(mk1) + ")");
+  ok(/is now Nightglass/.test(R("r1.log")) && !/is now Nightglass/.test(R("r1b.log")), "R1: the log says so on the first start only");
+  ok(mk2.at === mk1.at && ((J("r1b.json") || {}).rename || {}).at === mk1.at, "R1: a second start keeps the same marker and still reports the notice");
+  ok(((J("r1-filtered.json") || {}).rename || {}).from === "Burnglass", "R1: a filtered summary keeps the rename block (account-level, local view)");
+  ok((J("r1c.json") || {}).rename === null, "R1: after 14 days the payload carries no rename (" + JSON.stringify((J("r1c.json") || {}).rename) + ")");
+  const h = J("r1-health.json") || {};
+  ok(h.ok === true && h.brand === "Nightglass" && h.version === V && Number.isInteger(h.pid), "R1: /api/health = {ok, version, pid, brand: Nightglass} (" + JSON.stringify(h) + ")");
+  const hd = Object.fromEntries(R("r1-headers.txt").trim().split(/\r?\n/).map((l) => { const i = l.lastIndexOf(" "); return [l.slice(0, i), l.slice(i + 1)]; }));
+  ok(hd["X-Pulse: 1"] === "200" && hd["X-Burnglass: 1"] === "200" && hd["X-Nightglass: 1"] === "200",
+     "R1: X-Pulse, X-Burnglass and X-Nightglass are all accepted on a mutation (" + JSON.stringify(hd) + ")");
+  ok(hd["X-Other: 1"] === "403" && hd["none"] === "403", "R1: an unknown header or none is still refused (403)");
+}
+
 // ---- U1
 const U = (f) => J(f) || {};
-ok(U("u1.json").status === "available" && U("u1.json").assetName === A_NEW, "U1: new asset name preferred (" + U("u1.json").assetName + ", via the repo-rename 301)");
+ok(U("u1.json").status === "available" && U("u1.json").assetName === A_NEW, "U1: nightglass asset name preferred over burnglass and pulse (" + U("u1.json").assetName + ", via the repo-rename 301)");
 ok(U("u2.json").assetName === A_OLD, "U1: falls back to the legacy asset name (" + U("u2.json").assetName + ")");
 ok(U("u6.json").assetName === A_OLD, "U1: an exe named " + A_OLD + " pulls " + A_OLD + " first (" + U("u6.json").assetName + ")");
+ok(U("u7.json").assetName === A_MID, "U1: no nightglass asset published -> the burnglass name before the pulse one (" + U("u7.json").assetName + ")");
+ok(U("u8.json").assetName === A_MID, "U1: an exe named " + A_MID + " pulls " + A_MID + " first, ahead of " + A_NEW + " (" + U("u8.json").assetName + ")");
 ok(U("u3.json").status === "uptodate", "U1: 2.0.0-rc.1 is not offered over the running " + V + " (" + U("u3.json").status + ")");
 ok(U("u4.json").status === "available" && U("u4.json").latest === "99.0.1-rc.2", "U1: a prerelease of a NEWER version (99.0.1-rc.2) ranks above the running " + V);
 ok(U("u5.json").status === "uptodate", "U1: v1.34.0 is not an update");
 process.exit(fail);
-' "$TMP" "$SECRET" "$ROOT" "$DEAD_SL" "$A_NEW" "$A_OLD" "$IS_WIN"
+' "$TMP" "$SECRET" "$ROOT" "$DEAD_SL" "$A_NEW" "$A_OLD" "$IS_WIN" "$A_MID"
 RES=$?
+# ---------------------------------------------------------------- N1 in-process: env prefixes, asset order, names
+# (server.js loaded as a module under a scratch HOME, like the I1 harness)
+assert_home "$HX"
+env -u PULSE_HOME -u BURNGLASS_HOME -u NIGHTGLASS_HOME "${HENV[@]}" node -e '
+const sv = require(process.argv[1] + "/server.js");
+let fail = 0;
+const ok = (c, m) => { console.log((c ? "PASS" : "FAIL") + "  " + m); if (!c) fail = 1; };
+const set = (o) => { for (const p of ["NIGHTGLASS_", "BURNGLASS_", "PULSE_"]) delete process.env[p + "ZZ"]; for (const [k, v] of Object.entries(o)) process.env[k] = v; return sv.envv("ZZ"); };
+ok(set({ NIGHTGLASS_ZZ: "n", BURNGLASS_ZZ: "b", PULSE_ZZ: "p" }) === "n", "N1: envv NIGHTGLASS_ > BURNGLASS_ > PULSE_");
+ok(set({ BURNGLASS_ZZ: "b", PULSE_ZZ: "p" }) === "b", "N1: envv BURNGLASS_ beats PULSE_");
+ok(set({ PULSE_ZZ: "p" }) === "p", "N1: envv PULSE_ alone still works");
+ok(set({ NIGHTGLASS_ZZ: "", BURNGLASS_ZZ: "b", PULSE_ZZ: "p" }) === "b", "N1: an empty NIGHTGLASS_ never masks BURNGLASS_");
+ok(set({ NIGHTGLASS_ZZ: "", BURNGLASS_ZZ: "", PULSE_ZZ: "p" }) === "p", "N1: empty NIGHTGLASS_ and BURNGLASS_ never mask PULSE_");
+ok(set({ NIGHTGLASS_ZZ: "", BURNGLASS_ZZ: "", PULSE_ZZ: "" }) === "" || set({}) === undefined, "N1: nothing set -> unset");
+ok(set({}) === undefined, "N1: no variable at all is undefined");
+const suffix = process.platform === "win32" ? ".exe" : process.platform === "darwin" ? "-macos" : "-linux";
+const N = ["nightglass", "burnglass", "pulse"].map((b) => b + suffix);
+ok(sv.BRAND === "Nightglass" && sv.BRAND_SLUG === "nightglass" && sv.FORMER_BRAND === "Burnglass" && sv.FORMER_BRANDS.join() === "Burnglass,Pulse", "N1: BRAND / slug / former brands");
+ok(sv.EXE_BASES.join() === "nightglass,burnglass,pulse", "N1: EXE_BASES order nightglass, burnglass, pulse");
+for (let i = 0; i < 3; i++) {
+  process.env.NIGHTGLASS_SELF_EXE_NAME = N[i];
+  const want = [N[i], ...N.filter((_, j) => j !== i)];
+  ok(sv.platformAssetNames().join() === want.join(), "N1: an exe named " + N[i] + " asks for " + want.join(" > "));
+}
+process.env.NIGHTGLASS_SELF_EXE_NAME = "Nightglass" + suffix.toUpperCase();
+ok(sv.platformAssetNames().join() === N.join(), "N1: matched case-insensitively (" + sv.platformAssetNames().join() + ")");
+process.env.NIGHTGLASS_SELF_EXE_NAME = "node" + suffix;
+ok(sv.platformAssetNames().join() === N.join(), "N1: an unrelated own name (node) -> nightglass, burnglass, pulse");
+delete process.env.NIGHTGLASS_SELF_EXE_NAME;
+ok(sv.STRIP_NAMES.join() === "nightglass-strip.exe,burnglass-strip.exe,pulse-strip.exe", "N1: STRIP_NAMES = nightglass-strip.exe, burnglass-strip.exe, pulse-strip.exe");
+ok(sv.summarizeTrayOutput(Buffer.from("2026-09-25T10:00:00.000Z ERROR [" + "nightglass" + "] tray: boom\r\n")).message === "boom" && sv.summarizeTrayOutput(Buffer.from("2026-09-25T10:00:00.000Z ERROR [burnglass] tray: boom\r\n")).message === "boom" && sv.summarizeTrayOutput(Buffer.from("2026-09-25T10:00:00.000Z ERROR [pulse] tray: boom\r\n")).message === "boom",
+   "N1: summarizeTrayOutput reads the tray own lines under [nightglass], [burnglass] and [pulse]");
+process.exit(fail);
+' "$ROOT" > "$TMP/n1.txt" 2>&1
+N1=$?
+cat "$TMP/n1.txt"
+if [ "$N1" != 0 ]; then RES=1; fi
 # A containment refusal inside a ( subshell ) case (P1/P2) only ended that
 # subshell; it must still fail the suite.
 if [ -e "$TMP/CONTAINMENT-FAILED" ]; then echo "FAIL  containment: a case was refused (see the FAIL above)"; RES=1; fi

@@ -1,31 +1,38 @@
 // =============================================================================
-// App.jsx — the Command Center frame.
-//   Rail (≥1024 px): brand, section nav with active tracking, PERIOD radios,
-//                    SOURCE checkboxes, all-time totals, Mini view, Stop.
-//   TopBar (≥1024):  title + context crumb, live chip, Updated time, reach,
-//                    update pill, mini, theme toggle.
-//   <1024:           MobileHeader + sticky FilterBar; period / sources / menu
-//                    open bottom Sheets.
-//   Dashboard:       sections in order, each from src/sections/<Name>.jsx.
+// App.jsx — the "Observatory" frame.
+//   ≥1280 px:  | icon rail 68 | main (fluid, no cap) | Live panel (--insp-w) |
+//   1024–1279: | icon rail | main |, the Live panel inline after the KPIs.
+//   Rail:      brand mark (top), section icons with tooltips + active bar, the
+//              alert count on Limits; Mini view, Stop and the signed-in
+//              account's avatar at the bottom.
+//   TopBar:    wordmark + version · h1 (active section) + crumb … account pill,
+//              update pill, reach pill, live chip (<1280), Updated, theme.
+//   Controls:  (.ctrlbar, first row of .content) period 7D…180D + Month select
+//              + source chips.
+//   <1024:     MobileHeader + sticky FilterBar; period / sources / menu open
+//              bottom Sheets (no rail, top bar or controls bar).
+//   Dashboard: sections in order, each from src/sections/<Name>.jsx:
+//              Kpis, [Live inline], Spend, Limits, Breakdown, Activity, Meshy,
+//              System, footer.
 // App owns every piece of cross-section state (period, source filter, theme,
 // graphics mode, notification permission) and hands it down as SectionProps.
 // =============================================================================
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import {
-  BRAND, FORMER_BRAND, exeName, launchInfo, homeNoticeDismissed, dismissHomeNotice, noticeDismissed, dismissNotice, useSummary, makeColorMap, srcLabel, money, num, clockTime, hm, ago, prettyModel, effortLabel,
+  BRAND, FORMER_BRAND, FORMER_BRANDS, exeName, startFileNames, launchInfo, homeNoticeDismissed, dismissHomeNotice, renameNoticeDismissed, dismissRenameNotice, noticeDismissed, dismissNotice, useSummary, makeColorMap, srcLabel, money, num, clockTime, hm,
   alertThresholds, readGraphicsMode, effectiveLite, applyGraphicsMode, useTheme, motionReduced,
   readSourceFilter, writeSourceFilter, readPeriod, writePeriod,
   fireAlertNotifications, requestAlertPermission, notifyPermission,
-  providerWord, estimatedIn, API_SOURCE, API_EST_TITLE,
+  estimatedIn, API_SOURCE, API_EST_TITLE, liveStatus, useMedia, BP,
 } from './lib.js';
 import { Icon, BrandMark, Wordmark } from './icons.jsx';
-import { Btn, IconBtn, Pill, Sheet, StopButton, WarnBar, Empty, Swatch, Est, Seg, Panel, Section, cx } from './ui.jsx';
+import { Btn, IconBtn, Pill, Sheet, StopButton, WarnBar, Empty, Swatch, Est, Seg, Panel, Section, Tip, cx } from './ui.jsx';
 import { signedInLabel } from './accounts.jsx';
 import { MiniOverview } from './mini.jsx';
 import { integrationIssues, INTEGRATION_NAME, INTEGRATION_SETUP_FLAG } from './notices.js';
 
-import Alerts from './sections/Alerts.jsx';
 import Kpis from './sections/Kpis.jsx';
+import Live from './sections/Live.jsx';
 import Limits from './sections/Limits.jsx';
 import Spend from './sections/Spend.jsx';
 import Breakdown from './sections/Breakdown.jsx';
@@ -33,13 +40,14 @@ import Activity from './sections/Activity.jsx';
 import Meshy from './sections/Meshy.jsx';
 import System, { PhoneSettings } from './sections/System.jsx';
 
-// Rail / menu navigation. `id` is the DOM id each section renders on its
+// Rail / menu navigation, in PAGE order (the active-section tracker walks it
+// top to bottom). `id` is the DOM id each section renders on its
 // <Section id={id}> root (App passes it in as the `id` prop). Items whose
 // section is not on the page (e.g. Meshy when off) are hidden automatically.
 const NAV = [
   { id: 'kpis', label: 'Overview', icon: 'overview' },
-  { id: 'limits', label: 'Limits & budget', icon: 'gauge' },
   { id: 'spend', label: 'Spend', icon: 'chart' },
+  { id: 'limits', label: 'Limits & budget', icon: 'gauge' },
   { id: 'breakdown', label: 'Breakdown', icon: 'layers' },
   { id: 'activity', label: 'Activity', icon: 'clock' },
   { id: 'meshy', label: 'Meshy credits', icon: 'cube' },
@@ -81,8 +89,8 @@ function useActiveSection(present) {
     let raf = 0;
     const compute = () => {
       raf = 0;
-      let off = 56;
-      try { off = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sticky-h')) || 56; } catch (_) {}
+      let off = 60; // the top bar's height (--sticky-h follows the mobile filter bar <1024)
+      try { off = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sticky-h')) || 60; } catch (_) {}
       off += 24;
       let cur = present[0] || NAV_IDS[0];
       for (const id of present) {
@@ -117,6 +125,9 @@ export default function App() {
   useEffect(() => { applyGraphicsMode(gfxMode); }, [gfxMode]);
   const liteActive = effectiveLite(gfxMode);
   const theme = useTheme();
+  // ≥1280 px: the Live panel is the third column; below it renders inline
+  // after the KPIs. ONE instance at a time (it owns the meters' recheck call).
+  const wide = useMedia(BP.wide);
 
   // Source filter — [] = all sources. Persisted; scopes the payload server-side.
   const [srcFilter, setSrcFilter] = useState(readSourceFilter);
@@ -201,7 +212,14 @@ export default function App() {
   if (!data) {
     return error ? (
       <PageState icon="alert" tone="warn" title="Can’t reach the server">
-        Is the {BRAND} server running? Start it by double-clicking <code>{exeName(data)}</code> (or <code>node server.js</code> from source).
+        {/* No payload yet, so the running file's name is unknown: an upgraded
+            install keeps its old name (burnglass.exe / pulse.exe). */}
+        Is the {BRAND} server running? Start it by double-clicking{' '}
+        {startFileNames(data).map((n, i, all) => (
+          <span key={n}>{i ? (i === all.length - 1 ? ' or ' : ', ') : ''}<code>{n}</code></span>
+        ))}
+        {startFileNames(data).length > 1 ? ' (an upgraded install keeps its old file name)' : ''}
+        {' '}(or <code>node server.js</code> from source).
         <span className="paths" style={{ display: 'block', marginTop: 8 }}>{error}</span>
       </PageState>
     ) : (
@@ -222,29 +240,20 @@ export default function App() {
   const viewOnly = !!(data.access && data.access.readOnly);
   const phone = !!(data.access && data.access.mode === 'phone');
   const phoneEdit = phone && !!data.access.edit;
+  // error: useSummary's error (the last poll failed) — Live shows "Offline".
   const sectionProps = {
-    data, period, colorMap, srcFilter, thresholds, notify, gfx, theme, onStopped, onPeriod: setPeriodKey, viewOnly, phone,
+    data, period, colorMap, srcFilter, thresholds, notify, gfx, theme, onStopped, onPeriod: setPeriodKey, viewOnly, phone, error,
   };
   const systemSection = phone ? (phoneEdit ? <PhoneSettings id="system" data={data} /> : null) : <System id="system" {...sectionProps} />;
   const activeLabel = (NAV.find((n) => n.id === active) || NAV[0]).label;
   const allSrc = data.allSources || [];
   const srcSummary = sourceSummary(srcFilter, allSrc, data.sourceMeta);
+  const liveInline = wide ? null : <Live id="live" inline {...sectionProps} />;
 
   return (
     <>
-      <div className="app">
-        <Rail
-          data={data}
-          periods={periods}
-          period={period}
-          onPeriod={setPeriodKey}
-          srcFilter={srcFilter}
-          onFilter={updateFilter}
-          colorMap={colorMap}
-          present={present}
-          active={active}
-          onStopped={onStopped}
-        />
+      <div className={cx('app', wide && 'has-insp')}>
+        <Rail data={data} present={present} active={active} onStopped={onStopped} phone={phone} />
         <main className="main">
           <TopBar data={data} error={error} title={activeLabel} period={period} srcSummary={srcSummary} theme={theme} />
           <MobileHeader
@@ -256,6 +265,17 @@ export default function App() {
             onOpen={setSheet}
           />
           <div className="content">
+            {periods.length > 0 && (
+              <ControlsBar
+                data={data}
+                periods={periods}
+                period={period}
+                onPeriod={setPeriodKey}
+                srcFilter={srcFilter}
+                onFilter={updateFilter}
+                colorMap={colorMap}
+              />
+            )}
             {error && (viewOnly ? (
               // A phone can't start the PC's server; say what is likely wrong instead.
               <WarnBar>
@@ -285,10 +305,10 @@ export default function App() {
             ) : <HomeNotices data={data} />}
             {data.hasData ? (
               <>
-                <Alerts id="alerts" {...sectionProps} />
                 <Kpis id="kpis" {...sectionProps} />
-                <Limits id="limits" {...sectionProps} />
+                {liveInline}
                 <Spend id="spend" {...sectionProps} />
+                <Limits id="limits" {...sectionProps} />
                 <Breakdown id="breakdown" {...sectionProps} />
                 <Activity id="activity" {...sectionProps} />
                 <Meshy id="meshy" {...sectionProps} />
@@ -307,8 +327,9 @@ export default function App() {
                 </Section>
                 {/* Meshy has no local logs, so it can have plenty to show on a
                     machine with no Claude/Codex history; the server must stay
-                    controllable even with no data. */}
-                <Alerts id="alerts" {...sectionProps} />
+                    controllable even with no data. Live keeps the alerts and
+                    the account meters. */}
+                {liveInline}
                 <Limits id="limits" {...sectionProps} />
                 <Meshy id="meshy" {...sectionProps} />
                 {systemSection}
@@ -317,6 +338,11 @@ export default function App() {
             <Footer data={data} />
           </div>
         </main>
+        {wide ? (
+          <aside className="insp" aria-label="Live">
+            <Live id="live" {...sectionProps} />
+          </aside>
+        ) : null}
       </div>
 
       {/* phone / tablet sheets (<1024 px) */}
@@ -377,26 +403,46 @@ export default function App() {
 }
 
 // ---- rename / home notices (page-level) ---------------------------------------------
+// payload.rename = {from, at}: the one-time "Burnglass is now Nightglass" notice
+// (the server writes its marker on the first Nightglass start of an existing
+// home and reports it for 14 days; a fresh install reports nothing). Dismissal
+// is stored under pulse-rename-notice. Never shown on a paired phone.
 // payload.homeMigration: the one-time ~/.pulse → ~/.burnglass copy. A success
 // shows a dismissible notice for two weeks; a failure (the server keeps
 // running on the old folder and retries next start) shows until it heals.
 // payload.integrations: Claude Code's status line / effort hook pointing at an
-// exe that no longer exists — Burnglass never edits ~/.claude, so it says so.
+// exe that no longer exists — Nightglass never edits ~/.claude, so it says so.
 // ONE bar per missing file (the documented effort hook is registered under two
 // hook events, so the payload repeats it; notices.integrationIssues groups
 // them), each dismissible: its signature is stored under
 // pulse-dismissed-notices, so a dismissed issue stays hidden on reload while a
 // different one still shows. The System panel keeps listing it "(missing)".
 const HOME_NOTICE_MS = 14 * 86400000;
+const PULSE_NAME = FORMER_BRANDS[1]; // the pre-2.0 name, for the ~/.pulse copy notices
 function HomeNotices({ data }) {
   const mig = data.homeMigration;
+  const ren = data.rename;
+  const phoneView = !!(data.access && data.access.mode === 'phone');
   const [hidden, setHidden] = useState(null); // the `at` dismissed this session
+  const [hiddenRename, setHiddenRename] = useState(null);
   const [hiddenSigs, setHiddenSigs] = useState(() => new Set()); // issues dismissed this session
   const bars = [];
+  if (!phoneView && ren && ren.at && Date.now() - ren.at < HOME_NOTICE_MS
+    && hiddenRename !== ren.at && !renameNoticeDismissed(ren.at)) {
+    bars.push(
+      <WarnBar
+        key="rename"
+        tone="info"
+        action={<Btn size="sm" variant="ghost" onClick={() => { dismissRenameNotice(ren.at); setHiddenRename(ren.at); }}>Dismiss</Btn>}
+      >
+        {ren.from || FORMER_BRAND} is now {BRAND}. Same data folder, same settings — nothing moved.
+      </WarnBar>,
+    );
+  }
   if (mig && mig.status === 'failed') {
     bars.push(
       <WarnBar key="mig-failed">
-        {BRAND} couldn’t copy your {FORMER_BRAND} settings into its own folder{mig.error ? <> ({mig.error})</> : null}. It keeps
+        {BRAND} couldn’t copy your {PULSE_NAME} settings into its own folder{mig.error ? <> ({mig.error})</> : null}. It keeps
         using <code>{mig.from}</code> for now and tries again at the next start. Nothing was lost.
       </WarnBar>,
     );
@@ -408,7 +454,7 @@ function HomeNotices({ data }) {
         tone="info"
         action={<Btn size="sm" variant="ghost" onClick={() => { dismissHomeNotice(mig.at); setHidden(mig.at); }}>Dismiss</Btn>}
       >
-        {FORMER_BRAND} is now {BRAND}. Your settings and history were copied from <code>{mig.from}</code> to{' '}
+        {PULSE_NAME} is now {BRAND}. Your settings and history were copied from <code>{mig.from}</code> to{' '}
         <code>{data.home}</code>. The old folder stays as a backup and is never deleted.
       </WarnBar>,
     );
@@ -443,85 +489,78 @@ function HomeNotices({ data }) {
   return bars.length ? <>{bars}</> : null;
 }
 
-// ---- brand sub-line (rail + mobile header) -------------------------------------------
-// "Every agent’s burn · v2.0.0" / "v2.0.0 · updated 12:02". The parts WRAP
-// instead of being cut: a pre-release like v2.0.0-rc.1 does not fit the
-// 240 px rail beside the tagline, and an ellipsis there removed exactly the
-// part that tells one build from another. The "·" separators are drawn
-// in CSS and clipped when a part starts a line (styles.css .bs).
+// ---- brand sub-line (top bar + mobile header) ----------------------------------------
+// "v2.0.0" / "v2.0.0 · updated 12:02". The parts WRAP instead of being cut: an
+// ellipsis on a pre-release like v2.0.0-rc.1 removed exactly the part that
+// tells one build from another. The "·" separators are drawn in CSS and
+// clipped when a part starts a line (styles.css .bs).
 function BrandSub({ version, children }) {
   return (
-    <div className="brand-sub" title={version ? `${BRAND} v${version}` : undefined}>
+    <div className="brand-sub" title={version ? `${BRAND} v${version} — Every agent, under one glass` : undefined}>
       <span className="bs">{children}</span>
     </div>
   );
 }
 
-// ---- rail ----------------------------------------------------------------------------
-function Rail({ data, periods, period, onPeriod, srcFilter, onFilter, colorMap, present, active, onStopped }) {
-  const allSrc = data.allSources || [];
+// First character of an account label, for the avatar circles.
+function initialOf(label) {
+  const ch = Array.from(String(label || '').trim())[0];
+  return ch ? ch.toUpperCase() : '?';
+}
+
+// ---- icon rail (≥1024) -----------------------------------------------------------------
+// Brand mark (back to top) · one 40×40 icon link per section on the page, a
+// tooltip to the right, the active one on --panel-3 with a 3 px accent bar on the
+// rail's edge; the alert count as a small amber badge on Limits. Bottom: Mini
+// view, Stop (never on a phone) and the signed-in Claude account's avatar.
+function Rail({ data, present, active, onStopped, phone }) {
   const alertsN = (data.alerts || []).length;
+  const acct = signedInLabel(data);
   return (
-    <aside className="rail" aria-label="Navigation and filters">
+    <nav className="rail" aria-label="Sections">
       <div className="rail-in">
-        <div className="brand">
-          <BrandMark size={30} />
-          <div className="mh-brand">
-            <div className="brand-name"><Wordmark label={BRAND} /></div>
-            <BrandSub version={data.version}>
-              <span className="bs-it">Every agent’s burn</span>
-              <span className="bs-it mono">v{data.version}</span>
-            </BrandSub>
-          </div>
+        <Tip content={`${BRAND} — back to the top`} side="right">
+          <a className="rail-mark" href="#kpis" aria-label={`${BRAND}, back to the top`} onClick={(e) => goTo('kpis', e)}>
+            <BrandMark size={34} />
+          </a>
+        </Tip>
+        <div className="rnav">
+          {NAV.filter((n) => present.includes(n.id)).map((n) => {
+            const badge = n.id === 'limits' && alertsN > 0;
+            const name = badge ? `${n.label}, ${alertsN} active alert${alertsN === 1 ? '' : 's'}` : n.label;
+            return (
+              <Tip key={n.id} content={name} side="right">
+                <a
+                  href={'#' + n.id}
+                  className={active === n.id ? 'on' : undefined}
+                  aria-current={active === n.id ? 'location' : undefined}
+                  aria-label={name}
+                  onClick={(e) => goTo(n.id, e)}
+                >
+                  <Icon name={n.icon} size={20} />
+                  {badge ? <span className="count" aria-hidden="true">{alertsN}</span> : null}
+                </a>
+              </Tip>
+            );
+          })}
         </div>
-
-        <nav className="nav" aria-label="Sections">
-          {NAV.filter((n) => present.includes(n.id)).map((n) => (
-            <a
-              key={n.id}
-              href={'#' + n.id}
-              className={active === n.id ? 'on' : undefined}
-              aria-current={active === n.id ? 'location' : undefined}
-              onClick={(e) => goTo(n.id, e)}
-            >
-              <Icon name={n.icon} />{n.label}
-              {n.id === 'limits' && alertsN > 0 ? <span className="count" title={`${alertsN} active alert${alertsN === 1 ? '' : 's'}`}>{alertsN}</span> : null}
-            </a>
-          ))}
-        </nav>
-
-        {periods.length > 0 && (
-          <div className="rail-grp">
-            <div className="rail-h" id="rail-period-h">Period</div>
-            <PeriodList periods={periods} value={period?.key} onChange={onPeriod} labelledBy="rail-period-h" />
-          </div>
-        )}
-
-        {allSrc.length >= 2 && (
-          <div className="rail-grp">
-            <div className="rail-h">
-              <span id="rail-src-h">Sources</span>
-              {srcFilter.length > 0 && <button type="button" className="link" onClick={() => onFilter([])}>Select all</button>}
-            </div>
-            <SourceList all={allSrc} filter={srcFilter} onChange={onFilter} colorMap={colorMap} period={period} data={data} labelledBy="rail-src-h" />
-          </div>
-        )}
-        {allSrc.length === 1 && (
-          <div className="rail-grp">
-            <div className="rail-h">Source</div>
-            <div className="opt on" aria-disabled="true"><Swatch color={colorMap.get(allSrc[0])} /><span className="lbl">{srcLabel(allSrc[0], data.sourceMeta)}</span></div>
-          </div>
-        )}
-
         <div className="rail-foot">
-          <AllTime data={data} />
-          <div className="rail-actions">
-            <Btn size="sm" icon="mini" onClick={openMini} title="Open the compact side view (limits, resets, spend at a glance)">Mini view</Btn>
-            {data.access && data.access.mode === 'phone' ? null : <StopButton variant="icon" onStopped={onStopped} />}
-          </div>
+          <Tip content="Mini view — the compact side view (limits, resets, spend at a glance)" side="right">
+            <button type="button" className="rbtn" aria-label="Open the mini view" onClick={openMini}>
+              <Icon name="mini" size={20} />
+            </button>
+          </Tip>
+          {phone ? null : <StopButton variant="rail" onStopped={onStopped} />}
+          {acct ? (
+            <Tip content={`Signed in: ${acct}`} side="right">
+              <a className="avatar" href="#limits" aria-label={`Signed in to Claude Code as ${acct} — see Limits & budget`} onClick={(e) => goTo('limits', e)}>
+                {initialOf(acct)}
+              </a>
+            </Tip>
+          ) : null}
         </div>
       </div>
-    </aside>
+    </nav>
   );
 }
 
@@ -535,7 +574,8 @@ function AllTime({ data }) {
   );
 }
 
-// Single-choice period list (radiogroup, roving focus, arrow keys).
+// Single-choice period list (radiogroup, roving focus, arrow keys) — the
+// mobile Period sheet.
 function PeriodList({ periods, value, onChange, labelledBy }) {
   const rolling = periods.filter((p) => p.key.startsWith('last'));
   const months = periods.filter((p) => !p.key.startsWith('last'));
@@ -583,10 +623,11 @@ function PeriodList({ periods, value, onChange, labelledBy }) {
   );
 }
 
-// Multi-select source list. Semantics identical to the old chips: [] = all;
-// selecting every source resets to []; the last checked source can't be
-// unchecked (an empty selection would silently mean "all" again).
-function SourceList({ all, filter, onChange, colorMap, period, data, labelledBy, noOnly }) {
+// Source filter semantics, shared by the controls bar's chips and the mobile
+// Sources sheet: [] = all; selecting every source resets to []; the last
+// checked source can't be unchecked (an empty selection would silently mean
+// "all" again); "only" keeps one.
+function sourceToggler(all, filter, onChange) {
   const set = new Set(filter);
   const allOn = set.size === 0;
   const isOn = (s) => allOn || set.has(s);
@@ -602,15 +643,24 @@ function SourceList({ all, filter, onChange, colorMap, period, data, labelledBy,
   function only(s) {
     onChange(all.length <= 1 ? [] : [s]);
   }
+  return { isOn, toggle, only };
+}
+// The amount shown beside a source: its cost in the selected period.
+function sourceAmount(s, on, period) {
+  const row = period && period.bySource ? period.bySource[s] : null;
+  return row ? money(row.cost) : (on ? money(0) : '—');
+}
+
+// Multi-select source list (the mobile Sources sheet).
+function SourceList({ all, filter, onChange, colorMap, period, data, labelledBy, noOnly }) {
+  const { isOn, toggle, only } = sourceToggler(all, filter, onChange);
   return (
     <div role="group" aria-labelledby={labelledBy} aria-label={labelledBy ? undefined : 'Sources'}>
       {all.map((s) => {
         const on = isOn(s);
-        const row = period && period.bySource ? period.bySource[s] : null;
-        const amt = row ? money(row.cost) : (on ? money(0) : '—');
         const label = srcLabel(s, data.sourceMeta);
         return (
-          <div className="srcrow" key={s}>
+          <div className={cx('srcrow', !noOnly && 'can-only')} key={s}>
             <button
               type="button"
               role="checkbox"
@@ -623,7 +673,7 @@ function SourceList({ all, filter, onChange, colorMap, period, data, labelledBy,
               <Swatch color={colorMap.get(s)} />
               <span className="lbl">{label}</span>
               {estimatedIn(s, data, period) && <Est title={s === API_SOURCE ? API_EST_TITLE : undefined} />}
-              <span className="amt">{amt}</span>
+              <span className="amt">{sourceAmount(s, on, period)}</span>
             </button>
             {!noOnly && (
               <button type="button" className="only" tabIndex={-1} onClick={() => only(s)} title={`Show only ${label}`}>only</button>
@@ -642,28 +692,94 @@ function sourceSummary(filter, all, meta) {
   return `${filter.length} of ${all.length} sources`;
 }
 
-// ---- live status -------------------------------------------------------------------------
-function liveStatus(data, error) {
-  if (error) return { tone: 'warn', head: 'Offline', parts: ['server unreachable, retrying'], latest: null, stale: false };
-  const st = data.agentState;
-  const an = data.activeNow;
-  const who = providerWord;
-  let head;
-  if (st) head = who(st.provider) + ' ' + (st.state === 'waiting' ? 'waiting on you' : st.state);
-  else if (an) head = who(an.provider) + ' active';
-  else head = data.latestTs ? 'No live session' : 'No usage yet';
-  const parts = [];
-  if (an) {
-    if (an.model) parts.push(prettyModel(an.model));
-    if (an.ultracode) parts.push('Ultracode');
-    else if (an.effort) parts.push(effortLabel(an.effort));
-    if (an.sessions) parts.push(an.sessions + (an.sessions === 1 ? ' session' : ' sessions'));
-    if (an.subagents) parts.push(an.subagents + (an.subagents === 1 ? ' subagent' : ' subagents'));
-  }
-  const stale = !!(data.latestTs && data.generatedAt - data.latestTs > 3 * 3600 * 1000);
-  return { tone: 'ok', head, parts, latest: data.latestTs ? ago(data.latestTs) : null, stale };
+// ---- controls bar (≥1024, first row of .content) ----------------------------------------
+// Period: the rolling windows as a segmented 7D 14D 30D 90D 180D (payload order),
+// the calendar months in a native <select> ("Month" while a rolling window is
+// on). Sources: one toggle chip each — swatch, label, the period amount, Est.
+function ControlsBar({ data, periods, period, onPeriod, srcFilter, onFilter, colorMap }) {
+  const rolling = periods.filter((p) => /^last\d+$/.test(p.key));
+  const months = periods.filter((p) => !/^last\d+$/.test(p.key));
+  const monthOn = !!(period && months.some((m) => m.key === period.key));
+  const allSrc = data.allSources || [];
+  return (
+    <div className="ctrlbar">
+      <div className="cb-time">
+        {rolling.length > 0 && (
+          <Seg
+            className="mono"
+            label="Rolling period"
+            value={period ? period.key : null}
+            onChange={onPeriod}
+            options={rolling.map((p) => ({ value: p.key, label: p.key.replace(/^last(\d+)$/, '$1D'), title: `${p.label} · ${money(p.cost)}` }))}
+          />
+        )}
+        {months.length > 0 && (
+          <span className={cx('selectw', monthOn && 'on')}>
+            <select
+              aria-label="Calendar month"
+              value={monthOn ? period.key : ''}
+              onChange={(e) => { if (e.target.value) onPeriod(e.target.value); }}
+            >
+              <option value="" disabled>Month</option>
+              {months.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
+            </select>
+            <Icon name="down" size={14} />
+          </span>
+        )}
+      </div>
+      {allSrc.length >= 2 ? (
+        <SourceChips all={allSrc} filter={srcFilter} onChange={onFilter} colorMap={colorMap} period={period} data={data} />
+      ) : allSrc.length === 1 ? (
+        <div className="chips" role="group" aria-label="Source">
+          <span className="chip">
+            <span className="chip-b" aria-disabled="true">
+              <Swatch color={colorMap.get(allSrc[0])} />
+              <span className="lbl">{srcLabel(allSrc[0], data.sourceMeta)}</span>
+              {estimatedIn(allSrc[0], data, period) && <Est title={allSrc[0] === API_SOURCE ? API_EST_TITLE : undefined} />}
+              <span className="amt">{sourceAmount(allSrc[0], true, period)}</span>
+            </span>
+          </span>
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
+// Source chips: role="checkbox" toggles; double-click (or the hover "only"
+// button) keeps just that source; "Select all" returns to every source.
+function SourceChips({ all, filter, onChange, colorMap, period, data }) {
+  const { isOn, toggle, only } = sourceToggler(all, filter, onChange);
+  return (
+    <div className="chips" role="group" aria-label="Sources">
+      {all.map((s) => {
+        const on = isOn(s);
+        const label = srcLabel(s, data.sourceMeta);
+        return (
+          <span className="chip can-only" key={s}>
+            <button
+              type="button"
+              role="checkbox"
+              aria-checked={on}
+              className="chip-b"
+              onClick={() => toggle(s)}
+              onDoubleClick={() => only(s)}
+              title={(s !== label ? s + ' — ' : '') + 'double-click to show only this source'}
+            >
+              <Swatch color={colorMap.get(s)} />
+              <span className="lbl">{label}</span>
+              {estimatedIn(s, data, period) && <Est title={s === API_SOURCE ? API_EST_TITLE : undefined} />}
+              <span className="amt">{sourceAmount(s, on, period)}</span>
+            </button>
+            <button type="button" className="only" tabIndex={-1} onClick={() => only(s)} title={`Show only ${label}`}>only</button>
+          </span>
+        );
+      })}
+      {filter.length > 0 && <button type="button" className="cb-all" onClick={() => onChange([])}>Select all</button>}
+    </div>
+  );
+}
+
+// ---- live status (lib.liveStatus: one reading for the chip, the header and Live) ----------
 function LiveText({ s }) {
   return (
     <>
@@ -673,40 +789,50 @@ function LiveText({ s }) {
     </>
   );
 }
+const liveTitle = (s) => [s.head, ...s.parts, s.latest].filter(Boolean).join(' · ');
 
 // ---- top bar (≥1024) -----------------------------------------------------------------------
 function TopBar({ data, error, title, period, srcSummary, theme }) {
   const s = liveStatus(data, error);
   const upd = data.update || {};
+  const acct = signedInLabel(data);
   return (
     <header className="topbar">
+      <div className="tb-brand">
+        <Wordmark label={BRAND} cap={10.5} />
+        <BrandSub version={data.version}>
+          <span className="bs-it">v{data.version}</span>
+        </BrandSub>
+      </div>
+      <span className="vsep" aria-hidden="true" />
       <div className="tb-title">
         <h1>{title}</h1>
         <span className="crumb">
           <b>{period ? period.label : '—'}</b>
-          {(data.allSources || []).length ? <> · {srcSummary.replace(/^All /, 'all ')}</> : null}
+          {(data.allSources || []).length ? <> · {srcSummary}</> : null}
         </span>
       </div>
       <div className="tb-sp" />
-      {signedInLabel(data) ? (
-        <Pill icon="key" href="#limits" title="The Claude account signed in to Claude Code now — limits, tray, strip and status line follow it">{signedInLabel(data)}</Pill>
-      ) : null}
-      <span className="live" title="What your agents are doing right now (latest main-conversation activity)">
-        <span className={cx('dot', s.tone === 'warn' && 'warn')} aria-hidden="true" />
-        <span className="lt"><LiveText s={s} /></span>
-      </span>
-      <div className="tb-meta" title="Refreshes every 10 seconds">
-        <span className="tb-ref">Updated </span>
-        <b key={data.generatedAt} className="tick-flash">{clockTime(data.generatedAt)}</b>
-      </div>
-      <span className="vsep" aria-hidden="true" />
       <div className="tb-actions">
-        {data.reach && (data.reach.downloads != null || data.reach.stars != null) && <ReachPill reach={data.reach} className="reach" />}
+        {acct ? (
+          <Pill className="tb-acct" href="#limits" title="The Claude account signed in to Claude Code now — limits, tray, strip and status line follow it">
+            <span className="avatar-s" aria-hidden="true">{initialOf(acct)}</span>
+            <span className="lt">{acct}</span>
+          </Pill>
+        ) : null}
         {/* Points at System, which a view-only phone doesn't have. */}
         {upd.status === 'available' && !(data.access && data.access.readOnly) && (
           <Pill tone="accent" icon="arrowup" href="#system" title="Update available — see System">v{upd.latest} available</Pill>
         )}
-        <IconBtn icon="mini" label="Open the mini view" onClick={openMini} />
+        {data.reach && (data.reach.downloads != null || data.reach.stars != null) && <ReachPill reach={data.reach} className="reach" />}
+        <span className="live" title={liveTitle(s)}>
+          <span className={cx('dot', s.tone === 'warn' ? 'warn' : !s.active && 'idle')} aria-hidden="true" />
+          <span className="lt"><b>{s.word}</b></span>
+        </span>
+        <div className="tb-meta" title="Refreshes every 10 seconds">
+          <span className="tb-ref">Updated </span>
+          <b key={data.generatedAt} className="tick-flash">{clockTime(data.generatedAt)}</b>
+        </div>
         <ThemeToggle theme={theme} />
       </div>
     </header>
@@ -761,7 +887,7 @@ function MobileHeader({ data, error, period, srcSummary, multiSource, onOpen }) 
           <IconBtn icon="menu" label="Menu" aria-haspopup="dialog" onClick={() => onOpen('menu')} />
         </div>
         <div className="mh-status">
-          <span className={cx('dot', s.tone === 'warn' && 'warn')} aria-hidden="true" />
+          <span className={cx('dot', s.tone === 'warn' ? 'warn' : !s.active && 'idle')} aria-hidden="true" />
           <span className="t"><LiveText s={s} /></span>
         </div>
       </header>
@@ -822,7 +948,7 @@ function Footer({ data }) {
         </div>
       </div>
       <div className="foot-r">
-        {BRAND} v{data.version}
+        <span className="foot-brand"><BrandMark size={18} />{BRAND} v{data.version}</span>
         {data.reach && (data.reach.downloads != null || data.reach.stars != null) && (
           <>
             <br />
@@ -838,7 +964,7 @@ function Footer({ data }) {
 }
 
 // ---- whole-page states (no payload yet / stopped) -------------------------------------------------
-// icon="brand" shows the Burnglass mark (loading); any other icon sits in a
+// icon="brand" shows the Nightglass mark (loading); any other icon sits in a
 // neutral tile, or an amber one with tone="warn" (the server can't be reached).
 function PageState({ icon, tone, title, children }) {
   return (

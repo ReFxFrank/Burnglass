@@ -38,7 +38,7 @@ TMP=$(mktemp -d)
 cleanup() { [ -n "${MOCKPID:-}" ] && kill "$MOCKPID" 2>/dev/null; rm -rf "$TMP"; }
 trap cleanup EXIT
 
-for v in $(env | sed -n 's/^\(BURNGLASS_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
+for v in $(env | sed -n 's/^\(\(BURNGLASS\|NIGHTGLASS\)_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
 unset PULSE_HISTORY_DIR PULSE_MODES_FILE PULSE_CLAUDE_JSON CLAUDE_CONFIG_DIR
 IS_WIN=0; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) IS_WIN=1 ;; esac
 mkdir -p "$TMP/profile/AppData/Roaming" "$TMP/profile/AppData/Local" "$TMP/cfg/claude/projects/p" "$TMP/home" "$TMP/none"

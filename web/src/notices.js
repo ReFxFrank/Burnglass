@@ -8,8 +8,8 @@
 
 // The executable users double-click to start the server again. A DEFAULT only:
 // prefer payload.exeName, the running exe's real filename — a self-updated v1
-// install is still called pulse.exe (null when running from source).
-export const EXE_NAME = 'burnglass.exe';
+// install is still called pulse.exe or burnglass.exe (null when running from source).
+export const EXE_NAME = 'nightglass.exe';
 
 // The running exe's own file name when the server reports one (a self-updated
 // v1 install is still pulse.exe), else the default. `data` may be null
@@ -19,17 +19,28 @@ export function exeName(data) {
   return (data && typeof data.exeName === 'string' && data.exeName) || EXE_NAME;
 }
 
+// The file names to suggest when the server says nothing (no payload yet, or a
+// source run): an upgraded install keeps its own name — a one-click update
+// never renames the exe, and an installer upgrade keeps the old file as a twin
+// — so most existing installs have burnglass.exe or pulse.exe, not
+// nightglass.exe. With payload.exeName, just that one name.
+export const OLDER_EXE_NAMES = ['burnglass.exe', 'pulse.exe'];
+export function startFileNames(data) {
+  if (data && typeof data.exeName === 'string' && data.exeName) return [data.exeName];
+  return [EXE_NAME, ...OLDER_EXE_NAMES];
+}
+
 // How help copy tells the user to run THIS server again, from payload fields
 // only (the payload has no platform field, and none is needed):
 //   - from source (payload.packaged === false, exeName null): `node server.js`
 //     on every OS — the same command the server's own log prints;
 //   - a packaged Windows exe (its name ends in .exe): the bare file name, which
 //     cmd runs from the exe's folder; double-click + shortcuts apply;
-//   - a packaged Linux/macOS binary (burnglass-linux / -macos): `./<name>`,
+//   - a packaged Linux/macOS binary (nightglass-linux / -macos): `./<name>`,
 //     as the README runs it — it is not on PATH;
 //   - no payload yet: the Windows default (the unreachable page adds the
 //     source form itself).
-// A name with spaces or shell characters — a browser's "burnglass (1).exe" —
+// A name with spaces or shell characters — a browser's "nightglass (1).exe" —
 // is quoted so the command still works when pasted.
 // Returns { cmd, file, source, windows, shortcuts }: `cmd` = the command
 // prefix for a CLI flag, `file` = the file to double-click (null from

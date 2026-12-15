@@ -2,66 +2,95 @@
    Solid surfaces, tokens only, no blur, nothing animated. Owned with mini.jsx
    (not a dashboard section). Meter bars use the shared .meter primitive
    (ui.jsx MeterBar) so ticks, projection hatch and warn/crit colours match
-   the dashboard exactly. */
-.mini { max-width: 380px; margin: 0 auto; padding: 12px 12px 24px; display: flex; flex-direction: column; gap: 10px; }
-.minitop { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+   the dashboard exactly.
+   Observatory look: hairline cards, mono caps heads and labels, display-font
+   figures (% used, donut total, the day totals), mono meta and amounts. */
+.mini { max-width: 380px; margin: 0 auto; padding: 14px 12px 24px; display: flex; flex-direction: column; gap: 12px; }
+.minitop { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 0 2px; }
 .minibrand { display: inline-flex; align-items: center; gap: 6px; min-width: 0; } /* gap = 17/64 of the 24 px mark */
-.minifull { display: inline-flex; align-items: center; gap: 2px; font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; border-radius: var(--r-xs); }
+.minifull {
+  display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; border-radius: var(--r-xs);
+  font: var(--fw-med) var(--fs-micro)/var(--lh-micro) var(--font-mono); letter-spacing: var(--track-caps); text-transform: uppercase;
+  color: var(--text-3);
+}
 .minifull:hover { color: var(--text); }
 .minialert {
   display: flex; align-items: center; gap: 8px; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text);
-  background: var(--warn-soft); border: 1px solid var(--warn-line); border-radius: var(--r-md); padding: 6px 10px; min-width: 0;
+  background: var(--warn-soft); border: 1px solid var(--warn-line); border-radius: var(--r-sm); padding: 8px 12px; min-width: 0;
 }
 .minialert .ic-sm { color: var(--warn); flex: none; }
 .minialert span { min-width: 0; overflow-wrap: anywhere; }
-.minicard { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-md); padding: 10px 12px 12px; min-width: 0; }
+.minicard { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-md); padding: 14px 16px 16px; min-width: 0; }
 .minihead {
-  display: flex; align-items: center; gap: 6px; margin-bottom: 10px;
-  font-size: var(--fs-2xs); line-height: var(--lh-2xs); font-weight: var(--fw-semi); letter-spacing: var(--track-caps);
-  text-transform: uppercase; color: var(--text-3); min-width: 0;
+  display: flex; align-items: center; gap: 8px; margin-bottom: 14px; min-width: 0;
+  font: var(--fw-med) var(--fs-micro)/var(--lh-micro) var(--font-mono); letter-spacing: .12em;
+  text-transform: uppercase; color: var(--text-2);
 }
 .minihead-spend { justify-content: space-between; gap: 8px; }
-.minisub { text-transform: none; letter-spacing: 0; font-weight: var(--fw-reg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.minisub {
+  font: var(--fw-reg) var(--fs-2xs)/var(--lh-2xs) var(--font-sans); text-transform: none; letter-spacing: 0; color: var(--text-3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+}
 .minihint { font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); }
 
 /* meter rows: label + "% used" · bar · projection + countdown */
-.mini-rows { display: flex; flex-direction: column; gap: 12px; }
-.mini-row { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-.mini-row .top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: var(--fs-xs); min-width: 0; }
-.mini-row .mini-lbl { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.mini-row .mini-pct { color: var(--text); font-weight: var(--fw-semi); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mini-rows { display: flex; flex-direction: column; gap: 14px; }
+.mini-row { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.mini-row .top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; min-width: 0; }
+.mini-row .mini-lbl { font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.mini-row .mini-pct {
+  font: var(--fw-med) var(--fs-lg)/1 var(--font-display); letter-spacing: -.01em; font-variant-numeric: tabular-nums;
+  color: var(--text); white-space: nowrap;
+}
+.mini-row .mini-pct small { font: var(--fw-med) var(--fs-2xs)/1 var(--font-mono); letter-spacing: 0; color: var(--text-3); margin-left: 1px; }
 .mini-row .mini-pct.warn { color: var(--warn); }
 .mini-row .mini-pct.crit { color: var(--crit); }
-.mini-row .bot { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fs-2xs); line-height: var(--lh-2xs); color: var(--text-3); font-variant-numeric: tabular-nums; min-width: 0; }
-.mini-row .bot b { color: var(--text-2); font-weight: var(--fw-semi); }
-.mini-row .mini-proj { cursor: help; border-radius: var(--r-xs); }
+.mini-row .bot {
+  display: flex; justify-content: space-between; gap: 8px; min-width: 0;
+  font: var(--fw-med) var(--fs-2xs)/var(--lh-2xs) var(--font-mono); color: var(--text-3); font-variant-numeric: tabular-nums;
+}
+.mini-row .bot b { color: var(--text-2); font-weight: var(--fw-med); }
+.mini-row .mini-proj { cursor: help; border-radius: var(--r-xs); color: var(--text-2); }
 .mini-row .mini-proj.warn { color: var(--warn); }
 .mini-row .mini-proj.crit { color: var(--crit); }
 .mini-row.stale { opacity: .6; }
 
 /* spend: tabs · donut + legend · stats · trend */
-.mini .minitabs { margin-bottom: 12px; }
-.minidonutrow { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; min-width: 0; }
+.mini .minitabs { margin-bottom: 14px; }
+.minidonutrow { display: flex; align-items: center; gap: 16px; margin-bottom: 14px; min-width: 0; }
 .minidonut { width: 104px; height: 104px; flex: none; }
-.minidonutlbl { fill: var(--text); font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.minilegend { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.minilegrow { display: flex; align-items: center; gap: 7px; font-size: var(--fs-xs); min-width: 0; }
+.minidonutcap { fill: var(--text-3); font: var(--fw-med) 8px var(--font-mono); letter-spacing: .1em; }
+.minidonutlbl { fill: var(--text); font: var(--fw-med) 12.5px var(--font-display); letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.minilegend { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+.minilegrow { display: flex; align-items: center; gap: 8px; font-size: var(--fs-xs); line-height: var(--lh-xs); min-width: 0; }
 .minilegrow i { width: 8px; height: 8px; border-radius: 2px; flex: none; }
 .minilegname { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.minilegval { margin-left: auto; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.ministats { display: flex; flex-direction: column; margin-bottom: 12px; border-top: 1px solid var(--line); }
-.ministat { display: flex; align-items: baseline; gap: 8px; font-size: var(--fs-xs); padding: 6px 0; border-bottom: 1px solid var(--line); min-width: 0; }
-.ministat span { color: var(--text-2); white-space: nowrap; }
-.ministat em { font-style: normal; color: var(--text-3); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; margin-left: auto; white-space: nowrap; }
-.ministat b { color: var(--text); font-weight: var(--fw-semi); font-variant-numeric: tabular-nums; min-width: 72px; text-align: right; white-space: nowrap; }
-.minitrendhead { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 5px; }
-.minitrendhead span { font-size: var(--fs-2xs); color: var(--text-2); font-weight: var(--fw-semi); }
-.minitrendhead em { font-style: normal; font-size: var(--fs-2xs); color: var(--text-3); }
+.minilegval { margin-left: auto; font: var(--fw-med) var(--fs-2xs)/var(--lh-xs) var(--font-mono); color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ministats { display: flex; flex-direction: column; margin-bottom: 14px; border-top: 1px solid var(--line); }
+.ministat { display: flex; align-items: baseline; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); min-width: 0; }
+.ministat span {
+  font: var(--fw-med) var(--fs-micro)/var(--lh-micro) var(--font-mono); letter-spacing: var(--track-caps); text-transform: uppercase;
+  color: var(--text-3); white-space: nowrap;
+}
+.ministat em {
+  font: normal var(--fw-med) var(--fs-2xs)/var(--lh-2xs) var(--font-mono); color: var(--text-3); font-variant-numeric: tabular-nums;
+  margin-left: auto; white-space: nowrap;
+}
+.ministat b {
+  font: var(--fw-med) var(--fs-md)/var(--lh-md) var(--font-display); letter-spacing: -.01em; color: var(--text);
+  font-variant-numeric: tabular-nums; min-width: 76px; text-align: right; white-space: nowrap;
+}
+.minitrendhead { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.minitrendhead span {
+  font: var(--fw-med) var(--fs-micro)/var(--lh-micro) var(--font-mono); letter-spacing: var(--track-caps); text-transform: uppercase;
+  color: var(--text-3);
+}
+.minitrendhead em { font: normal var(--fw-med) var(--fs-2xs)/var(--lh-2xs) var(--font-mono); color: var(--text-3); }
 .minitrend { display: flex; align-items: stretch; gap: 2px; height: 36px; border-bottom: 1px solid var(--axis); }
-.minitrend .mt-col { flex: 1; min-width: 2px; display: flex; align-items: flex-end; }
+.minitrend .mt-col { flex: 1; min-width: 2px; display: flex; align-items: flex-end; border-radius: 2px 2px 0 0; }
 .minitrend .mt-col:hover { background: var(--hover); }
 /* neutral days + today in the accent, as the dashboard's Codex tokens/day bars
-   (--bar sits too close to the accent to mark "today": 1.5:1 dark, 1.2:1 light).
-   --text-4 vs today: 3.4:1 both themes; vs the panel: 3.1:1 dark, 2.6:1 light. */
+   (--bar sits too close to the accent to mark "today"). --text-4 keeps the
+   past days quiet; today is the one accent mark. */
 .minitrend i { display: block; width: 100%; border-radius: 2px 2px 0 0; background: var(--text-4); }
 .minitrend i.today { background: var(--accent); }

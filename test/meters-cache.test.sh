@@ -56,7 +56,7 @@ mkdir -p "$CL/projects/demo" "$PH"
 # delete THAT home's meters-cache.json and rewrite its config.json — start()
 # pins both to $PH. An inherited HISTORY_DIR / MODES_FILE would do the same for
 # those two paths; unset, they default to inside $PH.
-unset BURNGLASS_HISTORY_DIR PULSE_HISTORY_DIR BURNGLASS_MODES_FILE PULSE_MODES_FILE
+unset NIGHTGLASS_HOME NIGHTGLASS_HISTORY_DIR NIGHTGLASS_MODES_FILE BURNGLASS_HISTORY_DIR PULSE_HISTORY_DIR BURNGLASS_MODES_FILE PULSE_MODES_FILE
 # Windows: the Claude desktop session-title store is read from %APPDATA% on
 # every (unmemoized) summary — an empty dir keeps that off the real profile and
 # out of B's timing.
@@ -419,7 +419,7 @@ mode "m=ok"
 stop
 
 # ---- N: a rejected login latches until the credentials change (2.7.5) --------------------------
-# Burnglass never refreshes a token, so after a 401 every retry with the same
+# Nightglass never refreshes a token, so after a 401 every retry with the same
 # saved login is a certain 401 that still spends the account's per-account
 # limit (a night of them earned hour-long 429s). N runs a 1 s cadence (error
 # wait 2 s) so a missing latch would show up as extra requests within seconds.
@@ -429,7 +429,7 @@ CREDS=$CL/.credentials.json; export CREDS
 cp "$CREDS" "$TMP/creds.good"
 # The owner's case: the saved token is PAST its expiresAt (the mock's /usage
 # accepts this token again once it is back in ok mode — the expiry is only
-# what Burnglass reads locally). A rejection then latches hard.
+# what Nightglass reads locally). A rejection then latches hard.
 echo '{"claudeAiOauth":{"accessToken":"sk-test-oauth-token","expiresAt":1000}}' > "$CREDS"
 CXD=$TMP/codex; mkdir -p "$CXD"
 echo '{"tokens":{"access_token":"fake-cx-expired-token","account_id":"acc-x"}}' > "$CXD/auth.json"

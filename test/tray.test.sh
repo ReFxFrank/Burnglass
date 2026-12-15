@@ -369,7 +369,7 @@ ok((pe.message || "").length <= 300 && typeof pe.at === "number", "message cappe
 ok(/running scripts is disabled/.test(R("d-policy-err.log")), "stderr captured in <home>/tray-error.log");
 const logs = (f) => (J(f).lines || []).map((x) => x.level + " " + x.text).join("\n"); // the dashboard log tail
 const d1 = logs("d1-logs.json");
-ok((d1.match(/^warn \[burnglass\] tray icon exited \(exit code 3, \d+ s after start\): File ~/gm) || []).length === 1,
+ok((d1.match(/^warn \[nightglass\] tray icon exited \(exit code 3, \d+ s after start\): File ~/gm) || []).length === 1,
    "one warning in the dashboard log for the failed start");
 ok(typeof (J("d-policy-en.json").tray || {}).running !== "undefined", "enable reply carries the diagnosis fields (additive)");
 
@@ -382,7 +382,7 @@ ok(r.running === true && r.starting === false && r.lastError === null && typeof 
 const off = tr("d-off.json");
 ok(off.enabled === false && off.alive === false && off.lastError === null, "disable: it exits 0 and that is not an error");
 ok(off.running === false, "the polling tray exited: running ends at once (its ?pid= matched the child), not 75 s later");
-ok(/^info \[burnglass\] tray icon exited after \d+s \(its last line: turned off in the dashboard/m.test(d1), "normal exit logged at info with its last line");
+ok(/^info \[nightglass\] tray icon exited after \d+s \(its last line: turned off in the dashboard/m.test(d1), "normal exit logged at info with its last line");
 const q = tr("d-quick.json"), qe = q.lastError || {};
 ok(qe.code === 0 && qe.kind === "error" && /starting \(fake\)/.test(qe.message || "") && q.running === false,
    "exit 0 seconds after start while wanted = an early-exit error, its last line as the message (got " + JSON.stringify(q) + ")");
@@ -391,14 +391,14 @@ ok(mn.lastError === null && mn.running === false && mn.alive === false, "an earl
 const mw = tr("d-menuwarn.json");
 ok(mw.lastError === null && mw.alive === false,
    "the same after an earlier non-fatal WARN line: the LAST line decides, not the summary's pick (got " + JSON.stringify(mw.lastError) + ")");
-ok(/^info \[burnglass\] tray icon exited after \d+s \(its last line: Exit tray chosen from the menu/m.test(d1) && !/^warn .*tray icon exited .*icon-handle helper/m.test(d1),
+ok(/^info \[nightglass\] tray icon exited after \d+s \(its last line: Exit tray chosen from the menu/m.test(d1) && !/^warn .*tray icon exited .*icon-handle helper/m.test(d1),
    "…logged at info with its real last line, no warning");
 
 const l = tr("d-lock.json"), le = l.lastError || {};
 ok(le.code === 4 && le.kind === "lock" && /already owns the icon/.test(le.message || ""), "lost icon lock: code 4, kind lock");
 ok(l.running === null, "running is null (unknown) while another instance may hold the icon (got " + l.running + ")");
 const d2 = logs("d2-logs.json");
-ok(/^info \[burnglass\] tray icon exited \(exit code 4/m.test(d2) && !/^warn .*tray icon exited/m.test(d2), "lost lock logged at info, not as a warning");
+ok(/^info \[nightglass\] tray icon exited \(exit code 4/m.test(d2) && !/^warn .*tray icon exited/m.test(d2), "lost lock logged at info, not as a warning");
 ok(tr("d-lock2.json").running === null, "a plain /api/statusline poll (status line helper) is not a tray");
 const lg = tr("d-legacy.json");
 ok(lg.running === true && lg.lastError === null, "a WindowsPowerShell-UA poll (pre-rc.3 tray) counts as running and clears lastError");
@@ -433,7 +433,7 @@ ok(/AbandonedMutexException/.test(src), "an abandoned icon lock still counts as 
 // The compiled guard: DPI awareness (the owner's 4K/150% log said "16px") and
 // a C# ThreadException handler (no .NET "Unhandled exception" dialog), in its
 // own try/catch, before the first control and before the icon size is read.
-const guardAt = lines.findIndex((x) => /\[BurnglassTrayGuard\]::DpiAware\(\); \[BurnglassTrayGuard\]::Install\(\$logFile\)/.test(x));
+const guardAt = lines.findIndex((x) => /\[NightglassTrayGuard\]::DpiAware\(\); \[NightglassTrayGuard\]::Install\(\$logFile\)/.test(x));
 const niAt = lines.findIndex((x) => /New-Object System\.Windows\.Forms\.NotifyIcon/.test(x));
 const sizeAt = lines.findIndex((x) => /SmallIconSize/.test(x));
 ok(guardAt > 0 && /^\s*try \{ Add-Type -ReferencedAssemblies System\.Windows\.Forms -TypeDefinition '/.test(lines[guardAt]) && /^\s*catch \{ Write-BgLog \('error guard unavailable/.test(lines[guardAt + 1]),
@@ -472,8 +472,8 @@ else {
   ok(HANDLERS === "ran", "menu-handler harness cut from the real tray.ps1 (" + HANDLERS + ")");
   ok(/^HANDLER Open dashboard = returned\r?$/m.test(hout) && /^HANDLER Open mini overview = returned\r?$/m.test(hout),
      "a failing Start-Process stays inside its menu handler, dispatched like WinForms (" + ((hout.match(/^HANDLER .*/mg) || []).join(" | ") || hout.slice(0, 400)) + ")");
-  ok(/WARN  \[burnglass\] tray: could not open the dashboard: test: cannot start http:\/\/127\.0\.0\.1:9\//.test(hlog)
-     && /WARN  \[burnglass\] tray: could not open the mini overview: test: cannot start http:\/\/127\.0\.0\.1:9\/#mini/.test(hlog),
+  ok(/WARN  \[nightglass\] tray: could not open the dashboard: test: cannot start http:\/\/127\.0\.0\.1:9\//.test(hlog)
+     && /WARN  \[nightglass\] tray: could not open the mini overview: test: cannot start http:\/\/127\.0\.0\.1:9\/#mini/.test(hlog),
      "…and is logged as a WARN in burnglass.log (" + JSON.stringify(hlog.split(/\r?\n/).filter((l) => /WARN|ERROR/.test(l))) + ")");
 }
 

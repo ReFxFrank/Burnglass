@@ -33,7 +33,7 @@ PORT=5101
 # USERPROFILE (HOME is ignored) and the server prefers %APPDATA% for the
 # Claude desktop title store, so those go under $TMP too; then fail CLOSED if
 # the home is not inside $TMP.
-for v in $(env | sed -n 's/^\(BURNGLASS_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
+for v in $(env | sed -n 's/^\(\(BURNGLASS\|NIGHTGLASS\)_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
 IS_WIN=0; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) IS_WIN=1 ;; esac
 mkdir -p "$TMP/profile/AppData/Roaming" "$TMP/profile/AppData/Local" "$TMP/claude/projects/p" \
          "$TMP/pulse" "$TMP/none" "$TMP/tmpdir"

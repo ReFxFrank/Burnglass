@@ -13,10 +13,13 @@
 //     POST /api/accounts/plan {key, amount?, currency?, desktop?}).
 //   <AccountSplit period accounts />                      Breakdown: "By account".
 //   accountName(accounts, key) / signedInLabel(data)
-// Colour only from tokens; styles in sections/Limits.css + Breakdown.css.
+// Colour only from tokens; styles in sections/Limits.css (ClaudeAccounts,
+// AccountPlanEdit, under .sec-limits) + Breakdown.css (AccountSplit: a bleed
+// .tbl like the Models table).
 // =============================================================================
 import { useState } from 'react';
 import { MeterCell } from './meters.jsx';
+import { Icon } from './icons.jsx';
 import { Badge, Btn, InputGroup, MBar, Panel, Switch, cx } from './ui.jsx';
 import { BRAND, ago, amountText, curPrefix, displayCurrency, money, moneyTarget, multFmt, num, parseAmount, postJson, tokens } from './lib.js';
 
@@ -107,7 +110,7 @@ function AccountPlan({ acct, row, viewOnly, onSaved, editing, setEditing }) {
   const under = row.multiplier != null && row.multiplier < 1;
   return (
     <div className="acc-plan">
-      <span className="acc-plan-v" title={under ? 'of its plan’s cost' : 'its plan’s cost'}>{multFmt(row.multiplier)}</span>
+      <span className="acc-plan-v fig fig-row" title={under ? 'of its plan’s cost' : 'its plan’s cost'}>{multFmt(row.multiplier)}</span>
       <span className="hint">
         plan value · <b>{money(row.spend30)}</b> of list-priced {what} usage in 30 days against <b>{moneyTarget(row.cost)}/mo</b>
         {cur && cur.multiplier != null ? <> · this month so far {multFmt(cur.multiplier)}</> : null}
@@ -193,27 +196,32 @@ function AccountRow({ acct, index, thresholds, viewOnly, onSaved, metersOn, plan
   if (acct.plan) sub.push(planName(acct.plan));
   if (acct.email && acct.email !== acct.label) sub.push(acct.email);
   if (!acct.current) sub.push((acct.lastSeen ? `last seen ${ago(acct.lastSeen)}` : 'not seen yet') + ' · not signed in');
+  const initial = String(acct.label || '?').trim().charAt(0).toUpperCase() || '?';
   return (
     <div className={cx('acc-row', acct.current && 'current')}>
       <div className="acc-head">
+        <span className="acc-av" aria-hidden="true">{initial}</span>
         {editing ? (
           <LabelEdit acct={acct} onSaved={onSaved} onCancel={() => setEditing(false)} />
         ) : (
           <>
-            <b className="acc-name">{acct.label}</b>
-            {acct.current ? <Badge tone="accent">Signed in</Badge> : null}
-            {sub.length ? <span className="muted acc-sub">{sub.join(' · ')}</span> : null}
-            {acct.desktop ? <Badge className="acc-badge" title="Claude Desktop’s spend counts toward this account’s plan value">+ Claude Desktop</Badge> : null}
-            <span className="sp" />
+            <div className="acc-id">
+              <div className="acc-l1">
+                <b className="acc-name">{acct.label}</b>
+                {acct.current ? <Badge tone="good">Signed in</Badge> : null}
+                {acct.desktop ? <Badge className="acc-badge" title="Claude Desktop’s spend counts toward this account’s plan value">+ Claude Desktop</Badge> : null}
+              </div>
+              {sub.length ? <span className="acc-sub">{sub.join(' · ')}</span> : null}
+            </div>
             {viewOnly ? null : (
-              <>
+              <div className="acc-acts">
                 {planRow && !planEditing ? (
                   <Btn size="sm" variant="ghost" icon="edit" aria-label={`${planRow.configured ? 'Edit' : 'Set'} plan cost for ${acct.label}`}
                     onClick={() => setPlanEditing(true)} disabled={busy}>{planRow.configured ? 'Plan' : 'Set plan cost'}</Btn>
                 ) : null}
                 <Btn size="sm" variant="ghost" icon="edit" onClick={() => setEditing(true)} disabled={busy}>Label</Btn>
                 <Btn size="sm" variant="ghost" onClick={forget} disabled={busy}>Forget</Btn>
-              </>
+              </div>
             )}
           </>
         )}
@@ -257,11 +265,13 @@ export function ClaudeAccounts({ data, thresholds, viewOnly, onSaved, className 
     >
       {a.pending ? (
         <div className="lim-note warn">
+          <Icon name="alert" size={14} />
           <span className="ln-t">Claude Code’s account file names another account than the login in use (the Claude desktop app can do this). {BRAND} keeps the signed-in one until the login itself changes.</span>
         </div>
       ) : null}
       {deskOrphan > 0 && anyPlan && !viewOnly ? (
         <div className="lim-note">
+          <Icon name="info" size={14} />
           <span className="ln-t">
             {money(deskOrphan)} of Claude Desktop usage in 30 days counts toward no account’s plan value: Desktop signs in on its own, so {BRAND} can’t tell which account it uses.
             Turn on “Claude Desktop signs in with this account” in that account’s plan settings.
@@ -294,7 +304,7 @@ export function AccountSplit({ period, accounts }) {
   return (
     <>
       <div className="bd-cq">
-        <div className="tbl tbl-acct" role="table" aria-label="Claude Code spend by account">
+        <div className="tbl bleed tbl-acct" role="table" aria-label="Claude Code spend by account">
           <div className="tr th" role="row">
             <span role="columnheader">Account</span>
             <span role="columnheader">Spend</span>
@@ -309,7 +319,7 @@ export function AccountSplit({ period, accounts }) {
               <div className="tr" role="row" key={k}>
                 <span className="cell-name" role="cell" title={special ? SPECIAL_TIP[k] : undefined}>
                   <span className={cx('t', special && 'italic')}>{accountName(accounts, k)}</span>
-                  {k === cur ? <Badge tone="accent" className="acc-badge">Signed in</Badge> : null}
+                  {k === cur ? <Badge tone="good" className="acc-badge">Signed in</Badge> : null}
                 </span>
                 <span className="barcell" role="cell">
                   <MBar value={r.cost} max={max} />

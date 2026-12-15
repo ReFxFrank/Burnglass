@@ -1,15 +1,19 @@
 #!/usr/bin/env node
 /*
- * Build a single-file Burnglass executable using Node's Single Executable
- * Application (SEA) support.
+ * Build a single-file Nightglass (formerly Burnglass, formerly Pulse)
+ * executable using Node's Single Executable Application (SEA) support.
  *
- *   node build/make-exe.mjs   → dist-exe/burnglass.exe (win) / burnglass-linux / burnglass-macos
+ *   node build/make-exe.mjs   → dist-exe/nightglass.exe (win) / nightglass-linux / nightglass-macos
  *
- * Legacy names: Pulse ≤ 1.34 self-updaters look for EXACTLY pulse.exe /
- * pulse-linux / pulse-macos in the latest release. The release workflow
- * publishes a byte-identical copy of each binary under that old name (and
- * cmp-checks the pair) — that copy is made in CI, not here, so this script
- * has exactly one output per platform.
+ * Legacy names — TWO alias generations, both made in CI, not here:
+ *   - burnglass.exe / burnglass-linux / burnglass-macos: Burnglass 2.x
+ *     self-updaters look for their OWN file name, then burnglass-*, then
+ *     pulse-* (platformAssetNames()); they never learn the nightglass-* names.
+ *   - pulse.exe / pulse-linux / pulse-macos: Pulse ≤ 1.34 self-updaters look
+ *     for EXACTLY those names in the latest release.
+ * The release workflow publishes a byte-identical copy of each binary under
+ * both old names (cmp-checks the triple before publishing, then compares the
+ * published digests), so this script has exactly one output per platform.
  *
  * How it works:
  *   1. server.js is already a single zero-dependency CommonJS file — SEA can
@@ -18,14 +22,15 @@
  *      "web/dist/<relpath>"; server.js reads them via node:sea at runtime.
  *   3. The blob is injected into a copy of THIS build machine's node binary
  *      (so run this script on the OS you're targeting — the release workflow
- *      runs it on a Windows runner for burnglass.exe).
+ *      runs it on a Windows runner for nightglass.exe).
  *   4. Windows only, BEFORE the injection: the copied node.exe is stamped with
- *      the Burnglass icon (build/brand/burnglass.ico) and a Burnglass version
+ *      the Nightglass icon (build/brand/nightglass.ico) and a Nightglass version
  *      resource, through kernel32's UpdateResource driven from powershell.exe.
  *      Both are Windows builtins, so this adds no dependency. It is
  *      best-effort: if stamping fails, or the stamped binary then fails its own
  *      `--version` self-check, the exe is rebuilt from a clean node.exe (plain
- *      Node icon) and the build says so. BURNGLASS_EXE_ICON=0 skips it.
+ *      Node icon) and the build says so. NIGHTGLASS_EXE_ICON=0 (or the older
+ *      BURNGLASS_EXE_ICON=0, which keeps working) skips it.
  *      Order matters: stamping AFTER postject would rewrite the resource
  *      section that holds the injected NODE_SEA_BLOB.
  *
@@ -41,7 +46,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const buildDir = path.join(root, 'build');
 const outDir = path.join(root, 'dist-exe');
 const webDist = path.join(root, 'web', 'dist');
-const ICON_FILE = path.join(buildDir, 'brand', 'burnglass.ico');
+const ICON_FILE = path.join(buildDir, 'brand', 'nightglass.ico');
 
 function log(msg) { console.log('[make-exe] ' + msg); }
 function warn(msg) {
@@ -52,7 +57,9 @@ function warn(msg) {
 function die(msg) { console.error('[make-exe] ERROR: ' + msg); process.exit(1); }
 
 // ---- output names -----------------------------------------------------------
-export const OUT_NAMES = Object.freeze({ win32: 'burnglass.exe', darwin: 'burnglass-macos', linux: 'burnglass-linux' });
+// Must equal release.yml's matrix.artifact exactly. The burnglass-* / pulse-*
+// aliases are CI copies (cp + cmp), never a second build.
+export const OUT_NAMES = Object.freeze({ win32: 'nightglass.exe', darwin: 'nightglass-macos', linux: 'nightglass-linux' });
 export function outNameFor(plat) { return OUT_NAMES[plat] || OUT_NAMES.linux; }
 
 // ---- Windows resources (pure helpers; unit-testable anywhere) ----------------
@@ -164,15 +171,19 @@ export function versionResource(version, strings) {
   return vsNode('VS_VERSION_INFO', ffi, { children: [sfi, vfi] });
 }
 
-export function burnglassVersionStrings(version, exeName) {
+// FileDescription is what Settings > Startup apps and Task Manager show, so the
+// frozen 'Pulse' Run value and the burnglass.exe / pulse.exe twins (the same
+// bytes) read as Nightglass too. OriginalFilename = exeName (nightglass.exe) on
+// every alias, which is harmless.
+export function appVersionStrings(version, exeName) {
   return {
     CompanyName: 'ReFxFrank',
-    FileDescription: 'Burnglass',
+    FileDescription: 'Nightglass',
     FileVersion: version,
-    InternalName: 'burnglass',
+    InternalName: 'nightglass',
     LegalCopyright: 'Copyright (c) 2026 ReFxFrank. MIT license. Built on Node.js (Copyright Node.js contributors, MIT license).',
     OriginalFilename: exeName,
-    ProductName: 'Burnglass',
+    ProductName: 'Nightglass',
     ProductVersion: version,
   };
 }
@@ -197,7 +208,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 
-public static class BurnglassStamp
+public static class NightglassStamp
 {
     const int RT_ICON = 3;
     const int RT_GROUP_ICON = 14;
@@ -306,14 +317,14 @@ public static class BurnglassStamp
     }
 }
 '@
-[BurnglassStamp]::Apply($Exe, $Dir, $Icons)
+[NightglassStamp]::Apply($Exe, $Dir, $Icons)
 Write-Output ('[make-exe] stamped icon + version resource into ' + $Exe)
 `;
 
 function stampWindowsResources(exePath, version) {
   const { group, images } = icoToResources(fs.readFileSync(ICON_FILE), 1);
-  const ver = versionResource(version, burnglassVersionStrings(version, OUT_NAMES.win32));
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'burnglass-res-'));
+  const ver = versionResource(version, appVersionStrings(version, OUT_NAMES.win32));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nightglass-res-'));
   try {
     fs.writeFileSync(path.join(dir, 'group.bin'), group);
     for (const im of images) fs.writeFileSync(path.join(dir, `icon-${im.id}.bin`), im.data);
@@ -349,12 +360,13 @@ function main() {
   }
   // The self-updater compares the server's version constant against release
   // tags — a drift between package.json and server.js would ship a binary that
-  // mis-reports itself, so fail the build loudly. The constant is
-  // BURNGLASS_VERSION from 2.0.0 on (PULSE_VERSION before); accept either.
+  // mis-reports itself, so fail the build loudly. The constant keeps its v1
+  // NAME PULSE_VERSION (frozen — this check greps it); BURNGLASS_VERSION is the
+  // only other spelling accepted.
   const pkgVersion = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
   {
     const m = /const (?:BURNGLASS|PULSE)_VERSION = '([^']+)'/.exec(fs.readFileSync(path.join(root, 'server.js'), 'utf8'));
-    if (!m) die('BURNGLASS_VERSION (or PULSE_VERSION) constant not found in server.js');
+    if (!m) die('PULSE_VERSION (or BURNGLASS_VERSION) constant not found in server.js');
     if (m[1] !== pkgVersion) die(`version drift: package.json ${pkgVersion} != server.js ${m[1]}`);
     log(`version ${pkgVersion} (package.json == server.js)`);
   }
@@ -393,8 +405,11 @@ function main() {
   const outPath = path.join(outDir, outNameFor(plat));
   fs.mkdirSync(outDir, { recursive: true });
 
-  const wantStamp = plat === 'win32' && process.env.BURNGLASS_EXE_ICON !== '0';
-  if (wantStamp && !fs.existsSync(ICON_FILE)) warn('build/brand/burnglass.ico is missing; the exe keeps the Node.js icon');
+  // NIGHTGLASS_ wins, BURNGLASS_ stays a permanent alias; an empty value never
+  // masks the other (the server's envv() rule).
+  const exeIconEnv = process.env.NIGHTGLASS_EXE_ICON || process.env.BURNGLASS_EXE_ICON;
+  const wantStamp = plat === 'win32' && exeIconEnv !== '0';
+  if (wantStamp && !fs.existsSync(ICON_FILE)) warn('build/brand/nightglass.ico is missing; the exe keeps the Node.js icon');
 
   const assemble = (stamp) => {
     fs.copyFileSync(process.execPath, outPath);
@@ -405,8 +420,8 @@ function main() {
         stampWindowsResources(outPath, pkgVersion);
         stamped = true;
       } catch (e) {
-        warn('could not stamp the Burnglass icon/version into the exe (' + ((e && e.message) || e) +
-          '); it keeps the Node.js icon. The installer shortcuts still use burnglass.ico.');
+        warn('could not stamp the Nightglass icon/version into the exe (' + ((e && e.message) || e) +
+          '); it keeps the Node.js icon. The installer shortcuts still use nightglass.ico.');
         fs.copyFileSync(process.execPath, outPath); // never inject into a half-written file
         fs.chmodSync(outPath, 0o755);
       }

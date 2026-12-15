@@ -1,23 +1,23 @@
 # HTTP API
 
-The routes the Burnglass server answers on `http://localhost:4747`, for scripts and companions.
+The routes the Nightglass server answers on `http://localhost:4747`, for scripts and companions.
 
 [← Back to the README](../README.md) · [All docs](README.md)
 
 ---
 
-The dashboard, the status line, the tray and Burnglass Strip all use this API. The routes
+The dashboard, the status line, the tray and Nightglass Strip all use this API. The routes
 they call keep their methods and response shapes across versions (fields are only ever
-added), so companions from Pulse 1.x keep working with a Burnglass server.
+added), so companions from Burnglass 2.x and Pulse 1.x keep working with a Nightglass server.
 
 ## Read routes
 
 | Route | Method | Returns |
 | --- | --- | --- |
 | `/` | GET | The dashboard (`/#mini` for the mini view). |
-| `/api/health` | GET | `{ ok, version, pid }` |
+| `/api/health` | GET | `{ ok, version, pid, brand }` (`brand` is `Nightglass`; older servers answer without it: 2.x Burnglass and 1.x Pulse send only `ok`, `version`, `pid`). |
 | `/api/summary` | GET | The full payload: every period and breakdown plus server state. `?sources=a,b` scopes it to those sources. |
-| `/api/statusline` | GET | A slim, memoized feed for `--statusline`, the tray and Burnglass Strip. Additive: `block.noLimit` and `meters.claudeNoFiveHour` (the account has no 5-hour limit). |
+| `/api/statusline` | GET | A slim, memoized feed for `--statusline`, the tray and Nightglass Strip. Additive: `block.noLimit` and `meters.claudeNoFiveHour` (the account has no 5-hour limit). |
 | `/api/logs` | GET | `{ lines }`: recent server log lines (the log view in **System**). |
 | `/api/export` | GET | A download of the dashboard's data (below). |
 
@@ -48,7 +48,7 @@ Among the top-level fields of `/api/summary`:
 | `today`, `week`, `totals`, `currentBlock`, `burnRate` | Today, the last 7 days, all-time totals, the current 5-hour block and the burn rate. `currentBlock.noLimit` marks a block on an account with no 5-hour limit (a pacing grouping, not a limit). |
 | `recentSessions` | The recent-sessions table. |
 | `heatmap` | The weekday × hour grid. |
-| `meters`, `codexMeters`, `codexUsage` | Claude account meters, the Codex limits and Codex account tokens. `meters` also carries `checks` (Burnglass's own usage checks: counts, recent results, Retry-After, rate-limit headers), `observed` (status-line readings in use: `{at, keys, fresh, freshKeys}`, `freshKeys` = the windows fresh right now), `noFiveHour` (the account has no 5-hour limit, e.g. a verified Ultra plan) and, after a 429, `hints` (`statusLine`: another status-line tool's name; `otherApps`). A bucket fed by the status line has `source: "statusline"`. `codexMeters` buckets keep their `codex_primary` / `codex_secondary` keys and add `asOf` (that window's own reading time), `windowMinutes` (go by this, not by the key: the primary slot can be the weekly window) and `source` (`rollout` or `account`). Top-level additions: `source`, and when known `planType`, `credits` `{hasCredits, unlimited, balance}` (balance is a string or null, in credits, never money), `reachedType` + `reachedAt`, and `extra[]` (other named Codex limits from the account reading). `codexUsage.stats` adds `statsAsOf`, `partial`, `longestStreakDays`, `longestRunningTurnSec`, `totalThreads`, `fastModePct`, `mostUsedEffort(Pct)`; its day totals are `null` when chatgpt.com sends no daily history. `codexUsage.limits` = `{status, fetchedAt, lastGoodAt, error}` of the plan-limits call. |
+| `meters`, `codexMeters`, `codexUsage` | Claude account meters, the Codex limits and Codex account tokens. `meters` also carries `checks` (Nightglass's own usage checks: counts, recent results, Retry-After, rate-limit headers), `observed` (status-line readings in use: `{at, keys, fresh, freshKeys}`, `freshKeys` = the windows fresh right now), `noFiveHour` (the account has no 5-hour limit, e.g. a verified Ultra plan) and, after a 429, `hints` (`statusLine`: another status-line tool's name; `otherApps`). A bucket fed by the status line has `source: "statusline"`. `codexMeters` buckets keep their `codex_primary` / `codex_secondary` keys and add `asOf` (that window's own reading time), `windowMinutes` (go by this, not by the key: the primary slot can be the weekly window) and `source` (`rollout` or `account`). Top-level additions: `source`, and when known `planType`, `credits` `{hasCredits, unlimited, balance}` (balance is a string or null, in credits, never money), `reachedType` + `reachedAt`, and `extra[]` (other named Codex limits from the account reading). `codexUsage.stats` adds `statsAsOf`, `partial`, `longestStreakDays`, `longestRunningTurnSec`, `totalThreads`, `fastModePct`, `mostUsedEffort(Pct)`; its day totals are `null` when chatgpt.com sends no daily history. `codexUsage.limits` = `{status, fetchedAt, lastGoodAt, error}` of the plan-limits call. |
 | `accounts` | Claude accounts seen on this machine (2.7): `enabled`, `current` (the signed-in account's id), `pending` (`{since}` while Claude Code's account file names another account than the login in use, else null), `timelineSince`, `count` and `desktopAccount` (2.7.1: the account Claude Desktop signs in with, set by you, or null) and `list[]` = `{key, label, defaultLabel, labelSet, name, email (masked), org, plan, current, firstSeen, lastSeen, meters, planCost, desktop}` (`planCost` = that account's plan cost in USD or null; `desktop` = it is `desktopAccount`). `meters` (with account meters on, ≤ 8 days old, null for the signed-in account — its live reading is the top-level `meters`) = `{fetchedAt, noFiveHour, rateLimitedUntil, buckets[]}`, each bucket with `stale` once its window reset. `periods[].byAccount` and `totals.byAccount` (null until an account was seen) split Claude Code spend: `{<key>: {cost, tokens, messages}}` plus `_u` (Unattributed), `_desktop` (Claude Desktop), `_other` (another vendor's model via Claude Code) and `_cloud` (a Claude model under a Bedrock / Vertex / Foundry id); they add up to the Claude Code part of the period. |
 | `alerts`, `alertThresholds` | Active limit (and anomaly) alerts and your thresholds. |
 | `budget`, `planValue` | The budget goal and plan value. Their amounts are USD; `currency` and `amount` give the target or price as you entered it. `planValue.fastCredits30` and `months[].fastCredits` are the Claude fast-mode part of the spend (USD, days still in the logs), which a Claude subscription pays from usage credits. `planValue.accounts[]` (2.7.1) = one row per Claude account, `{key, configured, cost, currency, amount, desktop, spend30, multiplier, months[]{key, spend, multiplier, partial?, elapsedFraction?}}`: that account's share of `byAccount` (plus `_desktop` when `desktop`) against its own plan cost; empty with account tracking off. |
@@ -60,7 +60,7 @@ Among the top-level fields of `/api/summary`:
 | `phone` | Phone access: `supported` (false, with a `reason`, while the data folder is the old `~/.pulse`), `enabled`, `status` (`off`, `starting`, `listening` or `error`), `port` (the port in use while listening), `error`, `lastSeen`, `codeId` (the first 8 hex characters of the code's SHA-256, null while off), `addresses` (`{address, iface, url}`), `editors` (phones with edit rights: `{id, pairedAt, lastSeen}`) and `editPending` (`{id, expiresAt}` while an edit code waits to be scanned, else null). Never the pairing code, an edit code or its hash. |
 | `access` | Who is looking: `{mode: "local", readOnly: false}` on the PC, `{mode: "phone", readOnly: true}` through phone access, `{mode: "phone", readOnly: false, edit: true, allow: [routes]}` on a phone with edit rights. |
 | `version`, `update`, `reach`, `history`, `memory` | Server facts. |
-| `brand`, `home`, `exeName`, `homeMigration`, `integrations` | The product name, the data folder in use, the running exe's file name, the Pulse migration result and the Claude Code status line / effort hook check. |
+| `brand`, `home`, `exeName`, `homeMigration`, `rename`, `integrations` | The product name, the data folder in use, the running exe's file name, the Pulse migration result, the Burnglass → Nightglass rename notice (`{from, at}` for 14 days after the first start, else null; never sent to a phone) and the Claude Code status line / effort hook check. |
 
 No login token or API key ever appears in a payload.
 
@@ -69,7 +69,7 @@ No login token or API key ever appears in a payload.
 Every route below is **POST** and requires:
 
 - the header `X-Pulse: 1` (the header keeps its pre-2.0 name so older companions keep
-  working; `X-Burnglass: 1` is accepted too),
+  working; `X-Burnglass: 1` and `X-Nightglass: 1` are accepted too),
 - a loopback client (`127.0.0.1` / `::1`),
 - a loopback `Host` header (`127.0.0.1`, `::1` or `localhost`).
 
@@ -94,7 +94,7 @@ header (a DNS-rebinding guard).
 | `/api/plan/set?amount=…&label=…[&currency=EUR]` | Set the plan cost (0.01 to 1,000,000) and an optional label; `amount` of 0 or less clears both. `currency` as for the budget. |
 | `/api/currency/set?code=EUR[&rate=0.92]` | Set the display currency. Without `rate`, a currency from the ECB list uses the ECB's daily rates (the first download happens before the reply); with `rate`, that fixed rate (units per 1 USD) and no download. Any other ISO code needs a `rate`. `code=USD` clears both. |
 | `/api/tray/enable` · `/api/tray/disable` | Turn the tray icon on or off (Windows). Enable also starts it again (the dashboard's **Retry**). |
-| `/api/strip/enable` · `/api/strip/disable` | Turn Burnglass Strip on or off (Windows). |
+| `/api/strip/enable` · `/api/strip/disable` | Turn Nightglass Strip on or off (Windows). |
 | `/api/startup/enable` · `/api/startup/disable` | Turn start with Windows on or off. |
 | `/api/phone/enable` · `/api/phone/disable` | Turn phone access on or off. On keeps the pairing code only while `config.json` already has phone access on (a retry after a port error); otherwise it makes a new one, so a code left by a hand-edited `"phoneAccess": false` doesn't let earlier phones back in. Off deletes the code, unpairing every phone. Enable answers with `pairing`. |
 | `/api/phone/pairing` | `pairing` = `{code, codeId, urls: [{address, url}]}` for the dashboard's QR code (409 while off). The only route that returns the code. It also starts the listener if needed: it makes a missing code, moves to an edited `phonePort` and retries a failed start. `?edit=1` also makes a one-time edit code (one phone, 10 minutes; replaces an unscanned one; 409 with 8 edit phones already): `pairing.edit` = `{id, secret, expiresAt}` and the URLs become `…/pair#pair=<code>&edit=<secret>`. |
@@ -106,7 +106,7 @@ The phone routes answer 409 with the reason while the data folder is the old `~/
 500 with `error` starting "couldn’t save config.json": nothing was turned on, no code was
 replaced, and after a failed disable the listener stays stopped only until the next start.
 
-None of these take a file path: anything Burnglass launches or writes into the sign-in
+None of these take a file path: anything Nightglass launches or writes into the sign-in
 entry comes from its own location or your `config.json`, never from a request.
 
 An `/api/…` path that doesn't exist answers a JSON 404. A request whose address can't be
@@ -118,11 +118,11 @@ The opt-in phone listener (main port + 1) serves the same dashboard to paired de
 answers only private / link-local / Tailscale source addresses (anything else gets 403
 first). Unpaired, everything is 401 except `/pair`: `GET /pair` is the pairing page (also for a
 paired phone, so an edit code can be scanned), `POST /pair` (JSON `{ "code": "…" }`, or
-`{ "code": "…", "edit": "…" }` with an edit code, plus the `X-Burnglass: 1` header) sets
+`{ "code": "…", "edit": "…" }` with an edit code, plus the `X-Nightglass: 1` header, or `X-Burnglass: 1` / `X-Pulse: 1`) sets
 the pairing cookie (and, for a valid unused edit code, the `burnglass_phone_edit` cookie),
 and any other method on `/pair` answers 405. Paired, it allows `GET`/`HEAD` of the web
 app, `/api/health`, `/api/summary` and `/api/export`; a phone with edit rights may also
-`POST` (with `X-Burnglass: 1`) `/api/budget/set`, `/api/plan/set`, `/api/accounts/plan`,
+`POST` (with `X-Nightglass: 1`) `/api/budget/set`, `/api/plan/set`, `/api/accounts/plan`,
 `/api/accounts/label`, `/api/accounts/forget`, `/api/currency/set`, `/api/update/check`
 and `/api/update/install`; everything else is 403. After pairing the
 page opens `/?paired=1`; if that request arrives without the cookie, the page explains that

@@ -1,14 +1,14 @@
 # Limits, alerts and budgets
 
-How Burnglass shows your Claude and Codex limits, warns you before you hit them, and tracks your spend against a budget and your plan.
+How Nightglass shows your Claude and Codex limits, warns you before you hit them, and tracks your spend against a budget and your plan.
 
 [← Back to the README](../README.md) · [All docs](README.md)
 
 ---
 
-<img src="../.github/assets/limits.png" alt="Limits and budget: eight limit gauges for Claude and Codex with alert ticks and projections, Codex account tokens with a daily chart, a budget gauge and a plan value card" width="920" />
+<img src="../.github/assets/limits.png" alt="Limits and budget: a budget gauge with a month-end pace warning, a plan value card across two Claude accounts with a multiple-by-month chart, and the Claude accounts list" width="996" height="954" />
 
-The **Limits & budget** section puts every limit in one grid. Each bar shows **% used**,
+The **Live** panel (on the right at 1280 px and wider, inline under the headline tiles on narrower windows) shows every limit in one card. Each bar shows **% used**,
 a tick mark at each of your alert thresholds, a striped **projection at reset** once
 there's enough recent data, and a live reset countdown. The limits are account-level, so the
 source filter doesn't change them (the budget does follow it).
@@ -22,7 +22,7 @@ Anthropic's new name for Max 20x) has no 5-hour window at all, only the weekly o
 account that isn't verified yet keeps a temporary 5-hour limit. Max and Ultra also have a
 separate weekly Fable limit. Fast mode on a subscription is paid from usage credits and
 doesn't count against these limits. Anthropic exposes that account-wide meter to Claude Code
-(`/usage`), and Burnglass can read the same gauge.
+(`/usage`), and Nightglass can read the same gauge.
 
 **Turn it on** with **Account meters** in **System** (config `accountMeters`). Off by default.
 
@@ -30,28 +30,28 @@ doesn't count against these limits. Anthropic exposes that account-wide meter to
   card's header then says *no 5-hour limit on this account*), the weekly limit for all
   models, per-model weekly limits (such as Opus, Sonnet or Fable), Cowork and apps, each
   with the **official utilization %** and its true reset time. Anthropic's endpoint also
-  carries undocumented internal buckets; Burnglass hides them until they show real usage.
+  carries undocumented internal buckets; Nightglass hides them until they show real usage.
   A limit of a new kind that Anthropic adds shows up as its own bar. Usage credits (the
   pay-as-you-go spend the same endpoint reports) are a spending cap, not a limit, and get
   no bar or alert.
 - The **5-hour block** tile in the overview switches to Anthropic's official window
   (marked *official*) instead of a reconstruction from this machine's logs. On an account
   with no 5-hour window it's marked *No limit* and the status line drops its `5h` segment.
-- **Your token:** Burnglass reads your Claude Code login **read-only** from
+- **Your token:** Nightglass reads your Claude Code login **read-only** from
   `~/.claude/.credentials.json` or, on macOS, the login Keychain (approve the Keychain
   prompt with *Always Allow* once). The token is never logged, shown, written or
   refreshed, and it's sent only to `api.anthropic.com/api/oauth/usage`, Anthropic's own
   endpoint.
-- **Polite polling:** that's the endpoint Claude Code polls too, so Burnglass asks about
+- **Polite polling:** that's the endpoint Claude Code polls too, so Nightglass asks about
   every 2 minutes while the dashboard is open, and at most every 15 minutes (5 with the
   tray icon on) when only the status line, Discord or the tray is reading. It backs off on
   HTTP 429 and keeps the last good numbers; the card's *rate-limited* note counts down
   to the next try.
-- **Live from Claude Code's status line:** with Burnglass as Claude Code's
+- **Live from Claude Code's status line:** with Nightglass as Claude Code's
   [status line](../README.md#claude-code-status-line), every redraw hands it Claude Code's own 5-hour and weekly
-  readings (from Claude Code's API replies, so no extra request), and Burnglass passes
+  readings (from Claude Code's API replies, so no extra request), and Nightglass passes
   them to the dashboard. Those meters then stay current even while Anthropic
-  rate-limits the usage check, and Burnglass asks the endpoint only every 15 minutes, for
+  rate-limits the usage check, and Nightglass asks the endpoint only every 15 minutes, for
   the per-model rows. On an account with no 5-hour window, the weekly reading alone is
   enough. A reading that follows a new Claude Code reply counts as the newest, so a limit
   reset or a plan change shows on the next reply. An idle Claude Code window redrawing an
@@ -71,11 +71,11 @@ doesn't count against these limits. Anthropic exposes that account-wide meter to
   the tray and the strip.
 - **Not logged in?** The card shows **Connect your Claude account**. Log in from any
   Claude Code surface, then click **Recheck now**; no restart needed.
-- **Login rejected (HTTP 401 / 403)?** Burnglass never refreshes a token, so asking again
+- **Login rejected (HTTP 401 / 403)?** Nightglass never refreshes a token, so asking again
   with the same saved login would only be rejected again, and every attempt still counts
   against your account's limit on the usage check. After one rejection it stops asking
   until `~/.claude/.credentials.json` changes (a Claude Code session refreshing its login
-  rewrites it; Burnglass notices with a file check, not a request), you click **Recheck
+  rewrites it; Nightglass notices with a file check, not a request), you click **Recheck
   now**, turn meters off and on, or another Claude account signs in. This survives a
   restart: a restart with the same rejected file stays quiet, one after a refresh checks
   at once. That hard stop is for a saved login that is past its expiry time (the usual
@@ -92,29 +92,29 @@ doesn't count against these limits. Anthropic exposes that account-wide meter to
 ### Rate-limited (HTTP 429)?
 
 Anthropic limits the usage check **per account**, not per app: Claude Code itself, other
-status-line tools, usage widgets and Burnglass all count against the same limit. When it
+status-line tools, usage widgets and Nightglass all count against the same limit. When it
 answers 429, the card's **Why?** shows:
 
-- how often Burnglass asked in the last hour and the last 24 hours (since it started),
+- how often Nightglass asked in the last hour and the last 24 hours (since it started),
   with the most recent checks, what triggered each one and how long Anthropic asked it to
-  wait (Burnglass always waits at least that long);
+  wait (Nightglass always waits at least that long);
 - **another status-line tool** if Claude Code's status line runs something other than
-  Burnglass (many of them check the same endpoint on every redraw). It isn't named when
-  a Burnglass status line has sent readings in the last 24 hours, or when the status line
-  is a script under your profile that runs Burnglass's `--statusline` (Burnglass reads that
+  Nightglass (many of them check the same endpoint on every redraw). It isn't named when
+  a Nightglass status line has sent readings in the last 24 hours, or when the status line
+  is a script under your profile that runs Nightglass's `--statusline` (Nightglass reads that
   script, at most 64 KB, only to check; its content is never logged or sent);
 - **OpenUsage** if it's still running (Windows and macOS): it polls the endpoint itself,
-  and Burnglass Strip replaces it;
+  and Nightglass Strip replaces it;
 - whether Claude Code's status line is keeping the meters current (the 5-hour and weekly
   ones, or the weekly one alone without a 5-hour limit), how to set that up if it isn't,
-  and why a Burnglass status line may send nothing (not a Pro, Max or Ultra plan, no
+  and why a Nightglass status line may send nothing (not a Pro, Max or Ultra plan, no
   Claude Code session in use, or sessions that run only in the Claude desktop app's Code
   tab, which doesn't run status lines).
 
 ### Two or more Claude accounts
 
 If you switch between Claude accounts in one Claude Code (`/logout`, then `/login` with
-the other account), Burnglass keeps them apart:
+the other account), Nightglass keeps them apart:
 
 - **It notices which account is signed in.** It reads, read-only, the account block
   Claude Code keeps in its own config file (`~/.claude.json`, or `.claude.json` inside
@@ -144,7 +144,7 @@ the other account), Burnglass keeps them apart:
 - **Plan value per account.** **Set plan cost** (or **Plan**) on an account's row: enter
   what that account's subscription costs, and the row shows its last 30 days of
   list-priced usage as a multiple of it, plus this month so far. An account's usage is its
-  share of the Claude Code split above. Claude Desktop signs in on its own, so Burnglass
+  share of the Claude Code split above. Claude Desktop signs in on its own, so Nightglass
   can't tell which account it uses: turn on **Claude Desktop signs in with this account**
   on one account and the Claude Desktop spend counts toward that account too (for every
   day shown, not only from when you set it; only one account can have it).
@@ -165,8 +165,8 @@ the other account), Burnglass keeps them apart:
 
 Limitations:
 
-- Burnglass learns the split **from the moment it first sees an account**. Earlier usage,
-  and time when Burnglass wasn't running *and* the account changed, is *Unattributed*
+- Nightglass learns the split **from the moment it first sees an account**. Earlier usage,
+  and time when Nightglass wasn't running *and* the account changed, is *Unattributed*
   (never guessed). If the same account is signed in on both sides of such a gap, the gap
   is that account's.
 - The split is by time. On Windows and Linux Claude Code keeps its login in
@@ -174,7 +174,7 @@ Limitations:
   they stop and ask). On a Mac (Keychain) a session that was already running can keep the
   old login for a while, and its usage then lands under the new account.
 - The Claude desktop app's Code tab can rewrite the account block with **its** account
-  while Claude Code's own login stays the same. Burnglass counts a change as a switch only
+  while Claude Code's own login stays the same. Nightglass counts a change as a switch only
   when the login file changed too (within two minutes), or when a later login rewrites
   both files together. Otherwise the panel says the files disagree and keeps the current
   account.
@@ -182,7 +182,7 @@ Limitations:
   with an API key looks like any other: such usage can't be told apart from the
   subscription's and lands under the signed-in account.
 - Separate config folders (`CLAUDE_CONFIG_DIR`, Anthropic's documented way to stay signed
-  in to two accounts at once) are one account per Burnglass: point `CLAUDE_CONFIG_DIR` at
+  in to two accounts at once) are one account per Nightglass: point `CLAUDE_CONFIG_DIR` at
   the folder you want to watch.
 - `"accountTracking": false` in `config.json` turns all of this off.
 
@@ -203,7 +203,7 @@ Consent is explicit: turning meters on **from the dashboard** sets both
 ## Codex limits (automatic)
 
 Every Codex turn records a snapshot of your ChatGPT plan's Codex allowance (the 5-hour
-and weekly windows) in its rollout log. Burnglass shows the newest reading of each window
+and weekly windows) in its rollout log. Nightglass shows the newest reading of each window
 in the grid automatically: no login, nothing leaves your machine. A turn that reports only
 one window keeps the other from an earlier turn until that window resets. The bars are
 labelled *snapshot* with how fresh it is; run any Codex turn to refresh it. A window that
@@ -211,7 +211,7 @@ rolled over since the snapshot shows as stale rather than as a made-up number. W
 named by their length, so a plan whose first window is the weekly one shows it as weekly.
 Only the plan's general Codex windows are shown, not model-specific Codex quotas.
 
-With **Account meters** on, Burnglass also reads your plan's Codex limits from
+With **Account meters** on, Nightglass also reads your plan's Codex limits from
 `chatgpt.com`. This is the same reading as Codex's `/status`, taken every 5 minutes while
 the dashboard is open, with the same login and the same consent as the Codex account tokens
 above. Each window shows whichever reading is fresher and is labelled *account* or
@@ -224,7 +224,7 @@ anywhere). ChatGPT in the browser or the mobile app writes no local logs.
 
 ## Projection at reset
 
-Burnglass samples each Claude limit as it refreshes and, once it has at least 10 minutes
+Nightglass samples each Claude limit as it refreshes and, once it has at least 10 minutes
 of samples from the last 2 hours, draws a straight line to the window's reset: the
 striped part of the bar and the *→ N% at reset* label. A falling trend never projects a
 refill, and the samples start over when a window resets.
@@ -232,14 +232,14 @@ refill, and the samples start over when a window resets.
 ## Limit alerts
 
 When any Claude limit (5-hour, weekly, model-scoped) or Codex window crosses one of your
-thresholds, an alert strip appears above the overview, most urgent first, with the
-provider and the reset time, and *Limits & budget* in the rail gets a count.
+thresholds, an alert card appears in the Live panel (the Live panel sits inline under the headline tiles on windows narrower than 1280 px), most urgent first, with the
+provider and the reset time, and *Limits & budget* in the icon rail gets a count.
 
 - Thresholds default to **80%** and **95%**. Change them with `alertThresholds`, for
   example `[75, 90]`; the same numbers set the bar ticks, the tray icon and the strip's colours.
 - A window already at 100% has been reached, not approached, so it stays out of the
-  alert strip and shows only in its bar.
-- **Desktop notifications:** click **Enable desktop alerts** in the alert strip or turn
+  alert cards and shows only in its meter.
+- **Desktop notifications:** click **Enable desktop alerts** on an alert card or turn
   on **Desktop alerts** in **System**, and allow notifications in your browser. Each alert
   notifies once per threshold per window. Turn them off in your browser's notification
   settings for the page.
@@ -308,6 +308,6 @@ windows, and other agents and custom sources never count toward it.
 With account meters on, the window is Anthropic's official one. A verified Ultra account
 has no 5-hour window: the tile is then marked *No limit*, shows *Block ends in* instead of
 *Resets in*, and only groups this machine's Claude usage into 5-hour blocks for pacing.
-Without account meters, Burnglass
+Without account meters, Nightglass
 reconstructs it from this machine's logs, which can differ from Claude's real window; see
 [How it works](how-it-works.md#5-hour-blocks).

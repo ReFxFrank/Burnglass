@@ -1,37 +1,33 @@
 /* =============================================================================
-   sections/Alerts.css — styles for sections/Alerts.jsx ONLY.
-   Scoped under .sec-alerts; the "+N more" tooltip body (portalled to <body>)
-   uses its own .alerts-more-list class. Tokens only, no motion.
-   Mockup reference (design-command/src/styles.css): .alert l.272-278; ≤760 l.631-633.
+   sections/Alerts.css — the alert cards (sections/Alerts.jsx) inside the Live
+   panel. Scoped under .sec-live .lv-alert; the "+N more" tooltip body
+   (portalled to <body>) uses its own .alerts-more-list class. Tokens only,
+   no motion. warn = past the first alert threshold or a spend anomaly,
+   crit = past the top threshold (like the meter it came from).
    ============================================================================= */
-.sec-alerts .alert {
-  display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
-  min-height: 44px; padding: 8px 8px 8px 14px; min-width: 0;
+.sec-live .lv-alert {
+  display: flex; gap: 12px; min-width: 0; padding: 14px;
   border-radius: var(--r-md); border: 1px solid var(--warn-line); background: var(--warn-soft); color: var(--text);
-  font-size: var(--fs-sm); line-height: var(--lh-sm);
 }
-.sec-alerts .alert > .ic { color: var(--warn); flex: none; }
-.sec-alerts .a-t { font-weight: var(--fw-semi); color: var(--warn); white-space: nowrap; }
-.sec-alerts .a-body { flex: 1 1 320px; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
-.sec-alerts .a-body b { font-weight: var(--fw-semi); }
-.sec-alerts .a-body .muted { color: var(--text-2); }
-.sec-alerts .a-act { display: flex; gap: 6px; margin-left: auto; flex: none; }
-
-/* an alert past the top threshold: red, like its meter */
-.sec-alerts .alert.crit { border-color: var(--crit-line); background: var(--crit-soft); }
-.sec-alerts .alert.crit > .ic, .sec-alerts .alert.crit .a-t { color: var(--crit); }
-
-.sec-alerts .a-more {
+.sec-live .lv-alert .la-ic { color: var(--warn); flex: none; margin-top: 1px; }
+.sec-live .lv-alert .la-b { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1; }
+.sec-live .lv-alert .la-t {
+  font: var(--fw-med) var(--fs-2xs)/14px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--warn);
+}
+.sec-live .lv-alert .la-p { margin: 0; font-size: var(--fs-sm); line-height: 1.5; color: var(--text); overflow-wrap: anywhere; text-wrap: pretty; }
+.sec-live .lv-alert .la-p b { font-weight: var(--fw-semi); }
+.sec-live .lv-alert .la-p .muted { color: var(--text-2); }
+.sec-live .lv-alert .la-act { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; }
+.sec-live .lv-alert .la-link { font-size: var(--fs-xs); font-weight: var(--fw-med); color: var(--accent-hi); }
+.sec-live .lv-alert .la-link:hover { text-decoration: underline; }
+.sec-live .lv-alert .la-more {
   display: inline; padding: 0 2px; margin: 0; border: 0; background: transparent; cursor: pointer;
-  font: inherit; font-weight: var(--fw-semi); color: var(--text); text-decoration: underline dotted; text-underline-offset: 3px;
-  border-radius: var(--r-xs); white-space: nowrap;
+  font: inherit; font-size: var(--fs-xs); font-weight: var(--fw-semi); color: var(--text);
+  text-decoration: underline dotted; text-underline-offset: 3px; border-radius: var(--r-xs); white-space: nowrap;
 }
-.sec-alerts .a-more:hover { color: var(--accent-hi); }
+.sec-live .lv-alert .la-more:hover { color: var(--accent-hi); }
+
+.sec-live .lv-alert.crit { border-color: var(--crit-line); background: var(--crit-soft); }
+.sec-live .lv-alert.crit .la-ic, .sec-live .lv-alert.crit .la-t { color: var(--crit); }
 
 .alerts-more-list { margin: 0; padding: 0 0 0 14px; display: grid; gap: 2px; }
-
-@media (max-width: 760px) {
-  .sec-alerts .alert { padding: 10px 12px; }
-  .sec-alerts .a-act { width: 100%; margin-left: 0; }
-  .sec-alerts .a-act .btn { flex: 1; height: 32px; }
-}

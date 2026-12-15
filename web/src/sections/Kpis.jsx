@@ -1,42 +1,31 @@
 // =============================================================================
-// sections/Kpis.jsx — the KPI strip ("Overview"): hero period spend + 4 tiles.
+// sections/Kpis.jsx — the KPI row ("Overview"): hero period spend + 4 tiles.
 // OWNER: the Kpis section engineer. Styles: ./Kpis.css, scoped .sec-kpis.
 //
 // PROPS (SectionProps — built in App.jsx):
-//   id          'kpis' — render on the root <Section id={id}> (no title/label;
-//               the rail's "Overview" item points here)
-//   data        payload; reads today{cost,tokens,messages}, week{…} (fallback for last7),
-//               burnRate{dollarsPerHour,tokensPerMin,elapsedMin,windowCost}|null,
-//               currentBlock{start,end,cost,tokens,messages,vsPeakCostPct,official,noLimit?}|null,
-//               meters{enabled,noFiveHour?} (an account with no 5-hour limit, e.g. a
-//               verified Ultra plan: the 5-hour tile says so instead of estimating a reset),
-//               periods[] (the last30 average is the Today tile's baseline)
+//   id          'kpis' — render on the root <Section id={id}> (no title, so no
+//               group number; the rail's "Overview" item points here)
+//   data        payload; reads today{cost,tokens,messages}, week{…} (fallback for
+//               last7 from an older server), periods[] (last30 = the Today tile's
+//               baseline + its 14-day bars, last7/last14 = the week tile and its
+//               prior-week line, every period's daily[] = the All time "Since"),
+//               totals{cost,tokens,messages,sessions}, sourceFilter
 //   period      selected period: cost, tokens, messages, sessions, daily[]{date,total},
 //               prev{cost,tokens,messages}, label, key  (may be undefined)
-//   (colorMap, srcFilter, thresholds, notify, gfx, theme, onStopped, onPeriod: unused)
+//   (colorMap, srcFilter, thresholds, notify, gfx, theme, onStopped, onPeriod,
+//    viewOnly, phone, error: unused — nothing here POSTs)
 //
-// LAYOUT (mockup row 1): grid "2.5fr + 4×1fr"; ≤1360 the hero takes its own
-// row above 4 tiles; ≤760 2 columns with the hero spanning both.
-// Only the 5-hour tile ticks (useTick(1000) lives inside it).
+// LAYOUT (Observatory row 1): main ≥ 1017 px → hero 1.6fr + 4 × 1fr; narrower
+// main → the hero takes its own row over 4 tiles; ≤ 760 → hero + 2 × 2.
+// The 5-hour block and burn-rate tiles live in Live (sections/Live.jsx) now.
+// Nothing here ticks: every figure changes only with a new payload.
 // =============================================================================
-import { Section, Kpi, Spark, Delta, Badge } from '../ui.jsx';
-import {
-  money, tokens, num, pctChange, shortDate, localDateStr, hm, dur, MONTHS, useTick, useMedia, BP,
-} from '../lib.js';
+import { useId } from 'react';
+import { Section, InfoTip, Delta, cx } from '../ui.jsx';
+import { money, tokens, num, pctChange, shortDate, longDate, localDateStr, MONTHS } from '../lib.js';
 import './Kpis.css';
 
 const HERO_INFO = 'API list-price estimate across every selected source. On a Pro, Max or Ultra plan this expresses relative usage, not a bill.';
-const BURN_INFO = 'Spend and tokens in the trailing 60 minutes, spread over the time since the first message in that hour (at least a minute) — so a burst that just started reads at its current pace. Window = what that hour actually cost; Span = the minutes it covers.';
-// On a paired phone (viewOnly) "this machine" would be the phone, and there is
-// no System section to open: the logs and the switch are the PC's.
-const machine = (viewOnly) => (viewOnly ? 'your PC’s' : 'this machine’s');
-const blockInfoOfficial = (viewOnly) => `Window timing comes from Anthropic’s official account meter (the same reset as /usage) — the exact true reset, covering usage on every device. Cost shown is ${machine(viewOnly)} Claude contribution within that window; Codex has separate limits. “vs heaviest” compares it with your most expensive past 5-hour block.`;
-// metersOn: with the account meters already on, the tile only lacks the official
-// timer until the meter reports a 5-hour window — "turn them on" would be false.
-const blockInfoLocal = (viewOnly, metersOn) => `Claude usage only (Codex has separate limits). Reconstructed from ${machine(viewOnly)} logs: the first message after a ≥5h gap opens a 5-hour window. Claude’s real window is opened by your first message on any surface — claude.ai, Claude Duet, mobile, another computer — so the actual reset can be earlier than shown. ${metersOn ? 'The tile switches to the official timer as soon as the account meter reports your 5-hour window.' : (viewOnly ? 'Turn on account meters in System on your PC' : 'Turn on account meters in the System section') + ' and this tile switches to the official timer automatically.'}`;
-// A verified Ultra account has no 5-hour limit (payload.currentBlock.noLimit /
-// meters.noFiveHour): the tile is then only a pacing view, never a limit.
-const blockInfoNoLimit = (viewOnly) => `Your Claude account has no 5-hour limit (verified Ultra accounts don’t have one), so only the weekly limits apply — see Limits & budget. This tile just groups ${machine(viewOnly)} Claude usage into 5-hour blocks for pacing; Codex has separate limits.`;
 
 // "the previous 30 days" / "Aug 2026" — what period.prev covers.
 function prevLabel(period) {
@@ -50,6 +39,13 @@ function prevLabel(period) {
   return 'the previous window';
 }
 
+// "30 days" for a rolling period, else its own label ("Dec 2026") — keeps the
+// Tokens tile's caps label short enough for the narrow 1440 px tile.
+function shortPeriod(period) {
+  const m = /^last(\d+)$/.exec(period.key || '');
+  return m ? `${m[1]} days` : period.label;
+}
+
 // Days of the period that have happened (a calendar month carries its future days).
 function pastDays(period) {
   const today = localDateStr();
@@ -58,31 +54,64 @@ function pastDays(period) {
   return past.length ? past : days;
 }
 
-export default function Kpis({ id, data, period, viewOnly }) {
+// Earliest day with spend in any period the payload carries (rolling ≤ 180 days
+// + ≤ 24 calendar months). `whole` = those months account for the all-time cost,
+// i.e. nothing older sits only in the archive totals.
+function firstSpend(data) {
+  let first = null;
+  for (const p of data.periods || []) {
+    for (const d of p.daily || []) {
+      if ((d.total || 0) > 0 && (first == null || d.date < first)) first = d.date;
+    }
+  }
+  const months = (data.periods || []).filter((p) => /^\d{4}-\d{2}$/.test(p.key || ''));
+  const covered = months.reduce((s, p) => s + (p.cost || 0), 0);
+  const total = (data.totals && data.totals.cost) || 0;
+  return { first, whole: covered >= total - Math.max(0.01, total * 0.001) };
+}
+const monthYear = (ds) => {
+  const p = String(ds).split('-').map(Number);
+  return `${MONTHS[p[1] - 1] || '?'} ${p[0]}`;
+};
+
+// A value's character count drives its size (a container-query clamp in
+// Kpis.css), so a five-figure total steps down instead of running out of the tile.
+const fitStyle = (text) => ({ '--n': Math.max(4, String(text).length) });
+
+export default function Kpis({ id, data, period }) {
+  const periods = data.periods || [];
+  const last30 = periods.find((p) => p.key === 'last30');
+  const last14 = periods.find((p) => p.key === 'last14');
+  const last7 = periods.find((p) => p.key === 'last7');
   // the Today tile compares against the 30-day average, whatever period is selected
-  const last30 = (data.periods || []).find((p) => p.key === 'last30');
   const base = last30 ? pastDays(last30) : [];
   const avg30 = last30 && base.length ? (last30.cost || 0) / base.length : null;
+  // its bars: the last 14 days that have happened, today last
+  const bars = (last14 ? pastDays(last14) : base).slice(-14);
   return (
     <Section id={id}>
-      <div className="kpis">
+      <div className="kpis" role="group" aria-label="Key figures">
         {period ? <HeroTile period={period} /> : null}
-        <DayTile today={data.today} avg={avg30} />
-        <WeekTile week={(data.periods || []).find((p) => p.key === 'last7') || data.week} />
-        <BurnTile burn={data.burnRate} />
-        <BlockTile
-          cb={data.currentBlock}
-          viewOnly={viewOnly}
-          metersOn={!!(data.meters && data.meters.enabled)}
-          noLimit={!!((data.currentBlock && data.currentBlock.noLimit) || (data.meters && data.meters.noFiveHour))}
-        />
+        <DayTile today={data.today} avg={avg30} days={bars} />
+        <WeekTile week={last7 || data.week} isPeriod={!!last7} prior={last14 ? pastDays(last14).slice(0, -7) : null} />
+        <AllTimeTile data={data} />
+        {period ? <TokensTile period={period} /> : null}
       </div>
     </Section>
   );
 }
 
+function Label({ children, aside, info, infoLabel }) {
+  return (
+    <div className="kt-l">
+      <span className="kt-lt">{children}</span>
+      {info ? <InfoTip text={info} label={infoLabel} /> : null}
+      {aside ? <span className="kt-la">{aside}</span> : null}
+    </div>
+  );
+}
+
 function HeroTile({ period }) {
-  const lg = useMedia(BP.lg);
   const days = pastDays(period);
   const today = localDateStr();
   const values = days.map((d) => d.total || 0);
@@ -90,138 +119,188 @@ function HeroTile({ period }) {
   const cap = days.length > 1 ? [shortDate(days[0].date), last.date === today ? 'Today' : shortDate(last.date)] : null;
   const prev = period.prev || {};
   const dCost = pctChange(period.cost, prev.cost);
-  const dTok = pctChange(period.tokens, prev.tokens);
   const value = money(period.cost);
+  const perDay = days.length ? (period.cost || 0) / days.length : null;
   return (
-    <Kpi
-      hero
-      className={'kpis-hero' + (value.length > 9 ? ' long' : '')}
-      label={`Spend · ${period.label}`}
-      info={HERO_INFO}
-      value={value}
-    >
-      <Spark className="spark" values={values} height={lg ? 52 : 40} cap={cap} label={`Daily spend, ${period.label}`} />
-      <div className="kpi-s kpi-d">
+    <div className="kt kt-hero accent-edge">
+      <Label
+        info={HERO_INFO}
+        infoLabel={`About Spend · ${period.label}`}
+        aside={perDay != null
+          ? <span title={`Average per day over the ${days.length} day${days.length === 1 ? '' : 's'} so far`}>{money(perDay)} / day</span>
+          : null}
+      >
+        <span className="sr">Spend · </span>{period.label}
+      </Label>
+      <div className="kt-v kt-v-hero" style={fitStyle(value)}>{value}</div>
+      <div className="kt-d">
         {dCost != null ? (
-          <><Delta pct={dCost} title="Change in spend vs the previous equal-length window" /> vs <b>{money(prev.cost)}</b> in {prevLabel(period)}</>
+          <><Delta pct={dCost} title="Change in spend vs the previous equal-length window" /><span>vs <b>{money(prev.cost)}</b> in {prevLabel(period)}</span></>
         ) : (
-          <>No spend recorded in {prevLabel(period)} to compare with</>
+          <span>No spend recorded in {prevLabel(period)} to compare with</span>
         )}
       </div>
-      <div className="kpi-s kpi-facts">
-        <span>
-          <b>{tokens(period.tokens)}</b> tokens
-          {dTok != null ? <span className="muted"> ({dTok > 0 ? '+' : dTok < 0 ? '−' : '±'}{Math.abs(dTok).toFixed(0)}%)</span> : null}
-        </span>
-        <span><b>{num(period.messages)}</b> msgs</span>
-        <span><b>{num(period.sessions)}</b> sessions</span>
-      </div>
-    </Kpi>
+      <AreaSpark values={values} label={`Daily spend, ${period.label}`} cap={cap} />
+    </div>
   );
 }
 
-function DayTile({ today, avg }) {
+function DayTile({ today, avg, days }) {
   const t = today || { cost: 0, tokens: 0, messages: 0 };
   const d = avg > 0 ? pctChange(t.cost, avg) : null;
+  const value = money(t.cost);
   return (
-    <Kpi
-      label="Today"
-      value={money(t.cost)}
-      sub={d != null
-        ? <span title={`30-day daily average ${money(avg)}`}><Delta pct={d} digits={0} /> vs daily avg</span>
-        : <span>since midnight</span>}
-      facts={[['Tokens', tokens(t.tokens)], ['Messages', num(t.messages)]]}
-    />
+    <div className="kt">
+      <Label>Today</Label>
+      <div className="kt-v" style={fitStyle(value)}>{value}</div>
+      <div className="kt-d">
+        {d != null
+          ? <span className="kt-dd" title={`30-day daily average ${money(avg)}`}><Delta pct={d} digits={0} /><span>vs 30-day avg</span></span>
+          : <span>since midnight</span>}
+      </div>
+      <div className="kt-m">
+        <span><b>{tokens(t.tokens)}</b> tokens</span>
+        <span><b>{num(t.messages)}</b> msgs</span>
+      </div>
+      <MiniBars days={days} />
+    </div>
   );
 }
 
 // The Last 7 days PERIOD (today + the 6 days before it), so this tile and the
 // period of the same name never disagree; an older server's rolling week
-// otherwise.
-function WeekTile({ week }) {
+// otherwise (no comparison, no line).
+function WeekTile({ week, isPeriod, prior }) {
   const w = week || { cost: 0, tokens: 0, messages: 0 };
+  const prev = (isPeriod && w.prev) || {};
+  const d = pctChange(w.cost, prev.cost);
+  const value = money(w.cost);
+  const days = isPeriod ? pastDays(w) : [];
   return (
-    <Kpi
-      label="Last 7 days"
-      value={money(w.cost)}
-      sub={<>avg <b>{money(w.cost / 7)}</b> per day</>}
-      facts={[['Tokens', tokens(w.tokens)], ['Messages', num(w.messages)]]}
-    />
-  );
-}
-
-function BurnTile({ burn }) {
-  if (!burn) {
-    return (
-      <Kpi
-        label="Burn rate · 60 min"
-        info={BURN_INFO}
-        value={<span className="kpis-none">—</span>}
-        sub="No activity in the last hour."
-      />
-    );
-  }
-  return (
-    <Kpi
-      label="Burn rate · 60 min"
-      info={BURN_INFO}
-      value={money(burn.dollarsPerHour)}
-      unit="/hr"
-      sub={<><b>{tokens(burn.tokensPerMin)}</b> tokens / min</>}
-      facts={[
-        ['Window', money(burn.windowCost != null ? burn.windowCost : (burn.dollarsPerHour * burn.elapsedMin) / 60)],
-        ['Span', `${Math.max(1, Math.round(burn.elapsedMin || 0))} min`],
-      ]}
-    />
-  );
-}
-
-function BlockTile({ cb, viewOnly, metersOn, noLimit }) {
-  useTick(1000); // the countdown is the only thing on the strip that ticks
-  if (!cb) {
-    return (
-      <Kpi
-        className="kpis-block"
-        label="5-hour block"
-        info={noLimit ? blockInfoNoLimit(viewOnly) : blockInfoLocal(viewOnly, metersOn)}
-        value={<span className="kpis-none">Idle</span>}
-      >
-        <div className="kbar" role="img" aria-label="No active 5-hour window"><i style={{ width: 0 }} /></div>
-        <div className="kpi-s">{noLimit
-          ? 'No 5-hour limit on this account — only the weekly limits apply.'
-          : 'No active window — your next Claude request starts one.'}</div>
-      </Kpi>
-    );
-  }
-  const now = Date.now();
-  const span = cb.end - cb.start;
-  const elapsed = span > 0 ? Math.max(0, Math.min(1, (now - cb.start) / span)) : 0;
-  const left = cb.end - now;
-  // A pacing block on an account with no 5-hour limit: no reset, no estimate of one.
-  const free = !cb.official && noLimit;
-  const badge = cb.official
-    ? <Badge tone="good" icon="check" title="Synced to Anthropic’s 5-hour reset"><span className="kpis-bl">Official</span></Badge>
-    : free
-      ? <Badge icon="check" title="No 5-hour limit on this account"><span className="kpis-bl">No limit</span></Badge>
-      : <Badge icon="clock" title={`Reconstructed from ${machine(viewOnly)} logs`}><span className="kpis-bl">Estimated</span></Badge>;
-  return (
-    <Kpi
-      className="kpis-block"
-      label="5-hour block"
-      info={cb.official ? blockInfoOfficial(viewOnly) : free ? blockInfoNoLimit(viewOnly) : blockInfoLocal(viewOnly, metersOn)}
-      badge={badge}
-      value={money(cb.cost)}
-    >
-      <div className="kbar" role="img" aria-label={`${Math.round(elapsed * 100)}% of the window elapsed`}>
-        <i style={{ width: (elapsed * 100).toFixed(1) + '%' }} />
+    <div className="kt">
+      <Label>Last 7 days</Label>
+      <div className="kt-v" style={fitStyle(value)}>{value}</div>
+      <div className="kt-d">
+        {d != null
+          ? <span className="kt-dd" title={`The 7 days before: ${money(prev.cost)}`}><Delta pct={d} /><span>vs prior 7 days</span></span>
+          : null}
       </div>
-      <dl className="kfacts">
-        <div><dt>{free ? 'Block ends in' : 'Resets in'}</dt><dd>{left > 0 ? dur(left) : 'now'}</dd></div>
-        <div><dt>Window</dt><dd>{hm(cb.start)}–{hm(cb.end)}</dd></div>
-        {cb.vsPeakCostPct != null && isFinite(cb.vsPeakCostPct) ? (
-          <div><dt>vs heaviest</dt><dd>{Math.round(cb.vsPeakCostPct)}%</dd></div>
+      <div className="kt-m">
+        <span title="Average per day"><b>{money((w.cost || 0) / 7)}</b> / day</span>
+        <span><b>{tokens(w.tokens)}</b> tokens</span>
+        <span><b>{num(w.messages)}</b> msgs</span>
+      </div>
+      <MiniLine values={days.map((x) => x.total || 0)} prior={prior && prior.length === 7 ? prior.map((x) => x.total || 0) : null} />
+    </div>
+  );
+}
+
+function AllTimeTile({ data }) {
+  const t = data.totals || {};
+  const value = money(t.cost);
+  const { first, whole } = firstSpend(data);
+  const filtered = !!(data.sourceFilter && data.sourceFilter.length);
+  return (
+    <div className="kt">
+      <Label aside={filtered ? <span title="Only the sources selected above">Selected</span> : null}>All time</Label>
+      <div className="kt-v" style={fitStyle(value)}>{value}</div>
+      <div className="kt-m">
+        <span><b>{num(t.sessions)}</b> sessions</span>
+        <span><b>{num(t.messages)}</b> msgs</span>
+      </div>
+      <div className="kt-f">
+        {first ? (
+          <span title={whole ? `First recorded spend: ${longDate(first)}` : `Earliest spend shown: ${longDate(first)} — the totals also count older archived days`}>
+            <span className="kt-fl">{whole ? 'Since' : 'Since before'}</span> <b>{monthYear(first)}</b>
+          </span>
+        ) : (
+          <span className="kt-fl">No spend recorded yet</span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function TokensTile({ period }) {
+  const prev = period.prev || {};
+  const dTok = pctChange(period.tokens, prev.tokens);
+  const value = tokens(period.tokens);
+  return (
+    <div className="kt">
+      <Label>Tokens · {shortPeriod(period)}</Label>
+      <div className="kt-v" style={fitStyle(value)}>{value}</div>
+      <div className="kt-d">
+        {dTok != null ? (
+          <span className="kt-tc" title={`Change in tokens vs ${prevLabel(period)}`}>
+            {dTok > 0 ? '+' : dTok < 0 ? '−' : '±'}{Math.abs(dTok).toFixed(0)}% vs previous
+          </span>
         ) : null}
-      </dl>
-    </Kpi>
+      </div>
+      <div className="kt-f">
+        <span><b>{num(period.messages)}</b> <span className="kt-fl">msgs</span></span>
+        <span><b>{num(period.sessions)}</b> <span className="kt-fl">sessions</span></span>
+      </div>
+    </div>
+  );
+}
+
+// ---- mini charts (decorative summaries of numbers shown elsewhere; each has an
+//      img role + a label so a screen reader still hears what it is) ----------------
+
+// Hero: accent line + a soft accent wash fading down.
+function AreaSpark({ values, label, cap }) {
+  const gid = useId().replace(/:/g, '');
+  const vals = (values || []).map((v) => (isFinite(v) ? Math.max(0, Number(v)) : 0));
+  if (vals.length < 2) return <div className="kt-spark" aria-hidden="true" />;
+  const W = 300, H = 48;
+  const max = Math.max(...vals) * 1.08 || 1;
+  const pts = vals.map((v, i) => [(i / (vals.length - 1)) * W, H - 2 - (v / max) * (H - 4)]);
+  const line = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
+  return (
+    <div className="kt-spark">
+      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={label}>
+        <defs>
+          <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" style={{ stopColor: 'var(--accent)', stopOpacity: 0.32 }} />
+            <stop offset="1" style={{ stopColor: 'var(--accent)', stopOpacity: 0 }} />
+          </linearGradient>
+        </defs>
+        <path d={`${line} L${W} ${H} L0 ${H} Z`} fill={`url(#${gid})`} />
+        <path d={line} className="kt-line" vectorEffect="non-scaling-stroke" />
+      </svg>
+      {cap ? <div className="kt-cap"><span>{cap[0]}</span><span>{cap[1]}</span></div> : null}
+    </div>
+  );
+}
+
+// Today: the last 14 days as bars, today's in the accent.
+function MiniBars({ days }) {
+  if (!days || days.length < 2) return null;
+  const today = localDateStr();
+  const W = 140, H = 30, n = days.length, slot = W / n, bw = Math.max(2, slot * 0.6);
+  const max = Math.max(...days.map((d) => d.total || 0)) || 1;
+  return (
+    <svg className="kt-mini" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`Daily spend, last ${n} days`}>
+      {days.map((d, i) => {
+        const h = Math.max(1, ((d.total || 0) / max) * (H - 2));
+        return <rect key={d.date} className={d.date === today ? 'on' : undefined} x={(i * slot + (slot - bw) / 2).toFixed(2)} y={(H - h).toFixed(2)} width={bw.toFixed(2)} height={h.toFixed(2)} />;
+      })}
+    </svg>
+  );
+}
+
+// Last 7 days: this week's line, the week before dashed on the same scale.
+function MiniLine({ values, prior }) {
+  if (!values || values.length < 2) return null;
+  const W = 120, H = 30;
+  const all = prior ? values.concat(prior) : values;
+  const max = Math.max(...all) * 1.08 || 1;
+  const path = (vs) => vs.map((v, i) => (i ? 'L' : 'M') + ((i / (vs.length - 1)) * W).toFixed(1) + ' ' + (H - 2 - (Math.max(0, v) / max) * (H - 4)).toFixed(1)).join(' ');
+  return (
+    <svg className="kt-mini" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img"
+      aria-label={prior ? 'Daily spend, last 7 days, with the 7 days before as a dashed line' : 'Daily spend, last 7 days'}>
+      {prior ? <path d={path(prior)} className={cx('kt-line', 'prior')} vectorEffect="non-scaling-stroke" /> : null}
+      <path d={path(values)} className="kt-line" vectorEffect="non-scaling-stroke" />
+    </svg>
   );
 }
