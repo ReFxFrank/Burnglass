@@ -1,9 +1,9 @@
 # Changelog
 
-## Unreleased — Nightglass (v3.0.0)
+## v3.0.0-rc.1 — Nightglass (release candidate)
 
-Burnglass is now **Nightglass**, with a redesigned dashboard, the **Observatory**. The
-version number is the owner's call at release time; nothing in this entry is released yet.
+Burnglass is now **Nightglass**, with a redesigned dashboard, the **Observatory**. This is a
+release candidate: it is published as a pre-release, so installed copies are not offered it.
 
 **The rename**
 
