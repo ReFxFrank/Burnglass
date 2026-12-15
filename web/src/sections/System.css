@@ -19,7 +19,11 @@
 .sec-system .ph .pt .ic-sm, .sec-system .ph .pt .ic { color: var(--text-3); }
 
 /* ---- Server card: facts list ---- */
-.sec-system .sys-server-p { container-type: inline-size; }
+.sec-system .sys-server-p { container: sys-srv / inline-size; }
+/* the ctx (this machine · host · pid) sits right of the title, or under it
+   flush left once it wraps (space-between leaves a lone wrapped item left) */
+.sec-system .sys-server-p .ph { justify-content: space-between; }
+.sec-system .sys-server-p .ph .ctx { margin-left: 0; }
 .sec-system .kv.caps { gap: 0 16px; align-items: stretch; }
 .sec-system .kv.caps dt, .sec-system .kv.caps dd {
   padding: 9px 0; border-top: 1px solid var(--line); min-height: 36px; display: flex; align-items: center;
@@ -66,16 +70,35 @@
 .sec-system .cur-bad { color: var(--warn); }
 
 /* A Server card spanning the row (≤1016 container) splits facts | appearance. */
-@container (min-width: 640px) {
+@container sys-srv (min-width: 640px) {
   .sec-system .sys-server-p .sys-server {
     display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: var(--sp-8); align-items: start;
   }
   .sec-system .sys-server-p .appearance { margin-top: 0; }
 }
 
-/* ---- Integrations card: toggle tiles ---- */
-.sec-system .toggles {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 10px;
+/* ---- Integrations card: toggle tiles ----
+   1 → 2 → 3 → 4 columns by the card's own width; the last tile takes the rest
+   of its row, so an odd count never leaves an empty cell (on Windows the 9th
+   tile, Desktop alerts, spans the row at 2 columns). */
+.sec-system .sys-int-p { container: sys-int / inline-size; }
+.sec-system .toggles { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+@container sys-int (min-width: 560px) {
+  .sec-system .toggles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sec-system .tg:last-child:nth-child(2n+1) { grid-column: 1 / -1; }
+}
+@container sys-int (min-width: 860px) {
+  .sec-system .toggles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .sec-system .tg:last-child:nth-child(2n+1) { grid-column: auto; }
+  .sec-system .tg:last-child:nth-child(3n+1) { grid-column: 1 / -1; }
+  .sec-system .tg:last-child:nth-child(3n+2) { grid-column: span 2; }
+}
+@container sys-int (min-width: 1360px) {
+  .sec-system .toggles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .sec-system .tg:last-child:nth-child(3n+1), .sec-system .tg:last-child:nth-child(3n+2) { grid-column: auto; }
+  .sec-system .tg:last-child:nth-child(4n+1) { grid-column: 1 / -1; }
+  .sec-system .tg:last-child:nth-child(4n+2) { grid-column: span 3; }
+  .sec-system .tg:last-child:nth-child(4n+3) { grid-column: span 2; }
 }
 .sec-system .tg {
   background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--r-sm);
@@ -145,7 +168,12 @@
 .sec-system .disc-state { display: inline-flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; color: var(--text-2); }
 .sec-system .disc-state .dot { width: 7px; height: 7px; }
 .sec-system .disc-body > .hint { margin: 0; max-width: 980px; }
-.sec-system .imgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: 12px 14px; margin-top: 14px; }
+/* 7 slots: 1 → 2 → 4 (4 + 3) → all 7 in one row, by the card's own width */
+.sec-system .sys-imgs { container: sys-imgs / inline-size; }
+.sec-system .imgs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px 14px; margin-top: 14px; }
+@container sys-imgs (min-width: 440px) { .sec-system .imgs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container sys-imgs (min-width: 860px) { .sec-system .imgs { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@container sys-imgs (min-width: 1860px) { .sec-system .imgs { grid-template-columns: repeat(7, minmax(0, 1fr)); } }
 .sec-system .imgs .field > label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sec-system .imgs .input { width: 100%; min-width: 0; }
 .sec-system .disc-form .formacts { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
@@ -185,11 +213,7 @@
 @media (max-width: 760px) {
   .sec-system .tg { padding: 12px 14px; }
   .sec-system .phone-box { padding: 12px; }
-  .sec-system .imgs { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .sec-system .logs { padding: 10px var(--pad-x); flex-wrap: wrap; row-gap: 6px; }
   .sec-system .logs .last { flex-basis: 100%; order: 3; }
   .sec-system .logs .btn { margin-left: auto; }
-}
-@media (max-width: 420px) {
-  .sec-system .imgs { grid-template-columns: minmax(0, 1fr); }
 }

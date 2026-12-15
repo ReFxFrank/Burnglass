@@ -1,258 +1,237 @@
 /* =============================================================================
-   sections/Limits.css — styles for sections/Limits.jsx + meters.jsx ONLY.
+   sections/Limits.css — Observatory styles for sections/Limits.jsx and the
+   Claude accounts panel + AccountPlanEdit from accounts.jsx (incl. the
+   MeterCell grid of the other accounts' saved readings, meters.jsx).
    Everything is scoped under .sec-limits (floating tooltip bodies here are
    plain text, so nothing portalled needs a class). Tokens only; no motion.
-   Mockup reference (design-command/src/styles.css): .legend-mini .meters .mc*
-   (l.321-349), .cx* (l.351-360), .gauge .facts (l.363-371), .plan .pm*
-   (l.374-386); responsive l.601-602, l.637-644, l.704-705, l.717-718.
-   .meter / <MeterBar> is the shared bar (styles.css).
+   The live account meters (AccountLimits) are styled by Live.css.
+   Primitives used: Panel, Arc (.arc/.arc-c), MeterBar (.meter), .fig-*,
+   .mlabel, .mmeta, .badge — all from styles.css / ui.jsx.
    ============================================================================= */
 
-/* ---- panel head ---- */
-.sec-limits .legend-mini { display: inline-flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-2xs); color: var(--text-3); }
-.sec-limits .legend-mini > span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+/* ---- budget ------------------------------------------------------------------- */
+.sec-limits .lim-budget .ph .ctx { margin-left: 0; }          /* "THIS MONTH" sits beside the title */
+.sec-limits .lim-budget .ph .pa { margin-left: auto; }
+.sec-limits .lb-b { flex: 1; display: flex; flex-direction: column; container-type: inline-size; }
+.sec-limits .lb { flex: 1; display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
+.sec-limits .g-wrap { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; padding-top: 2px; }
+.sec-limits .g-top { color: var(--text-2); white-space: nowrap; }
+.sec-limits .g-dial { position: relative; flex: none; margin-bottom: -26px; }
+.sec-limits .g-dial .arc { position: relative; }
+.sec-limits .g-dial .arc-c { gap: 2px; }
+.sec-limits .g-dial .fig-ring { font-size: 36px; line-height: 38px; letter-spacing: -.03em; }
+.sec-limits .g-sub { font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-2); white-space: nowrap; }
+.sec-limits .g-over { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+.sec-limits .g-wash { fill: none; stroke: var(--crit); stroke-opacity: .13; stroke-linecap: butt; }
+.sec-limits .g-dot { fill: var(--text-2); stroke: var(--panel); stroke-width: 2; }
+.sec-limits .g-dot.warn { fill: var(--warn); }
+.sec-limits .g-dot.crit { fill: var(--crit); }
+.sec-limits .g-end { position: absolute; transform: translateX(-50%); white-space: nowrap; pointer-events: none; }
 
-/* ---- meter grid: hairlines drawn by the cells, trailing edges clipped ---- */
-.sec-limits .mgrid-wrap { overflow: hidden; border-top: 1px solid var(--line); margin-top: var(--sp-3); }
-.sec-limits .mgrid-wrap:not(:last-child) { border-bottom: 1px solid var(--line); }
-.sec-limits .mgrid {
-  display: grid; grid-template-columns: repeat(var(--mc-cols, 4), minmax(0, 1fr));
-  margin: 0 -1px -1px 0;
+.sec-limits .lb-side { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; margin-top: auto; }
+.sec-limits .lb-kv { margin: 0; display: flex; flex-direction: column; min-width: 0; }
+.sec-limits .lb-kv > div {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
+  padding: 7px 0; border-top: 1px solid var(--line); min-width: 0;
 }
+.sec-limits .lb-kv dt { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--text-2); white-space: nowrap; min-width: 0; }
+.sec-limits .lb-kv dd {
+  margin: 0; font: var(--fw-med) var(--fs-sm)/var(--lh-sm) var(--font-mono); color: var(--text);
+  font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
+.sec-limits .lb-kv dd.warn { color: var(--warn); }
+.sec-limits .lb-kv dd.crit { color: var(--crit); }
+.sec-limits .lb-in { color: var(--text-3); }
+.sec-limits .lb-sw { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 2px; }
+.sec-limits .lb-sw.fill { background: var(--m-fill); }
+.sec-limits .lb-sw.fill.warn { background: var(--warn); }
+.sec-limits .lb-sw.fill.crit, .sec-limits .lb-sw.over { background: var(--crit); }
+.sec-limits .lb-sw.track { background: var(--line-2); }
+.sec-limits .lb-sw.pace { height: 2px; border-radius: 1px; background: var(--text-3); }
+.sec-limits .lb-sw.pace.warn { background: var(--warn); }
+.sec-limits .lb-sw.pace.crit { background: var(--crit); }
+.sec-limits .lb-sw.none { background: transparent; }
+.sec-limits .lb-chip {
+  margin: 0; display: flex; align-items: center; gap: var(--sp-2); padding: 8px 10px; border-radius: 10px;
+  background: var(--crit-soft); border: 1px solid var(--crit-line); color: var(--crit); font-size: var(--fs-xs); line-height: var(--lh-xs);
+}
+.sec-limits .lb-chip .ic { flex: none; }
+/* a wide budget card (alone on its row, or a phone in landscape): dial left, facts right */
+@container (min-width: 540px) {
+  .sec-limits .lb { flex-direction: row; align-items: center; gap: var(--sp-8); }
+  .sec-limits .g-wrap { flex: none; }
+  .sec-limits .lb-side { flex: 1 1 0; margin-top: 0; max-width: 520px; }
+}
+
+/* ---- plan value ------------------------------------------------------------------ */
+.sec-limits .lim-plan-b { flex: 1; display: flex; flex-direction: column; }
+.sec-limits .pv { display: flex; flex-wrap: wrap; gap: var(--sp-5) 28px; min-width: 0; }
+.sec-limits .pv-l { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
+.sec-limits .pv.solo .pv-l { flex-basis: 100%; }
+.sec-limits .pv-fig { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; min-width: 0; }
+.sec-limits .pv-mult { color: var(--accent); }
+.sec-limits .pv-mult.under { color: var(--text); }
+.sec-limits .pv-cap { font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--text-2); }
+.sec-limits .pv-h { margin: 0; font-size: var(--fs-sm); line-height: 19px; color: var(--text-2); text-wrap: pretty; }
+.sec-limits .pv-h b { color: var(--text); font-weight: var(--fw-med); }
+.sec-limits .pv-h.hint { font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3); }
+.sec-limits .pv-h.hint b { color: var(--text-2); }
+
+.sec-limits .pv-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.sec-limits .pv-row {
+  display: flex; flex-direction: column; gap: var(--sp-2); padding: 10px 12px; min-width: 0;
+  border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line);
+}
+.sec-limits .pv-row.editing { padding: 12px; }
+.sec-limits .pr-h { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 22px; }
+.sec-limits .pr-name { flex: 1 1 auto; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
+.sec-limits .pr-label { font-size: var(--fs-sm); font-weight: var(--fw-med); color: var(--text); min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sec-limits .pr-plan { font-size: var(--fs-sm); color: var(--text-2); white-space: nowrap; }
+.sec-limits .pr-plan::before { content: '· '; color: var(--text-4); }
+.sec-limits .pr-mult { flex: none; white-space: nowrap; }
+.sec-limits .pr-edit { flex: none; margin: -4px -6px -4px -4px; }
+.sec-limits .pr-bar { position: relative; display: block; height: 6px; border-radius: 3px; background: var(--m-track); }
+.sec-limits .pr-f { position: absolute; left: 0; top: 0; bottom: 0; display: block; border-radius: 3px; background: var(--m-fill); }
+.sec-limits .pr-f.under { background: var(--text-4); }
+.sec-limits .pr-be { position: absolute; top: -3px; bottom: -3px; display: block; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--text-2); }
+.sec-limits .pr-foot { display: flex; justify-content: space-between; gap: 10px; min-width: 0; white-space: nowrap; }
+
+/* multiple by month */
+.sec-limits .pv-r { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+.sec-limits .pm-wrap { margin-top: 18px; min-width: 0; container-type: inline-size; }
+.sec-limits .pm {
+  position: relative; display: grid; grid-template-columns: repeat(var(--pm-n, 6), minmax(0, 64px)); grid-template-rows: 112px; justify-content: space-evenly;
+  gap: var(--sp-2); align-items: end; border-bottom: 1px solid var(--line-2);
+}
+.sec-limits .pm-col {
+  position: relative; z-index: 1; height: 100%; min-width: 0; display: flex; align-items: flex-end;
+  border-radius: var(--r-xs); cursor: default;
+}
+.sec-limits .pm-col.pick { cursor: pointer; }
+.sec-limits .pm-bar {
+  position: relative; display: block; width: 100%; border-radius: 5px 5px 1px 1px;
+  background: linear-gradient(180deg, var(--m-fill), color-mix(in srgb, var(--m-fill) 50%, transparent));
+}
+.sec-limits .pm-bar.partial {
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--m-fill) 85%, transparent) 0 3px, color-mix(in srgb, var(--m-fill) 30%, transparent) 3px 6px);
+}
+.sec-limits .pm-col.on .pm-bar { background: linear-gradient(180deg, var(--accent-hi), color-mix(in srgb, var(--accent-hi) 55%, transparent)); }
+.sec-limits .pm-col.on .pm-bar.partial {
+  background: repeating-linear-gradient(135deg, var(--accent-hi) 0 3px, color-mix(in srgb, var(--accent-hi) 35%, transparent) 3px 6px);
+}
+.sec-limits .pm-col:hover .pm-bar, .sec-limits .pm-col:focus-visible .pm-bar { filter: brightness(1.12); }
+.sec-limits .pm-val {
+  position: absolute; left: 50%; bottom: 100%; transform: translate(-50%, -4px);
+  font: var(--fw-med) var(--fs-2xs)/14px var(--font-mono); color: var(--text-2); white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.sec-limits .pm-col.on .pm-val, .sec-limits .pm-col.last .pm-val { color: var(--text); }
+.sec-limits .pm-be { position: absolute; left: 0; right: 0; z-index: 2; height: 0; border-top: 1px dashed var(--text-2); pointer-events: none; }
+.sec-limits .pm-x { display: grid; grid-template-columns: repeat(var(--pm-n, 6), minmax(0, 64px)); justify-content: space-evenly; gap: var(--sp-2); margin-top: 6px; }
+.sec-limits .pm-x span { text-align: center; font: var(--fw-med) var(--fs-2xs)/14px var(--font-mono); color: var(--text-3); white-space: nowrap; overflow: hidden; }
+.sec-limits .pm-x span.now { color: var(--text-2); }
+.sec-limits .pm-x span.on { color: var(--text); font-weight: var(--fw-semi); }
+.sec-limits .pm-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 2px; font-size: var(--fs-2xs); line-height: var(--lh-2xs); color: var(--text-2); }
+.sec-limits .pm-legend > span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.sec-limits .pl-be { display: inline-block; width: 16px; height: 0; border-top: 1px dashed var(--text-2); }
+.sec-limits .pl-now {
+  display: inline-block; width: 12px; height: 10px; border-radius: 2px;
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--m-fill) 85%, transparent) 0 2px, color-mix(in srgb, var(--m-fill) 30%, transparent) 2px 4px);
+}
+/* a narrow month chart keeps only the selected month's and the latest value */
+@container (max-width: 250px) {
+  .sec-limits .pm-col:not(.on):not(.last) .pm-val { display: none; }
+}
+
+/* ---- inline edit forms (budget + plan) ---- */
+.sec-limits .lim-form { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.sec-limits .lim-form > .hint { margin: 0; font-size: var(--fs-sm); line-height: 19px; color: var(--text-2); }
+.sec-limits .lim-form > .hint b { color: var(--text); font-weight: var(--fw-med); }
+.sec-limits .lf-row { display: flex; gap: var(--sp-2); flex-wrap: wrap; align-items: center; min-width: 0; }
+.sec-limits .lf-amt { width: 140px; flex: none; }
+.sec-limits .lf-name { flex: 1 1 200px; width: auto; }
+.sec-limits .lim-form .formacts { margin-top: 0; }
+.sec-limits .lf-err { color: var(--crit); }
+
+/* per-account plan edit (AccountPlanEdit — Plan value rows + Claude accounts rows) */
+.sec-limits .acc-plan-edit { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; min-width: 0; }
+.sec-limits .acc-plan-amt { width: 160px; max-width: 100%; }
+.sec-limits .acc-plan-desk { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); color: var(--text-2); cursor: pointer; min-width: 0; }
+.sec-limits .acc-err { color: var(--crit); font-size: var(--fs-xs); }
+
+/* ---- Claude accounts (2.7): one row per account, the others' last good reading ---- */
+.sec-limits .lim-accounts > .ph { padding-bottom: 14px; }
+.sec-limits .lim-note {
+  display: flex; align-items: flex-start; gap: var(--sp-2); margin: 0 var(--pad-x) var(--sp-3); padding: 9px 12px; min-width: 0;
+  border-radius: var(--r-sm); background: var(--panel-2); border: 1px solid var(--line);
+  font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-2);
+}
+.sec-limits .lim-note > .ic { flex: none; margin-top: 1px; color: var(--text-3); }
+.sec-limits .lim-note.warn { background: var(--warn-soft); border-color: var(--warn-line); }
+.sec-limits .lim-note.warn > .ic { color: var(--warn); }
+.sec-limits .lim-note .ln-t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+.sec-limits .acc-row {
+  display: flex; flex-direction: column; gap: 10px; min-width: 0;
+  padding: var(--sp-4) var(--pad-x); border-top: 1px solid var(--line);
+}
+.sec-limits .acc-row:last-child { padding-bottom: 18px; }
+.sec-limits .acc-head { display: flex; align-items: center; gap: 6px var(--sp-3); flex-wrap: wrap; min-width: 0; min-height: 32px; }
+.sec-limits .acc-av {
+  flex: none; width: 32px; height: 32px; border-radius: var(--r-full); display: grid; place-items: center;
+  background: var(--panel-3); border: 1px solid var(--line-2); color: var(--text-2);
+  font: var(--fw-semi) 13px/1 var(--font-display); text-transform: uppercase;
+}
+.sec-limits .acc-row.current .acc-av { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-hi); }
+.sec-limits .acc-id { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.sec-limits .acc-l1 { display: flex; align-items: center; flex-wrap: wrap; gap: 4px var(--sp-2); min-width: 0; }
+.sec-limits .acc-name { font-size: 14px; line-height: 20px; font-weight: var(--fw-semi); color: var(--text); overflow-wrap: anywhere; min-width: 0; }
+.sec-limits .acc-sub { font: var(--fw-med) var(--fs-2xs)/16px var(--font-mono); color: var(--text-3); overflow-wrap: anywhere; }
+.sec-limits .acc-acts { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; margin-left: auto; }
+.sec-limits .acc-edit { flex: 1 1 260px; display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; min-width: 0; }
+.sec-limits .acc-edit .input { width: 220px; max-width: 100%; height: 30px; }
+/* everything under the head lines up with the name, past the avatar */
+.sec-limits .acc-row > :not(.acc-head) { margin-left: 44px; }
+.sec-limits .acc-plan { display: flex; align-items: baseline; gap: 2px 10px; flex-wrap: wrap; min-width: 0; }
+.sec-limits .acc-plan-v { color: var(--accent); flex: none; }
+.sec-limits .acc-plan .hint { margin: 0; font-size: var(--fs-xs); line-height: 18px; }
+.sec-limits .acc-note { margin: 0; }
+
+/* the other accounts' saved meters — MeterCell cards */
+.sec-limits .mgrid-wrap { min-width: 0; }
+.sec-limits .mgrid { display: grid; grid-template-columns: repeat(var(--mc-cols, 4), minmax(0, 1fr)); gap: 10px; }
 .sec-limits .mc {
-  min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: var(--sp-3) var(--sp-4) 12px;
-  border-right: 1px solid var(--line); border-bottom: 1px solid var(--line);
+  min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 12px 14px;
+  border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line);
 }
 .sec-limits .mc-top { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; }
 .sec-limits .mc-top .nm { overflow: hidden; text-overflow: ellipsis; font-weight: var(--fw-med); min-width: 0; }
 .sec-limits .mc-val { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2); min-width: 0; }
-.sec-limits .mc-pct { font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: var(--fw-semi); letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.sec-limits .mc-pct small { font-size: var(--fs-sm); color: var(--text-3); font-weight: var(--fw-med); margin-left: 1px; letter-spacing: 0; }
-.sec-limits .mc-proj { font-size: var(--fs-2xs); color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sec-limits .mc-pct { font: var(--fw-med) var(--fs-xl)/var(--lh-xl) var(--font-display); letter-spacing: -.02em; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sec-limits .mc-pct small { font: var(--fw-med) var(--fs-sm)/1 var(--font-sans); color: var(--text-3); margin-left: 1px; letter-spacing: 0; }
+.sec-limits .mc-proj { font: var(--fw-med) var(--fs-2xs)/14px var(--font-mono); color: var(--text-3); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sec-limits .mc-proj.warn { color: var(--warn); }
 .sec-limits .mc-proj.crit { color: var(--crit); }
 .sec-limits .mc.warn .mc-pct { color: var(--warn); }
 .sec-limits .mc.crit .mc-pct { color: var(--crit); }
 .sec-limits .mc-foot {
-  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--sp-2); min-height: 18px;
-  font-size: var(--fs-2xs); color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums;
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--sp-2); min-height: 16px;
+  font: var(--fw-med) var(--fs-2xs)/16px var(--font-mono); color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums;
 }
 .sec-limits .mc-foot b { color: var(--text-2); font-weight: var(--fw-med); }
 .sec-limits .mc.stale { opacity: .55; }
 .sec-limits .mc.stale .mc-foot { white-space: normal; }
 
-/* ---- Claude login / loading / off states + the stale-data note ---- */
-.sec-limits .lim-state { display: flex; gap: var(--sp-3); align-items: flex-start; padding: var(--sp-3) var(--sp-4) var(--sp-4); min-width: 0; }
-.sec-limits .lim-state > .fam-wrap, .sec-limits .lim-state > .ic { margin-top: 2px; }
-.sec-limits .lim-state > .ic { color: var(--text-3); }
-.sec-limits .lim-state .ls-body { flex: 1; min-width: 0; }
-.sec-limits .lim-state .ls-t { display: block; font-size: var(--fs-sm); line-height: var(--lh-sm); font-weight: var(--fw-semi); }
-.sec-limits .lim-state .hint { margin: 4px 0 0; overflow-wrap: anywhere; }
-.sec-limits .lim-state .ls-act { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; margin-top: 10px; }
-.sec-limits .lim-state .ls-err { color: var(--crit); margin: 0; }
-.sec-limits .lim-state.line { align-items: center; padding-top: var(--sp-3); padding-bottom: var(--sp-3); }
-.sec-limits .lim-state.line > .fam-wrap, .sec-limits .lim-state.line > .ic { margin-top: 0; }
-.sec-limits .lim-state.line .ls-body { margin: 0; }
-.sec-limits .lim-state.warn > .ic { color: var(--warn); }
-.sec-limits .lim-state.warn .ls-body { color: var(--text-2); }
-.sec-limits .lim-state + .lim-state, .sec-limits .lim-state + .cx { border-top: 1px solid var(--line); }
-
-.sec-limits .lim-note {
-  display: flex; align-items: center; gap: var(--sp-2); padding: 10px var(--sp-4); min-width: 0;
-  font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--text-3);
-}
-.sec-limits .lim-note > .ic { color: var(--warn); flex: none; }
-.sec-limits .lim-note .ln-t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.sec-limits .lim-note.warn .ln-t { color: var(--text-2); }
-.sec-limits .lim-note + .cx { border-top: 1px solid var(--line); }
-.sec-limits .lim-note { flex-wrap: wrap; }
-/* "Why?" — the usage-check journal, under the rate-limit note */
-.sec-limits .lim-why { display: contents; }
-.sec-limits .lw-body { flex: 1 0 100%; order: 10; display: flex; flex-direction: column; gap: 8px; padding: 4px 0 2px; color: var(--text-2); }
-.sec-limits .lw-body p { margin: 0; }
-.sec-limits .lw-hint { display: flex; gap: 8px; align-items: flex-start; }
-.sec-limits .lw-hint > .ic { color: var(--warn); flex: none; margin-top: 1px; }
-.sec-limits .lw-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-variant-numeric: tabular-nums; }
-.sec-limits .lw-list li { display: flex; gap: 10px; flex-wrap: wrap; }
-.sec-limits .lw-t { color: var(--text-3); min-width: 64px; }
-.sec-limits .lw-r.warn { color: var(--warn); }
-.sec-limits .lw-x { color: var(--text-3); }
-
-/* ---- Codex account tokens ---- */
-.sec-limits .cx {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(200px, 38%); gap: var(--sp-4); align-items: end;
-  padding: var(--sp-3) var(--sp-4) var(--sp-4);
-}
-.sec-limits .cx.solo { grid-template-columns: minmax(0, 1fr); }
-.sec-limits .cx-l { min-width: 0; }
-.sec-limits .cx-h { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: var(--sp-2); font-size: var(--fs-xs); line-height: var(--lh-xs); font-weight: var(--fw-med); color: var(--text-2); min-width: 0; }
-.sec-limits .cx-stale { color: var(--text-3); font-weight: var(--fw-reg); }
-.sec-limits .cx-stats { display: grid; grid-template-columns: repeat(6, auto); justify-content: start; gap: 4px var(--sp-4); margin: 0; }
-.sec-limits .cx-stats > div { min-width: 0; }
-.sec-limits .cx-stats dt { font-size: var(--fs-2xs); color: var(--text-3); white-space: nowrap; }
-.sec-limits .cx-stats dd { margin: 0; font-size: var(--fs-md); font-weight: var(--fw-semi); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.sec-limits .cx-spark { min-width: 0; }
-.sec-limits .cx-bars { display: flex; align-items: flex-end; gap: 2px; height: 40px; cursor: crosshair; touch-action: pan-y; }
-.sec-limits .cx-bars i { flex: 1; min-width: 0; min-height: 1px; border-radius: 2px 2px 0 0; background: var(--text-4); opacity: .8; }
-.sec-limits .cx-bars i.today { background: var(--accent); opacity: 1; }
-.sec-limits .cx-bars i.on { background: var(--text-2); opacity: 1; }
-.sec-limits .cx-bars i.today.on { background: var(--accent-hi); }
-.sec-limits .cx-cap { display: flex; justify-content: space-between; gap: var(--sp-2); margin-top: 4px; font-size: var(--fs-2xs); line-height: var(--lh-2xs); color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.sec-limits .cx-read { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.sec-limits .cx-read b { color: var(--text); font-weight: var(--fw-semi); }
-
-/* ---- a meters panel holding only a state block keeps its own height ---- */
-.sec-limits .lim-meters.lim-compact { align-self: start; }
-
-/* ---- side column: budget + plan ---- */
-.sec-limits .lim-side > .lim-plan { flex: 1 1 auto; }
-.sec-limits .lim-plan-b { flex: 1; display: flex; flex-direction: column; justify-content: center; }
-
-/* ---- budget gauge ---- */
-.sec-limits .gauge { display: grid; grid-template-columns: 172px minmax(0, 1fr); gap: var(--sp-4); align-items: center; }
-.sec-limits .gauge-svg { width: 172px; height: 100px; overflow: visible; display: block; }
-.sec-limits .g-track, .sec-limits .g-fill, .sec-limits .g-proj { fill: none; stroke-width: 12; stroke-linecap: butt; }
-.sec-limits .g-track { stroke: var(--m-track); }
-.sec-limits .g-fill { stroke: var(--m-fill); }
-.sec-limits .g-proj { stroke: var(--m-fill); stroke-opacity: .4; stroke-dasharray: 2 2; }
-.sec-limits .gauge-svg.warn .g-fill, .sec-limits .gauge-svg.warn .g-proj { stroke: var(--warn); }
-.sec-limits .gauge-svg.crit .g-fill, .sec-limits .gauge-svg.crit .g-proj { stroke: var(--crit); }
-.sec-limits .g-tick { stroke: var(--text-4); stroke-width: 2; stroke-linecap: round; }
-.sec-limits .g-pace { fill: var(--text-2); stroke: var(--panel); stroke-width: 2; }
-.sec-limits .g-pace.warn { fill: var(--warn); }
-.sec-limits .g-pace.crit { fill: var(--crit); }
-.sec-limits .g-pct { text-anchor: middle; font-family: var(--font-sans); font-size: var(--fs-2xl); font-weight: var(--fw-semi); letter-spacing: -.5px; fill: var(--text); font-variant-numeric: tabular-nums; }
-.sec-limits .gauge-svg.warn .g-pct { fill: var(--warn); }
-.sec-limits .gauge-svg.crit .g-pct { fill: var(--crit); }
-.sec-limits .g-sub { text-anchor: middle; font-family: var(--font-sans); font-size: var(--fs-2xs); fill: var(--text-3); }
-
-.sec-limits .facts { display: grid; gap: 8px; margin: 0; min-width: 0; }
-.sec-limits .facts > div { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-2); padding-bottom: 6px; border-bottom: 1px dashed var(--line); min-width: 0; }
-.sec-limits .facts > div:last-child { border-bottom: 0; padding-bottom: 0; }
-.sec-limits .facts dt { font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; }
-.sec-limits .facts dd { margin: 0; font-size: var(--fs-sm); font-weight: var(--fw-semi); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.sec-limits .facts dd.warn { color: var(--warn); }
-.sec-limits .facts dd.crit { color: var(--crit); }
-
-/* ---- plan value ---- */
-.sec-limits .plan { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: var(--sp-4); align-items: center; }
-.sec-limits .plan.solo { grid-template-columns: minmax(0, 1fr); }
-.sec-limits .plan.many { grid-template-columns: minmax(0, 1fr) 196px; }
-.sec-limits .plan.many .plan-v small { flex-basis: 100%; margin-top: 2px; }
-.sec-limits .plan-l { min-width: 0; }
-.sec-limits .plan-v {
-  display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px;
-  font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-semi); letter-spacing: -.02em; font-variant-numeric: tabular-nums;
-}
-.sec-limits .plan-v small { font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--text-3); font-weight: var(--fw-med); letter-spacing: 0; font-variant-numeric: normal; white-space: nowrap; }
-.sec-limits .plan-h { margin: 6px 0 0; }
-/* several accounts' plans together (2.7.4): one line per account under the combined figure */
-.sec-limits .plan-accts { list-style: none; margin: var(--sp-3) 0 0; padding: 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr) auto auto 28px; }
-.sec-limits .plan-accts.ro { grid-template-columns: minmax(0, 1fr) auto auto; }
-/* subgrid: the multiples and amounts line up from row to row */
-.sec-limits .plan-acct { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; column-gap: var(--sp-3); min-height: 36px; padding: 4px 0; border-bottom: 1px dashed var(--line); }
-.sec-limits .plan-acct:last-child { border-bottom: 0; }
-.sec-limits .plan-acct.editing { display: block; padding: 8px 0; }
-.sec-limits .plan-acct .pa-name { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
-.sec-limits .plan-acct .pa-label { font-weight: var(--fw-semi); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sec-limits .plan-acct .badge { flex: none; }
-.sec-limits .plan-acct .pa-mult { font-weight: var(--fw-semi); font-variant-numeric: tabular-nums; text-align: right; }
-.sec-limits .plan-acct .pa-amt { margin: 0; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
-.sec-limits .plan-accts + .plan-h { margin-top: var(--sp-2); }
-@media (max-width: 420px) {
-  .sec-limits .plan-accts { grid-template-columns: minmax(0, 1fr) auto 28px; }
-  .sec-limits .plan-accts.ro { grid-template-columns: minmax(0, 1fr) auto; }
-  .sec-limits .plan-acct .pa-amt { grid-column: 1 / 3; grid-row: 2; text-align: left; }
-}
-.sec-limits .pmw { min-width: 0; padding-left: 22px; }
-.sec-limits .pm { position: relative; height: 86px; display: flex; align-items: flex-end; justify-content: space-around; gap: 4px; border-bottom: 1px solid var(--axis); }
-.sec-limits .pm-col {
-  flex: 0 1 22px; min-width: 8px; height: 100%; position: relative; z-index: 1;
-  display: flex; flex-direction: column; align-items: center; justify-content: flex-end; border-radius: var(--r-xs); cursor: default;
-}
-.sec-limits .pm-bar { display: block; width: 100%; border-radius: 3px 3px 0 0; background: var(--bar); }
-.sec-limits .pm-bar.partial { background: repeating-linear-gradient(135deg, var(--bar) 0 3px, color-mix(in srgb, var(--bar) 40%, transparent) 3px 6px); }
-.sec-limits .pm-col:hover .pm-bar, .sec-limits .pm-col:focus-visible .pm-bar { filter: brightness(1.12); }
-.sec-limits .pm-col.pick { cursor: pointer; }
-.sec-limits .pm-col.on .pm-bar { background: var(--accent); }
-.sec-limits .pm-col.on .pm-bar.partial { background: repeating-linear-gradient(135deg, var(--accent) 0 3px, color-mix(in srgb, var(--accent) 40%, transparent) 3px 6px); }
-.sec-limits .pm-col.on .pm-val { color: var(--text); font-weight: var(--fw-semi); }
-.sec-limits .pm-x span.on { color: var(--accent); font-weight: var(--fw-semi); }
-.sec-limits .pm-val { font-size: var(--fs-2xs); line-height: var(--lh-2xs); color: var(--text-2); margin-bottom: 3px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.sec-limits .pm-be { position: absolute; left: 0; right: 0; height: 1px; background: var(--text-3); pointer-events: none; }
-.sec-limits .pm-be span { position: absolute; left: -22px; top: -7px; font-size: var(--fs-2xs); line-height: 14px; color: var(--text-3); }
-.sec-limits .pm-x { display: flex; justify-content: space-around; gap: 4px; margin-top: 4px; font-size: var(--fs-2xs); line-height: var(--lh-2xs); color: var(--text-3); }
-.sec-limits .pm-x span { flex: 0 1 22px; min-width: 8px; text-align: center; white-space: nowrap; display: flex; justify-content: center; }
-
-/* ---- inline edit forms (budget + plan) ---- */
-.sec-limits .lim-form { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.sec-limits .lim-form > .hint { margin: 0; }
-.sec-limits .lf-row { display: flex; gap: var(--sp-2); flex-wrap: wrap; align-items: center; min-width: 0; }
-.sec-limits .lf-amt { width: 128px; flex: none; }
-.sec-limits .lf-name { flex: 1 1 200px; width: auto; }
-.sec-limits .lim-form .formacts { margin-top: 0; }
-.sec-limits .lf-err { color: var(--crit); }
-
 /* =============================================================================
-   Responsive: 1360 reflow · 1024 full width · 760 phone · 420 narrow
+   Responsive (the main column is the `content` container)
    ============================================================================= */
-@media (max-width: 1360px) {
-  .sec-limits .lim-side { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: stretch; }
-  .sec-limits .lim-side > .panel { min-width: 0; }
-  /* View-only shows only what is configured: a lone budget or plan spans the row. */
-  .sec-limits .lim-side > .panel:only-child { grid-column: 1 / -1; }
-}
-@media (max-width: 760px) {
+@container content (max-width: 760px) {
   .sec-limits .mgrid { grid-template-columns: repeat(var(--mc-cols-sm, 2), minmax(0, 1fr)); }
-  .sec-limits .mc { padding: 10px 12px; }
-  .sec-limits .legend-mini { display: none; }
-  .sec-limits .lim-state { padding: 12px; }
-  .sec-limits .lim-note { padding: 10px 12px; }
-  .sec-limits .cx { grid-template-columns: minmax(0, 1fr); padding: 12px; }
-  .sec-limits .cx-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .sec-limits .lim-side { grid-template-columns: minmax(0, 1fr); }
-  .sec-limits .gauge { grid-template-columns: 140px minmax(0, 1fr); gap: 12px; }
-  .sec-limits .gauge-svg { width: 140px; height: 82px; }
-  .sec-limits .facts { gap: 6px; }
-  .sec-limits .facts dt { font-size: var(--fs-2xs); }
-  .sec-limits .plan { grid-template-columns: minmax(0, 1fr) 124px; }
-  .sec-limits .plan.many { grid-template-columns: minmax(0, 1fr); }
 }
-@media (max-width: 420px) {
-  .sec-limits .plan { grid-template-columns: minmax(0, 1fr) 118px; gap: 12px; }
-  .sec-limits .plan.many { grid-template-columns: minmax(0, 1fr); }
-  .sec-limits .plan-v small { flex-basis: 100%; margin-top: 2px; }
+@container content (max-width: 560px) {
+  .sec-limits .acc-row > :not(.acc-head) { margin-left: 0; }
+  .sec-limits .mc { padding: 10px 12px; }
   .sec-limits .lf-amt { flex: 1 1 128px; }
 }
-@media (max-width: 374px) {
-  .sec-limits .gauge { grid-template-columns: 124px minmax(0, 1fr); gap: 10px; }
-  .sec-limits .gauge-svg { width: 124px; height: 73px; }
+@container content (max-width: 400px) {
+  .sec-limits .mgrid { grid-template-columns: minmax(0, 1fr); }
 }
-
-/* ---- Claude accounts (2.7): one row per account, the others' last good reading ---- */
-.sec-limits .lim-accounts .acc-row {
-  display: flex; flex-direction: column; gap: 6px;
-  padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--line); min-width: 0;
-}
-.sec-limits .lim-accounts .acc-row:first-of-type { border-top: 0; }
-.sec-limits .lim-accounts .acc-head { display: flex; align-items: center; gap: 4px var(--sp-2); flex-wrap: wrap; min-width: 0; min-height: 28px; }
-.sec-limits .lim-accounts .acc-head .sp { flex: 1; }
-.sec-limits .lim-accounts .acc-name { font-size: var(--fs-sm); font-weight: var(--fw-semi); overflow-wrap: anywhere; }
-.sec-limits .lim-accounts .acc-sub { font-size: var(--fs-xs); }
-.sec-limits .lim-accounts .acc-note { margin: 0; }
-/* The saved meters run edge to edge of the row, so each cell's own padding
-   lines its content up with the row's text above. */
-.sec-limits .lim-accounts .acc-row .mgrid-wrap {
-  margin: 4px calc(-1 * var(--sp-4)) calc(-1 * var(--sp-3)); border-bottom: 0;
-}
-.sec-limits .lim-accounts .acc-edit { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; min-width: 0; }
-.sec-limits .lim-accounts .acc-edit .input { width: 220px; max-width: 100%; height: 28px; }
-.sec-limits .lim-accounts .acc-err { color: var(--crit); font-size: var(--fs-xs); }
-/* per-account plan value (2.7.1) */
-.sec-limits .lim-accounts .acc-plan { display: flex; align-items: baseline; gap: 0 var(--sp-2); flex-wrap: wrap; min-width: 0; }
-.sec-limits .lim-accounts .acc-plan .sp { flex: 1; }
-.sec-limits .lim-accounts .acc-plan-v { font-size: var(--fs-lg); line-height: 1.2; font-weight: var(--fw-semi); font-variant-numeric: tabular-nums; }
-.sec-limits .lim-accounts .acc-plan .hint { margin: 0; }
-.sec-limits .acc-plan-edit { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; min-width: 0; }
-.sec-limits .acc-plan-amt { width: 160px; max-width: 100%; }
-.sec-limits .acc-plan-desk { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--text-2); cursor: pointer; }

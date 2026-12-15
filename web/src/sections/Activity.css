@@ -142,10 +142,12 @@
 @media (max-width: 760px) {
   .sec-activity .act-hm .ph .pa { flex-basis: 100%; margin-left: 0; }
   .sec-activity .hm-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 12px; }
-  .sec-activity .hm-stats .stat-sub { white-space: normal; }
+  .sec-activity .hm-stats .stat-sub { display: flex; flex-direction: column; white-space: normal; }
+  .sec-activity .hm-stats .stat-sub .hm-dot { display: none; }
+  .sec-activity .hm-legend .stat-sub { display: block; }
   .sec-activity .hm-legend { grid-column: 1 / -1; margin-left: 0; }
   .sec-activity .hm { grid-template-columns: 28px minmax(0, 1fr); column-gap: 6px; }
-  .sec-activity .hm-t, .sec-activity .hm-tot { display: none; }
+  .sec-activity .hm-t, .sec-activity .hm-tot, .sec-activity .hm-sp { display: none; }
   .sec-activity .hm-top { height: 20px; }
   .sec-activity .hm-row i { height: 14px; border-radius: 3px; }
   .sec-activity .hm-x .alt { visibility: hidden; }
@@ -153,11 +155,11 @@
 
 /* ---- portalled tooltip bodies (outside .sec-activity) ---- */
 .act-hmtip { min-width: 150px; }
-.act-hmtip-h { font-weight: var(--fw-semi); margin-bottom: 4px; }
+.act-hmtip-h { font: var(--fw-med) var(--fs-micro)/var(--lh-micro) var(--font-mono); letter-spacing: var(--track-caps); text-transform: uppercase; color: var(--text-2); margin-bottom: 6px; }
 .act-hmtip dl { margin: 0; display: grid; gap: 2px; }
 .act-hmtip dl > div { display: flex; justify-content: space-between; gap: 16px; }
 .act-hmtip dt { color: var(--text-3); }
-.act-hmtip dd { margin: 0; font-variant-numeric: tabular-nums; }
+.act-hmtip dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .act-tip-list { display: grid; gap: 4px; }
 .act-tip-list > div { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .act-tip-list code { color: var(--text-3); font-size: var(--fs-2xs); margin-left: auto; padding-left: 8px; }

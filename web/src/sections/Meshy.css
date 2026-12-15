@@ -120,5 +120,5 @@
   .sec-meshy .meshy > * { padding-left: 0; padding-right: 0; }
   .sec-meshy .meshy-none { grid-column: auto; }
   .sec-meshy .minidl { gap: 12px 8px; }
-  .sec-meshy .meshy-tbl .tr { grid-template-columns: minmax(0, 118px) minmax(40px, 1fr) 56px; }
+  .sec-meshy .meshy-tbl .tr { grid-template-columns: minmax(0, 150px) minmax(32px, 1fr) 56px; }
 }

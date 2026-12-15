@@ -554,7 +554,8 @@ export function AccountLimits({ id, meters, accountLabel, codexMeters, codexUsag
         ) : null}
         {anth ? (
           <div className="al-group">
-            <GroupHead family="claude" name="Claude" meta={claudeMeta} facts={claudeFacts} />
+            {/* A login / loading state carries its own Claude mark: no sub-head then. */}
+            {showClaude ? <GroupHead family="claude" name="Claude" meta={claudeMeta} facts={claudeFacts} /> : null}
             {claudeState}
             {showClaude ? claudeRows.map((b) => <MeterRow key={'claude:' + b.key} b={b} provider="claude" thresholds={thresholds} />) : null}
             {note}

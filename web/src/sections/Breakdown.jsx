@@ -259,18 +259,20 @@ function EffortPanelBody({ period, liveKey }) {
           <span role="columnheader"><span className="bd-sr">Share of spend bar</span></span>
           <span role="columnheader" className="r">Spend</span>
           <span role="columnheader" className="r">Share</span>
-          <span role="columnheader" className="r">Msgs</span>
+          <span role="columnheader" className="r bd-em">Msgs</span>
         </div>
         {rowsKeys.map((k) => {
           const r = spend[k];
           const live = liveKey && liveKey === k;
           return (
-            <div className={cx('bd-er', live && 'is-live')} role="row" key={k}>
+            <div className={cx('bd-er', live && 'is-live')} role="row" key={k} title={`${effortLabel(k)}: ${num(r.messages)} msgs · ${tokens(r.tokens)} tokens`}>
               <span className="bd-el" role="cell">
                 <i className={cx('bd-ring', k === 'default' && 'def')} aria-hidden="true" style={{ borderColor: effortColor(k) }} />
-                <span className={cx('bd-elt', (k === 'ultracode' || k === 'ultra') && 'ultra')}>{effortLabel(k)}</span>
-                {k === 'ultracode' ? <Icon name="spark" size={12} className="ustar" /> : null}
-                {live ? <span className="bd-live" title="The level of the session running now">Live</span> : null}
+                <span className="bd-lab">
+                  <span className={cx('bd-elt', (k === 'ultracode' || k === 'ultra') && 'ultra')}>{effortLabel(k)}</span>
+                  {k === 'ultracode' ? <Icon name="spark" size={12} className="ustar" /> : null}
+                  {live ? <span className="bd-live" title="The level of the session running now">Live</span> : null}
+                </span>
               </span>
               <span className="bd-eb" role="cell">
                 <MBar value={r.cost} max={max} color={effortColor(k)} hatch={k === 'ultracode'} />

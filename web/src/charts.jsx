@@ -237,7 +237,6 @@ export function SpendChart({
     return <g className="sc-bars">{out}{est.length ? <g className="sc-est">{est}</g> : null}</g>;
     // y/barX/isEst derive from these
   }, [cumMode, days, srcs, W, H, scale.max, rate, colorMap, bw, slot, hatchId, estimated, estSince]);
-  const anyEst = !cumMode && days.some((d) => Object.keys(d.bySource || {}).some((s) => (d.bySource[s] || 0) > 0 && isEst(s, d.date)));
 
   // Running-total line + soft area (cumulative view).
   const cumEl = useMemo(() => {
@@ -490,7 +489,6 @@ export function SpendChart({
           return <span key={t.i} className={cls || undefined} style={style}>{t.text}</span>;
         })}
       </div>
-      {anyEst ? <span className="sc-has-est" hidden /> : null}
     </div>
   );
 }

@@ -1,30 +1,30 @@
 // =============================================================================
-// sections/Alerts.jsx — limit + spend-anomaly alert strip (top of the page).
-// OWNER: the Alerts section engineer. Styles: ./Alerts.css, scoped .sec-alerts.
+// sections/Alerts.jsx — limit + spend-anomaly alert cards, shown inside the
+// Live panel (sections/Live.jsx). OWNER: the Live section engineer.
+// Styles: ./Alerts.css, scoped .sec-live .lv-alert (the "+N more" tooltip
+// body is portalled to <body> and uses its own .alerts-more-list class).
 //
-// PROPS (SectionProps, identical for every section — built in App.jsx):
-//   id          'alerts' — root <Section id={id}> (no group label: the strip
-//               sits above the KPIs)
-//   data        payload; reads data.alerts[] = { key, label, pct, threshold,
-//               resetsAt, provider, kind?: 'anomaly', detail?, ratio?,
-//               todayCost?, baseline? }
-//   notify      { permission, request() } → "Enable desktop alerts" while
-//               permission === 'default'
-//   thresholds  number[] (ascending) — an alert past the TOP threshold turns
-//               the strip red, like the meter it came from
-//   (period, colorMap, srcFilter, gfx, theme, onStopped, onPeriod: unused here)
+//   <AlertCards alerts notify thresholds />
+//     alerts      payload.alerts[] = { key, label, pct, threshold, resetsAt,
+//                 provider, kind?: 'anomaly', detail?, ratio?, todayCost?, baseline? }
+//                 (server order: most-urgent-first, a spend anomaly first)
+//     notify      { permission, request() } → "Enable desktop alerts" while
+//                 permission === 'default' (on the first card)
+//     thresholds  number[] (ascending) — a limit alert past the TOP threshold
+//                 is red, like the meter it came from
 //
 // Renders nothing when there are no alerts. Desktop notifications are fired by
-// App (lib.fireAlertNotifications, dedup key 'pulse-alerted') — this section
-// only displays. Server order is most-urgent-first (a spend anomaly first);
-// the first alert gets the sentence, the rest a "+N more" tooltip.
+// App (lib.fireAlertNotifications, dedup key 'pulse-alerted') — this only
+// displays. Up to MAX_CARDS cards; the rest sit behind a "+N more" tooltip.
+// The rail's Limits badge counts the same alerts.
 // =============================================================================
-import { Section, Btn, Tip, cx } from '../ui.jsx';
+import { Btn, Tip, cx } from '../ui.jsx';
 import { Icon } from '../icons.jsx';
 import { dur, formatReset, money, useTick } from '../lib.js';
 import './Alerts.css';
 
 const HOUR = 3600e3;
+const MAX_CARDS = 3;
 const isAnomaly = (a) => a && a.kind === 'anomaly';
 const num = (v) => typeof v === 'number' && isFinite(v);
 
@@ -64,47 +64,57 @@ function moreLine(a) {
   return `${a.label} · ${Math.round(a.pct)}% (past ${a.threshold}%)`;
 }
 
-export default function Alerts({ id, data, notify, thresholds }) {
-  const alerts = (data.alerts || []).filter(Boolean);
-  if (!alerts.length) return null;
-
-  const hasAnomaly = alerts.some(isAnomaly);
-  const anomalyOnly = hasAnomaly && alerts.every(isAnomaly);
-  const title = anomalyOnly ? 'Unusual spend' : hasAnomaly ? 'Heads up' : 'Approaching a limit';
-  const top = thresholds && thresholds.length > 1 ? thresholds[thresholds.length - 1] : null;
-  const crit = top != null && alerts.some((a) => !isAnomaly(a) && (a.threshold >= top || a.pct >= top));
-  const first = alerts[0];
-  const rest = alerts.slice(1);
-  const canNotify = notify && notify.permission === 'default';
-
+function AlertCard({ a, crit, notify, more }) {
+  const anomaly = isAnomaly(a);
   return (
-    <Section id={id}>
-      <div className={cx('alert', crit && 'crit')} role="status">
-        <Icon name="alert" />
-        <span className="a-t">{title}</span>
-        <span className="a-body">
-          {isAnomaly(first) ? <AnomalyText a={first} /> : <LimitText a={first} />}
-          {rest.length ? (
-            <>
-              {' '}
-              <Tip
-                content={<ul className="alerts-more-list">{rest.map((a) => <li key={a.key}>{moreLine(a)}</li>)}</ul>}
-                side="bottom"
-              >
-                <button type="button" className="a-more" aria-label={`${rest.length} more alert${rest.length === 1 ? '' : 's'}: ${rest.map(moreLine).join('; ')}`}>
-                  +{rest.length} more
-                </button>
-              </Tip>
-            </>
-          ) : null}
-        </span>
-        <div className="a-act">
-          {canNotify ? <Btn size="sm" onClick={notify.request}>Enable desktop alerts</Btn> : null}
-          {anomalyOnly
-            ? <Btn size="sm" variant="ghost" href="#spend">View spend</Btn>
-            : <Btn size="sm" variant="ghost" href="#limits">View limits</Btn>}
+    <div className={cx('lv-alert', crit && 'crit')} role="status">
+      <Icon name="alert" size={18} className="la-ic" />
+      <div className="la-b">
+        <span className="la-t">{anomaly ? 'Unusual spend' : 'Approaching a limit'}</span>
+        <p className="la-p">{anomaly ? <AnomalyText a={a} /> : <LimitText a={a} />}</p>
+        <div className="la-act">
+          {anomaly
+            ? <a className="la-link" href="#spend">View spend</a>
+            : <a className="la-link" href="#live-limits">View limits</a>}
+          {more}
+          {notify ? <Btn size="sm" onClick={notify.request}>Enable desktop alerts</Btn> : null}
         </div>
       </div>
-    </Section>
+    </div>
   );
 }
+
+export function AlertCards({ alerts, notify, thresholds }) {
+  const list = (alerts || []).filter(Boolean);
+  if (!list.length) return null;
+  const top = thresholds && thresholds.length > 1 ? thresholds[thresholds.length - 1] : null;
+  const isCrit = (a) => top != null && !isAnomaly(a) && (a.threshold >= top || a.pct >= top);
+  const shown = list.slice(0, MAX_CARDS);
+  const rest = list.slice(MAX_CARDS);
+  const canNotify = notify && notify.permission === 'default' ? notify : null;
+  const more = rest.length ? (
+    <Tip
+      content={<ul className="alerts-more-list">{rest.map((a) => <li key={a.key}>{moreLine(a)}</li>)}</ul>}
+      side="bottom"
+    >
+      <button type="button" className="la-more" aria-label={`${rest.length} more alert${rest.length === 1 ? '' : 's'}: ${rest.map(moreLine).join('; ')}`}>
+        +{rest.length} more
+      </button>
+    </Tip>
+  ) : null;
+  return (
+    <>
+      {shown.map((a, i) => (
+        <AlertCard
+          key={a.key || i}
+          a={a}
+          crit={isCrit(a)}
+          notify={i === 0 ? canNotify : null}
+          more={i === shown.length - 1 ? more : null}
+        />
+      ))}
+    </>
+  );
+}
+
+export default AlertCards;

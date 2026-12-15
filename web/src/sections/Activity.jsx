@@ -134,7 +134,8 @@ function Heatmap({ hm, metric }) {
   const activeId = active ? `${uid}-c${active.d}-${active.h}` : undefined;
   const bc = busiest ? cellAt(busiest.d, busiest.h) : null;
 
-  const sub = (v, alt) => (isMsgs ? alt : v);
+  // two facts per stat; on a phone they stack instead of wrapping mid-phrase
+  const pair = (a, b) => <><span>{a}</span><span className="hm-dot"> · </span><span>{b}</span></>;
   return (
     <>
       <div className="hm-stats">
@@ -143,21 +144,21 @@ function Heatmap({ hm, metric }) {
           size="row"
           value={busiest ? `${WEEKDAYS[busiest.d]} ${hourLong(busiest.h)}` : '—'}
           title={busiest ? `Busiest: ${DAY_NAMES[busiest.d]} ${hourRange(busiest.h)}` : undefined}
-          sub={bc ? sub(`${money(bc.cost)} · ${num(bc.messages)} msgs`, `${num(bc.messages)} msgs · ${money(bc.cost)}`) : 'No activity yet'}
+          sub={bc ? (isMsgs ? pair(num(bc.messages) + ' msgs', money(bc.cost)) : pair(money(bc.cost), num(bc.messages) + ' msgs')) : 'No activity yet'}
         />
         <Stat
           label="Busiest hour"
           size="row"
           value={topHour >= 0 ? hourLong(topHour) : '—'}
           title={topHour >= 0 ? `${hourRange(topHour)}, every weekday added up` : undefined}
-          sub={topHour >= 0 ? `${fmtFull(colTot[topHour])} · all days` : null}
+          sub={topHour >= 0 ? pair(fmtFull(colTot[topHour]), 'all days') : null}
         />
         <Stat
           label="Busiest day"
           size="row"
           value={topDay >= 0 ? WEEKDAYS[topDay] : '—'}
           title={topDay >= 0 ? DAY_NAMES[topDay] : undefined}
-          sub={topDay >= 0 ? `${fmtFull(rowTot[topDay])} · all hours` : null}
+          sub={topDay >= 0 ? pair(fmtFull(rowTot[topDay]), 'all hours') : null}
         />
         <div className="stat hm-legend" aria-hidden="true">
           <span className="mlabel">Less · More</span>
@@ -207,7 +208,7 @@ function Heatmap({ hm, metric }) {
             <span key={h} className={cx(h % 6 === 3 && 'alt', active && active.h === h && 'on')}>{h % 3 === 0 ? hourLab(h) : ''}</span>
           ))}
         </div>
-        <span aria-hidden="true" />
+        <span className="hm-sp" aria-hidden="true" />
 
         {grid.map((row, d) => (
           <HmRow
@@ -434,7 +435,7 @@ export default function Activity({ id, data, period, srcFilter, colorMap }) {
   let hmTotal = 0, hmMsgs = 0;
   if (showHm) hm.grid.forEach((r) => (r || []).forEach((c) => { hmTotal += (c && c.cost) || 0; hmMsgs += (c && c.messages) || 0; }));
   return (
-    <Section id={id} title="Activity">
+    <Section id={id} title="Activity" meta="Weekday × hour">
       {showHm && (
         <Panel
           span={12}
