@@ -278,9 +278,11 @@ export function ClaudeAccounts({ data, thresholds, viewOnly, onSaved, className 
           </span>
         </div>
       ) : null}
+      <div className="acc-lw"><div className="acc-list">
       {a.list.map((acct, i) => (
         <AccountRow key={acct.key} acct={acct} index={i} thresholds={thresholds} viewOnly={viewOnly} onSaved={onSaved} metersOn={metersOn} planRow={planRowFor(data, acct.key)} />
       ))}
+      </div></div>
     </Panel>
   );
 }
@@ -304,6 +306,8 @@ export function AccountSplit({ period, accounts }) {
   return (
     <>
       <div className="bd-cq">
+       <div className="bd-acct-grid">
+        <div className="bd-tq">
         <div className="tbl bleed tbl-acct" role="table" aria-label="Claude Code spend by account">
           <div className="tr th" role="row">
             <span role="columnheader">Account</span>
@@ -332,6 +336,29 @@ export function AccountSplit({ period, accounts }) {
             );
           })}
         </div>
+        </div>
+        <div className="bd-acct-side" role="img" aria-label="Share of Claude Code spend by account">
+          <div className="sublab">Share of Claude Code spend<span className="tn">{money(total)}</span></div>
+          <div className="bd-asbar">
+            {keys.map((k, i) => (
+              <i key={k} style={{ flexGrow: Math.max(split[k].cost, 0.0001), backgroundColor: `var(--s${(i % 6) + 1})` }} />
+            ))}
+          </div>
+          <div className="bd-ascards">
+            {keys.map((k, i) => {
+              const r = split[k];
+              const special = k.startsWith('_');
+              return (
+                <div className="bd-asc" key={k}>
+                  <span className="bd-asn"><i style={{ backgroundColor: `var(--s${(i % 6) + 1})` }} /><span className={cx('t', special && 'italic')}>{accountName(accounts, k)}</span></span>
+                  <span className="bd-asv">{money(r.cost)}</span>
+                  <span className="bd-asm">{total > 0 ? ((r.cost / total) * 100).toFixed(r.cost / total < 0.01 ? 2 : 1) + '%' : '0%'} · {tokens(r.tokens)} tok · {num(r.messages)} msgs</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+       </div>
       </div>
       <p className="hint bd-cov">
         Adds up to this period’s {money(total)} of Claude Code spend. {BRAND} learns the split from the moment it first sees an account

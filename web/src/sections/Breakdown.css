@@ -250,18 +250,18 @@
 .sec-breakdown .tbl-acct .barcell .v { font: var(--fw-med) var(--fs-sm)/18px var(--font-mono); color: var(--text); }
 .sec-breakdown .tbl-acct .tr:not(.th) .r { font: var(--fw-med) var(--fs-xs)/16px var(--font-mono); color: var(--text-2); }
 /* wide: keep the bar next to its figures instead of a dead run between them */
-@container (min-width: 1100px) {
-  .sec-breakdown .tbl-acct .tr { grid-template-columns: minmax(0, 300px) minmax(160px, 1fr) minmax(72px, .2fr) minmax(88px, .22fr) minmax(88px, .22fr); }
+@container bdt (min-width: 1100px) {
+  .sec-breakdown .tbl-acct .tr { grid-template-columns: minmax(0, 260px) minmax(160px, 560px) 88px 104px 88px; justify-content: start; column-gap: 20px; }
 }
-@container (min-width: 2000px) {
+@container bdt (min-width: 2000px) {
   .sec-breakdown .tbl-acct .tr { grid-template-columns: minmax(0, 300px) minmax(200px, 640px) 96px 112px 96px; justify-content: start; column-gap: 24px; }
 }
-@container (max-width: 619px) {
+@container bdt (max-width: 619px) {
   .sec-breakdown .tbl-acct .tr { grid-template-columns: minmax(0, 160px) minmax(80px, 1fr) 52px; }
   .sec-breakdown .tbl-acct .c-tok,
   .sec-breakdown .tbl-acct .c-msg { display: none; }
 }
-@container (max-width: 419px) {
+@container bdt (max-width: 419px) {
   /* phone: name, amount, share — the bar gives way to the name */
   .sec-breakdown .tbl-acct .tr { grid-template-columns: minmax(0, 1fr) auto 52px; }
   .sec-breakdown .tbl-acct .barcell .mag-track { display: none; }
@@ -279,3 +279,64 @@
 .bd-tip-n { color: var(--text-3); text-align: right; }
 .bd-tip-p { color: var(--text-2); text-align: right; }
 .bd-tip-path { font-family: var(--font-mono); font-size: var(--fs-2xs); color: var(--text); overflow-wrap: anywhere; margin-bottom: 2px; }
+
+/* =============================================================================
+   Wide panels (container queries on each panel's OWN width): keep labels next
+   to their figures instead of stretching one track across a 2000 px card.
+   ============================================================================= */
+
+/* Models: the name column is capped, so the cost sits beside the name */
+@container bdm (min-width: 1100px) {
+  .sec-breakdown .tbl-model .tr {
+    grid-template-columns: minmax(200px, 320px) 120px minmax(160px, 380px) 90px 80px minmax(200px, 520px);
+    justify-content: start; column-gap: 24px;
+  }
+}
+
+/* Effort: bar capped, figures follow it */
+@container bde (min-width: 760px) {
+  .sec-breakdown .bd-eff {
+    grid-template-columns: 14px max-content minmax(40px, 1fr) max-content max-content max-content;
+    justify-content: start; column-gap: 24px;
+  }
+}
+
+/* Top projects: name, then aligned figures, bar under all of them */
+@container bdp (min-width: 760px) {
+  .sec-breakdown .bd-pr {
+    grid-template-columns: minmax(0, 1fr) 130px 110px 90px 110px 56px;
+    justify-content: start; column-gap: 20px;
+  }
+  .sec-breakdown .bd-pt, .sec-breakdown .bd-pg, .sec-breakdown .bd-ps, .sec-breakdown .bd-pv { text-align: right; justify-self: end; }
+}
+
+/* By account: the table plus a share strip and one stat block per account */
+.sec-breakdown .bd-cq { container: bdc / inline-size; }
+.sec-breakdown .bd-tq { container: bdt / inline-size; min-width: 0; }
+.sec-breakdown .bd-acct-grid { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.sec-breakdown .bd-acct-side { display: none; min-width: 0; }
+.sec-breakdown .bd-asbar { display: flex; gap: 2px; height: 14px; border-radius: var(--r-xs); overflow: hidden; margin-top: 10px; }
+.sec-breakdown .bd-asbar i { display: block; min-width: 2px; }
+.sec-breakdown .bd-acct-side .sublab {
+  display: flex; justify-content: space-between; gap: 12px;
+  font: var(--fw-med) var(--fs-micro)/var(--lh-micro) var(--font-mono); letter-spacing: var(--track-caps); text-transform: uppercase; color: var(--text-3);
+}
+.sec-breakdown .bd-acct-side .sublab .tn { font-family: var(--font-mono); letter-spacing: 0; color: var(--text-2); }
+.sec-breakdown .bd-acct-side { container: bdas / inline-size; }
+.sec-breakdown .bd-ascards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.sec-breakdown .bd-asc {
+  display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 12px 14px;
+  border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel-2);
+}
+.sec-breakdown .bd-asn { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--fs-sm); color: var(--text-2); }
+.sec-breakdown .bd-asn i { display: block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.sec-breakdown .bd-asn .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.sec-breakdown .bd-asv { font: var(--fw-med) var(--fs-xl, 22px)/1.1 var(--font-display); color: var(--text); font-variant-numeric: tabular-nums; }
+.sec-breakdown .bd-asm { font: var(--fw-reg) var(--fs-2xs)/16px var(--font-mono); color: var(--text-3); }
+@container bdas (min-width: 1000px) {
+  .sec-breakdown .bd-ascards { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+}
+@container bdc (min-width: 1500px) {
+  .sec-breakdown .bd-acct-grid { grid-template-columns: minmax(0, 1240px) minmax(0, 1fr); column-gap: 40px; align-items: start; }
+  .sec-breakdown .bd-acct-side { display: block; padding-top: 6px; }
+}

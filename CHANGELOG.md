@@ -1,9 +1,9 @@
 # Changelog
 
-## v3.0.0-rc.1 — Nightglass (release candidate)
+## v3.0.0 — Nightglass
 
-Burnglass is now **Nightglass**, with a redesigned dashboard, the **Observatory**. This is a
-release candidate: it is published as a pre-release, so installed copies are not offered it.
+Burnglass is now **Nightglass**, with a redesigned dashboard, the **Observatory**. Update
+in one click from the dashboard as usual: nothing moves, and nothing needs setting up again.
 
 **The rename**
 
@@ -83,6 +83,10 @@ release candidate: it is published as a pre-release, so installed copies are not
   numbers (all bundled, nothing fetched). Still no content cap up to 4K, no
   `backdrop-filter`, nothing that animates forever.
 - **Strip and tray** follow the new palette, mark and wordmark.
+- **Wide screens (since rc.1).** On 2560–3840 px windows, Breakdown (effort, top projects,
+  models, a per-account share beside *By account*) and Limits (plan-value months, Claude
+  accounts as cards) use the width instead of leaving empty bands. The budget-pace label
+  moved into the chart axis, so it no longer covers the bars, on a phone or anywhere else.
 
 ## v2.7.5 — Claude meters stop retrying a stale login
 

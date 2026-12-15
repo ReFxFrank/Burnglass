@@ -52,6 +52,7 @@
   font: var(--fw-med) var(--fs-2xs)/var(--lh-2xs) var(--font-mono);
   color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap;
 }
+.sec-spend .sc-yax .sc-yref { color: var(--text-2); font-weight: var(--fw-semi); cursor: help; }
 .sec-spend .sc-yax .sc-yavg { color: var(--text); font-weight: var(--fw-semi); cursor: help; }
 .sec-spend .sc-plot { position: relative; min-width: 0; outline: none; border-radius: var(--r-xs); cursor: default; -webkit-tap-highlight-color: transparent; }
 .sec-spend .sc-plot:focus-visible { box-shadow: var(--focus); }
@@ -73,12 +74,6 @@
   position: absolute; top: 0; pointer-events: none; white-space: nowrap;
   font: var(--fw-med) var(--fs-micro)/var(--lh-micro) var(--font-mono); letter-spacing: var(--track-caps); color: var(--text-3);
 }
-.sec-spend .sc-reflab {
-  position: absolute; right: 0; transform: translateY(calc(-100% - 3px)); pointer-events: none; white-space: nowrap;
-  padding: 0 4px; border-radius: var(--r-xs); background: var(--panel);
-  font: var(--fw-med) var(--fs-micro)/var(--lh-micro) var(--font-mono); letter-spacing: .04em; text-transform: uppercase; color: var(--text-2);
-}
-.sec-spend .sc-reflab.below { transform: translateY(4px); }
 .sec-spend .sc-empty {
   position: absolute; inset: 0; display: grid; place-items: center; font-size: var(--fs-sm); color: var(--text-3); pointer-events: none;
 }

@@ -391,6 +391,7 @@ export function SpendChart({
   const budY = refB != null ? y(refB) : null;
   const refLine = paceY != null ? { y: paceY, text: paceLabel || 'Budget pace ' + money(refP) + '/day' }
     : budY != null ? { y: budY, text: budgetLabel || 'Budget ' + money(refB) } : null;
+  const refTag = refLine && !(avgY != null && Math.abs(refLine.y - avgY) < 12) ? (paceY != null ? 'pace' : 'budget') : null;
   const label = cumMode
     ? `Cumulative spend, ${period ? period.label : ''}. ${n} days, running total ${money(runTotal)}${refB != null ? `, budget ${money(refB)}` : ''}. Use the arrow keys to read each day.`
     : `Daily spend by source, ${period ? period.label : ''}. ${n} days, peak ${money(maxDay)}${avg > 0 ? `, average ${money(avg)} per day` : ''}${refP != null ? `, budget pace ${money(refP)} per day` : ''}. Use the arrow keys to read each day.`;
@@ -403,10 +404,11 @@ export function SpendChart({
       <div className="sc-yax" aria-hidden="true">
         {scale.ticks.map((t) => {
           const ty = yt(t);
-          const hide = avgY != null && Math.abs(ty - avgY) < 12;
+          const hide = (avgY != null && Math.abs(ty - avgY) < 12) || (refTag && Math.abs(ty - refLine.y) < 12);
           return <span key={t} style={{ top: ty + 'px', visibility: hide ? 'hidden' : undefined }}>{tickMoney(t)}</span>;
         })}
         {avgY != null ? <span className="sc-yavg" style={{ top: avgY + 'px' }} title={'Daily average ' + money(avg)}>avg</span> : null}
+        {refTag ? <span className="sc-yref" style={{ top: refLine.y + 'px' }} title={refLine.text}>{refTag}</span> : null}
       </div>
       <div
         ref={plotRef}
@@ -455,9 +457,6 @@ export function SpendChart({
         {months.filter((m) => m.show).map((m) => (
           <span key={'ml' + m.i} className="sc-mlab" aria-hidden="true" style={{ left: (m.line ? Math.round(m.x) + 6 : 0) + 'px' }}>{m.text}</span>
         ))}
-        {refLine ? (
-          <span className={'sc-reflab' + (refLine.y < 30 ? ' below' : '')} aria-hidden="true" style={{ top: refLine.y + 'px' }}>{refLine.text}</span>
-        ) : null}
         {n && maxDay <= 0 ? <div className="sc-empty">No spend in this window</div> : null}
         {d ? (
           <div className={'sc-tip' + (tw < 180 ? ' narrow' : '')} style={{ left: tipLeft + 'px', width: tw + 'px' }} aria-hidden="true">

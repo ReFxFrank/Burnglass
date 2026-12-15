@@ -236,3 +236,28 @@
 @container content (max-width: 400px) {
   .sec-limits .mgrid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* =============================================================================
+   Wide panels — keyed on the panel's own width, not the viewport
+   ============================================================================= */
+/* Plan value: the account bars stay readable, the month chart gets the rest and more height */
+.sec-limits .lim-plan-b { container: lpb / inline-size; }
+@container lpb (min-width: 1000px) {
+  .sec-limits .pv-l { flex: 1 1 0; max-width: 760px; }
+  .sec-limits .pv-r { flex: 1 1 0; min-width: 320px; }
+  .sec-limits .pm {
+    grid-template-columns: repeat(var(--pm-n, 6), minmax(0, 96px)); grid-template-rows: 176px;
+    justify-content: start; width: max-content; max-width: 100%; column-gap: 28px;
+  }
+  .sec-limits .pm-x { grid-template-columns: repeat(var(--pm-n, 6), minmax(0, 96px)); justify-content: start; column-gap: 28px; }
+}
+
+/* Claude accounts: one card per account, side by side when the panel is wide */
+.sec-limits .acc-lw { container: acl / inline-size; min-width: 0; }
+.sec-limits .acc-list { display: flex; flex-direction: column; min-width: 0; }
+@container acl (min-width: 1600px) {
+  .sec-limits .acc-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(560px, 1fr)); gap: 14px; padding: 4px var(--pad-x) 18px; }
+  .sec-limits .acc-row, .sec-limits .acc-row:last-child {
+    padding: var(--sp-4); border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); align-content: start;
+  }
+}
