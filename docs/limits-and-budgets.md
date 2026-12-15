@@ -71,6 +71,19 @@ doesn't count against these limits. Anthropic exposes that account-wide meter to
   the tray and the strip.
 - **Not logged in?** The card shows **Connect your Claude account**. Log in from any
   Claude Code surface, then click **Recheck now**; no restart needed.
+- **Login rejected (HTTP 401 / 403)?** Burnglass never refreshes a token, so asking again
+  with the same saved login would only be rejected again, and every attempt still counts
+  against your account's limit on the usage check. After one rejection it stops asking
+  until `~/.claude/.credentials.json` changes (a Claude Code session refreshing its login
+  rewrites it; Burnglass notices with a file check, not a request), you click **Recheck
+  now**, turn meters off and on, or another Claude account signs in. This survives a
+  restart: a restart with the same rejected file stays quiet, one after a refresh checks
+  at once. That hard stop is for a saved login that is past its expiry time (the usual
+  case). If the saved login is NOT past its expiry yet (a proxy, a short problem on
+  Claude's side), or the token sits in the macOS Keychain where there's no file to watch,
+  it waits instead: 5 minutes, then twice as long each time, up to an hour (a changed
+  credentials file still checks at once). The two Codex calls each do the same with
+  `~/.codex/auth.json`, separately: one being rejected doesn't stop the other.
 - **Limits of the feature:** it's an aggregate gauge, not per-chat line items; no
   per-conversation breakdown exists anywhere. The endpoint is internal to Anthropic and
   could change; the card degrades gracefully if it does. If you switch Claude logins
@@ -86,13 +99,17 @@ answers 429, the card's **Why?** shows:
   with the most recent checks, what triggered each one and how long Anthropic asked it to
   wait (Burnglass always waits at least that long);
 - **another status-line tool** if Claude Code's status line runs something other than
-  Burnglass (many of them check the same endpoint on every redraw);
+  Burnglass (many of them check the same endpoint on every redraw). It isn't named when
+  a Burnglass status line has sent readings in the last 24 hours, or when the status line
+  is a script under your profile that runs Burnglass's `--statusline` (Burnglass reads that
+  script, at most 64 KB, only to check; its content is never logged or sent);
 - **OpenUsage** if it's still running (Windows and macOS): it polls the endpoint itself,
   and Burnglass Strip replaces it;
 - whether Claude Code's status line is keeping the meters current (the 5-hour and weekly
   ones, or the weekly one alone without a 5-hour limit), how to set that up if it isn't,
-  and why a Burnglass status line may send nothing (not a Pro, Max or Ultra plan, or no
-  Claude Code session in use).
+  and why a Burnglass status line may send nothing (not a Pro, Max or Ultra plan, no
+  Claude Code session in use, or sessions that run only in the Claude desktop app's Code
+  tab, which doesn't run status lines).
 
 ### Two or more Claude accounts
 

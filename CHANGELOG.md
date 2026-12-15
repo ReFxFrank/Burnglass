@@ -1,5 +1,25 @@
 # Changelog
 
+## v2.7.5 — Claude meters stop retrying a stale login
+
+- **No more 401 loop.** When the saved Claude login was expired (typical if you mostly use
+  the Claude desktop app's Code tab, which does not refresh `~/.claude/.credentials.json`
+  for Burnglass), every check every 5 minutes was a guaranteed 401. Those repeats used up
+  Anthropic's per-account limit on the usage check, so Burnglass then sat in a 429 backoff
+  for an hour, and Claude Code itself was affected too. Now, after one 401 / 403 Burnglass
+  stops asking until the credentials change: it only looks at the file's time and size (no
+  request), and checks again by itself as soon as any Claude Code session on this machine
+  refreshes the login, or on **Recheck now**, meters off/on, or an account switch. A
+  restart with the same rejected file stays quiet. The macOS Keychain, which has no file to
+  watch, waits 5 minutes and doubles up to an hour. The Codex account calls use the same
+  latch, keyed on `~/.codex/auth.json`. The message now says Burnglass won't keep asking.
+- **No false blame on your status line.** After a 429 the Why? panel no longer names a
+  status line when readings from one reached Burnglass in the last 24 hours, or when the
+  script just hands off to Burnglass's own `--statusline` (read-only check of the script,
+  never logged or sent).
+- **Desktop app note.** The Why? panel now says Claude Code sends limit readings to status
+  lines only in terminal sessions; the Claude desktop app's Code tab does not run them.
+
 ## v2.7.4 — Both plan values at once
 
 - **Both plan values at once.** With two or more Claude accounts that each have a plan
