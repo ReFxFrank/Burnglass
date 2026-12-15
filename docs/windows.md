@@ -31,6 +31,15 @@ your status line, hooks, pins and the sign-in entry may point at the old name. I
 the Pulse shortcuts and Add/Remove Programs entry with Burnglass ones and points the
 sign-in entry at `burnglass.exe`. See [Upgrading from Pulse](upgrading-from-pulse.md).
 
+**Phone access after an installer upgrade:** the installer points the sign-in entry and
+the shortcuts at `nightglass.exe`, even in a folder upgraded from Burnglass or Pulse.
+Windows Firewall keys its rules on the program file, so the first start of that file asks
+again. If the prompt was missed (silent install, start at sign-in) or dismissed, paired
+phones time out while System still says the listener is on. Allow `nightglass.exe` on
+**Private** networks under Windows Security → Firewall & network protection → Allow an
+app through firewall. A one-click update keeps the file name and doesn't trigger this. See
+[Privacy & security](privacy-security.md).
+
 **Uninstalling** removes the program folder, shortcuts, the Add/Remove Programs entry and
 the sign-in entry (only when it points into that folder). It **keeps `~/.burnglass`**
 (config, budget, plan cost, history) and `~/.pulse`.

@@ -77,6 +77,60 @@ else
   echo "SKIP: release workflow checks (python3 with PyYAML not found)"
 fi
 
+# The repo-slug guard (node only, no PyYAML): a release built in a repo whose
+# name differs from server.js's UPDATE_REPO / Discord art bases must FAIL
+# before anything is built — those URLs 404 until the GitHub repo is renamed.
+echo "--- release repo-slug guard"
+SLUG=$(sed -n "s/^const UPDATE_REPO = '\([^']*\)';.*/\1/p" "$ROOT/server.js" | head -1)
+CHK=$ROOT/build/check-release-slug.mjs
+if [ -z "$SLUG" ]; then fail "slug guard: no UPDATE_REPO line in server.js"
+else
+  node "$CHK" "$SLUG" >/dev/null 2>&1 && pass "slug guard: passes in the repo server.js names ($SLUG)" \
+    || fail "slug guard: fails in its own repo ($SLUG)"
+  lower=$(printf '%s' "$SLUG" | tr 'A-Z' 'a-z')
+  node "$CHK" "$lower" >/dev/null 2>&1 && pass "slug guard: GitHub slugs compare case-insensitively" \
+    || fail "slug guard: a lower-case spelling of $SLUG was refused"
+  out=$(node "$CHK" ReFxFrank/Burnglass 2>&1); rc=$?
+  [ $rc = 1 ] && printf '%s' "$out" | grep -q '^::error::.*built in ReFxFrank/Burnglass' \
+    && pass "slug guard: a release dispatched before the repo rename fails with an ::error::" \
+    || fail "slug guard: built in ReFxFrank/Burnglass, rc=$rc: $out"
+  out=$(env -u GITHUB_REPOSITORY node "$CHK" 2>&1); rc=$?
+  [ $rc = 1 ] && pass "slug guard: no repository given = fail closed" || fail "slug guard: no repo, rc=$rc: $out"
+  # A Discord art base left on another slug is caught too (fixture copy).
+  sed "s#^\(const DISCORD_EXTRA_ART_BASE = 'https://raw.githubusercontent.com/\)[^/]*/[^/]*/#\1ReFxFrank/Burnglass/#" \
+    "$ROOT/server.js" > "$T/server-slug.js"
+  out=$(node "$CHK" "$SLUG" "$T/server-slug.js" 2>&1); rc=$?
+  [ $rc = 1 ] && printf '%s' "$out" | grep -q 'DISCORD_EXTRA_ART_BASE = ReFxFrank/Burnglass' \
+    && pass "slug guard: a Discord art base on an old slug fails the release" \
+    || fail "slug guard: mismatched DISCORD_EXTRA_ART_BASE not caught (rc=$rc): $out"
+  sed '/^const UPDATE_REPO = /d' "$ROOT/server.js" > "$T/server-noslug.js"
+  node "$CHK" "$SLUG" "$T/server-noslug.js" >/dev/null 2>&1 && fail "slug guard: a server.js without UPDATE_REPO passed" \
+    || pass "slug guard: a server.js without UPDATE_REPO fails closed"
+fi
+# The workflow runs it on every build leg BEFORE the frontend / exe build (a
+# plain text check: the YAML-level step rules are release-workflow.py's job).
+awk '/- name: Repo slug matches server.js/{s=NR} /node build\/check-release-slug.mjs "\$GITHUB_REPOSITORY"/{r=NR} /- name: Build frontend/{b=NR} END{exit !(s && r > s && b > r)}' "$RELEASE_YML" \
+  && ! sed -n '/- name: Repo slug matches server.js/,/- name: Build frontend/p' "$RELEASE_YML" | grep -q 'continue-on-error' \
+  && pass "release.yml runs the slug guard before Build frontend, failure not tolerated" \
+  || fail "release.yml: no strict 'Repo slug matches server.js' step before Build frontend"
+
+# Installer (text checks; ISCC can't run here): every strip exe this folder
+# already holds is refreshed whatever the strip task says — a stale
+# nightglass-strip.exe beside fresh twins would be the one the server launches.
+echo "--- installer strip entries"
+ISS=$ROOT/build/installer.iss
+strip_files=$(grep -E '^Source: "dist-strip\\\{#StripExe\}"' "$ISS" | tr -d '\r')
+n=$(printf '%s\n' "$strip_files" | grep -c .)
+[ "$n" = 3 ] && pass "installer: three strip entries (nightglass + two older names)" || fail "installer: $n strip [Files] entries"
+printf '%s\n' "$strip_files" | grep -q 'Tasks: strip' \
+  && fail "installer: a strip entry is gated on the strip task alone (an existing copy goes stale when it is unticked)" \
+  || pass "installer: no strip entry depends on the strip task alone"
+printf '%s\n' "$strip_files" | grep -v 'DestName' | grep -q 'Check: WantNightglassStrip' \
+  && tr -d '\r' < "$ISS" | grep -q "^  Result := WizardIsTaskSelected('strip') or NightglassStrip;" \
+  && tr -d '\r' < "$ISS" | grep -q "^  NightglassStrip := FileExists(ExpandConstant('{app}\\\\{#StripExe}'));" \
+  && pass "installer: nightglass-strip.exe is written for the task OR when the folder already had one" \
+  || fail "installer: nightglass-strip.exe entry / WantNightglassStrip / PrepareToInstall flag not wired"
+
 # ---------------------------------------------------------------------------
 echo "--- strip source"
 # The ONLY deletes the strip may perform: File.Delete inside the manifest-gated
@@ -223,7 +277,7 @@ function cutRaw(name, optional) {
   }
   throw new Error('unbalanced ' + name);
 }
-const head = 'using System.Globalization;\nusing System.Text.Json;\nusing System.Text.Json.Nodes;\n\nnamespace BurnglassStrip;\n\n';
+const head = 'using System.Globalization;\nusing System.Text.Json;\nusing System.Text.Json.Nodes;\n\nnamespace NightglassStrip;\n\n';
 fs.writeFileSync(path.join(process.argv[3], 'Extracted.cs'), head + cut('AppPaths') + '\n\n' + cut('WebAssets') + '\n');
 const ms = cut('MeterScale', true), st = cut('SummaryTransform', true);
 // The display currency (the transform converts with it, StripForm prices with it); a tree before it
@@ -242,7 +296,7 @@ then
   exit 1
 fi
 cat > "$H/Harness.cs" <<'CS'
-namespace BurnglassStrip;
+namespace NightglassStrip;
 
 // What the strip does at startup, minus the UI: resolve the home, extract the
 // popover UI (WebAssets.Dir), create the WebView2 profile folder the popover
@@ -275,7 +329,7 @@ static class Harness
         }
         if (args.Length > 0)
         {
-            var ui = Type.GetType("BurnglassStrip.UiHarness");
+            var ui = Type.GetType("NightglassStrip.UiHarness");
             if (ui == null) { Console.WriteLine("NO-UI-HARNESS"); return 3; }
             return (int)ui.GetMethod("Run")!.Invoke(null, new object[] { args })!;
         }
@@ -333,7 +387,7 @@ if [ -f "$H/ExtractedUi.cs" ]; then
 using System.Globalization;
 using System.Text.Json;
 
-namespace BurnglassStrip;
+namespace NightglassStrip;
 
 // `transform <summary.json>` prints SummaryTransform.ToUi of the file;
 // `tones <thresholds-json> <pct>...` prints the sanitized thresholds, then each
@@ -386,7 +440,7 @@ static class UiHarness
         // reflection, so a tree without it still compiles and reports NO-MOTION).
         if (args.Length >= 2 && args[0] == "ease")
         {
-            var ease = Type.GetType("BurnglassStrip.OpenMotion")?.GetMethod("Ease");
+            var ease = Type.GetType("NightglassStrip.OpenMotion")?.GetMethod("Ease");
             if (ease == null) { Console.WriteLine("NO-MOTION"); return 0; }
             foreach (var a in args.Skip(1))
                 Console.WriteLine(a + "=" + ((double)ease.Invoke(null, new object[] { double.Parse(a, inv) })!).ToString("R", inv));
@@ -400,7 +454,7 @@ static class UiHarness
         // DisplayCurrency still compiles and reports NO-CURRENCY.
         if (args.Length >= 2 && (args[0] == "money" || args[0] == "stripprice"))
         {
-            var dc = Type.GetType("BurnglassStrip.DisplayCurrency");
+            var dc = Type.GetType("NightglassStrip.DisplayCurrency");
             if (dc == null) { Console.WriteLine("NO-CURRENCY"); return 0; }
             var fromUi = dc.GetMethod("FromUi")!;
             var compact = dc.GetMethod("Compact")!;
@@ -441,7 +495,7 @@ static class UiHarness
         // `dismiss <case>...`: DismissHarness (compiled only when Program.cs has PopoverDismiss).
         if (args.Length >= 2 && args[0] == "dismiss")
         {
-            var dh = Type.GetType("BurnglassStrip.DismissHarness");
+            var dh = Type.GetType("NightglassStrip.DismissHarness");
             if (dh == null) { Console.WriteLine("NO-DISMISS"); return 0; }
             return (int)dh.GetMethod("Run")!.Invoke(null, new object[] { args })!;
         }
@@ -455,7 +509,7 @@ if [ -f "$H/ExtractedDismiss.cs" ]; then
   cat > "$H/DismissHarness.cs" <<'CS'
 using System.Globalization;
 
-namespace BurnglassStrip;
+namespace NightglassStrip;
 
 // `dismiss <case>...` plays one popover open per case against PopoverDismiss, wired the way
 // PopoverForm wires it, in 1 ms steps, and prints "<case>=closed@<ms>" or "<case>=open" (5 s).
@@ -554,7 +608,7 @@ run() {
   local home=$1; shift
   mkdir -p "$home.tmp"
   harness_env "$home" "$home.tmp"
-  env -u BURNGLASS_HOME -u PULSE_HOME HOME="$home" USERPROFILE="$home" "${HENV[@]}" "$@" \
+  env -u NIGHTGLASS_HOME -u BURNGLASS_HOME -u PULSE_HOME HOME="$home" USERPROFILE="$home" "${HENV[@]}" "$@" \
     "$DOTNET" "$H/out/harness.dll" > "$home.out" 2>&1
   refused "$home.out"
   return 0
@@ -642,6 +696,22 @@ if [ -f "$M" ] && [ "$(head -1 "$M")" = 'BURNGLASS-STRIP-WEB 1' ] && grep -qx 'i
 else fail "v2 home: manifest missing or wrong: $(tr '\n' '|' 2>/dev/null < "$M")"; fi
 [ "$before" = "$(snap "$S/.pulse")" ] && pass "v2 home: ~/.pulse untouched" || fail "v2 home: ~/.pulse changed"
 
+# S6b - the home pin order: NIGHTGLASS_HOME > BURNGLASS_HOME > PULSE_HOME, and
+# an EMPTY value never masks a later one (the server's envv rule).
+# (Its own variable: S7 below carries on with S6's $S.)
+HP=$T/s6b; mkdir -p "$HP/.burnglass" "$HP/ng" "$HP/bg" "$HP/pu"
+run "$HP" NIGHTGLASS_HOME="$HP/ng" BURNGLASS_HOME="$HP/bg" PULSE_HOME="$HP/pu"
+[ "$(val "$HP" DIR)" = "$HP/ng/strip-web" ] && pass "home pin: NIGHTGLASS_HOME wins over BURNGLASS_HOME and PULSE_HOME" \
+  || fail "home pin: all three set, UI went to $(val "$HP" DIR)"
+run "$HP" NIGHTGLASS_HOME= BURNGLASS_HOME="$HP/bg" PULSE_HOME="$HP/pu"
+[ "$(val "$HP" DIR)" = "$HP/bg/strip-web" ] && pass "home pin: an empty NIGHTGLASS_HOME falls through to BURNGLASS_HOME" \
+  || fail "home pin: empty NIGHTGLASS_HOME, UI went to $(val "$HP" DIR)"
+run "$HP" NIGHTGLASS_HOME= BURNGLASS_HOME= PULSE_HOME="$HP/pu"
+[ "$(val "$HP" DIR)" = "$HP/pu/strip-web" ] && pass "home pin: both newer names empty -> PULSE_HOME" \
+  || fail "home pin: only PULSE_HOME set, UI went to $(val "$HP" DIR)"
+[ ! -e "$HP/.burnglass/strip-web" ] && pass "home pin: the unpinned ~/.burnglass is never written" \
+  || fail "home pin: a pinned run wrote ~/.burnglass/strip-web"
+
 # S7 - the next launch after an update: only manifest-listed files the build
 # no longer ships are removed; nothing the manifest points outside the folder,
 # through a link, or never listed.
@@ -683,7 +753,7 @@ echo "--- strip popover payload (SummaryTransform + MeterScale from $STRIP_DIR/P
 # The UI commands never touch AppPaths, but they run the same binary - whose
 # guard refuses without a contained profile - so they get a fake home of their own.
 UIH=$T/ui-home; mkdir -p "$UIH" "$UIH.tmp"; harness_env "$UIH" "$UIH.tmp"; UIENV=("${HENV[@]}")
-ui() { env -u BURNGLASS_HOME -u PULSE_HOME "${UIENV[@]}" "$DOTNET" "$H/out/harness.dll" "$@"; }
+ui() { env -u NIGHTGLASS_HOME -u BURNGLASS_HOME -u PULSE_HOME "${UIENV[@]}" "$DOTNET" "$H/out/harness.dll" "$@"; }
 if [ ! -f "$H/ExtractedUi.cs" ]; then
   fail "no MeterScale + SummaryTransform in $STRIP_DIR/Program.cs (popover payload unchecked)"
 else
@@ -760,7 +830,7 @@ const says = (c, m) => { console.log((c ? 'PASS: ' : 'FAIL: ') + m); if (!c) bad
 const read = (n) => { try { return JSON.parse(fs.readFileSync(path.join(T, n), 'utf8')); } catch (e) { return { __err: String(e) }; } };
 const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // web/src/styles.css dark --s1..--s6, in order.
-const S = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#008300'];
+const S = ['#8f7dff', '#1fa7d8', '#e0569b', '#c99212', '#12a587', '#e0702e'];
 
 const a = read('ui-a.json');
 const src = a.sources || [];

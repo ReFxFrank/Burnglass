@@ -63,7 +63,7 @@ if [ "$WIN" = 1 ]; then
   USERPROFILE=$(cygpath -w "$FH"); APPDATA=$(cygpath -w "$FH/AppData/Roaming"); LOCALAPPDATA=$(cygpath -w "$FH/AppData/Local")
   export USERPROFILE APPDATA LOCALAPPDATA
 fi
-for v in $(env | sed -n 's/^\(BURNGLASS_[A-Za-z0-9_]*\)=.*/\1/p; s/^\(PULSE_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
+for v in $(env | sed -n 's/^\(\(BURNGLASS\|NIGHTGLASS\)_[A-Za-z0-9_]*\)=.*/\1/p; s/^\(PULSE_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
 unset CLAUDE_EFFORT CLAUDE_CODE_EFFORT_LEVEL CLAUDE_CODE_DISABLE_WORKFLOWS CLAUDE_CONFIG_DIR CODEX_HOME \
   GEMINI_CLI_HOME CONTINUE_GLOBAL_DIR NO_COLOR PORT 2>/dev/null
 HD=$(node -p "require('os').homedir()")

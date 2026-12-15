@@ -12309,7 +12309,12 @@ async function runStripRefresh(targets) {
   try {
     body = await fetchText(stripReleaseUrl());
   } catch (e) {
-    if (e && e.status === 404) return finish('skipped', { reason: 'no v' + PULSE_VERSION + ' release on GitHub' });
+    // A 404 is a FAILURE (kept in strip-refresh.json, retried), not a skip:
+    // this start follows a one-click update to v<PULSE_VERSION>, so that
+    // release exists. Not finding it means the lookup itself is wrong for now —
+    // a release built before the GitHub repo rename asks for a slug that only
+    // resolves after it — and a skip would never look again.
+    if (e && e.status === 404) return finish('failed', { error: 'release lookup failed: no v' + PULSE_VERSION + ' release found on GitHub (HTTP 404)' });
     return finish('failed', { error: 'release lookup failed: ' + stripErrText(e) });
   }
   let rel = null;
@@ -15495,9 +15500,13 @@ function integrationTargetExists(raw, opts) {
   return win && tilde ? null : false;
 }
 let integrationsMemo = { sig: '', list: [] };
-// An older product name (burnglass*, pulse*) still works — the in-place update
-// and the compat twins keep those files current. The running copy's OWN file
-// name is never "old": a self-updated install keeps burnglass.exe / pulse.exe.
+// An older product name (burnglass*, pulse*) still works: every /api route the
+// status line and the hook call is frozen (additive changes only), so an older
+// copy keeps talking to this server. Only a file in THIS exe's folder is kept
+// current (the in-place update refreshes the compat twins there); a stale
+// portable copy elsewhere, or any copy when running from source, stays on its
+// own version. The running copy's OWN file name is never "old": a self-updated
+// install keeps burnglass.exe / pulse.exe.
 const LEGACY_EXE_RE = new RegExp('^(?:' + EXE_BASES.slice(1).join('|') + ')([.-]|$)', 'i');
 function legacyExeName(target) {
   if (!target) return false;

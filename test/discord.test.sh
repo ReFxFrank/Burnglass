@@ -207,13 +207,13 @@ ok(AN && AN.model === "claude-fable-5" && AN.effort === "xhigh" && AN.sessions =
    "A: activeNow skips the newer subagent line (" + JSON.stringify(AN) + ")");
 const anyMeters = acts.some((f) => f.payload.args.activity && /5h|wk \d|%/.test(JSON.stringify(f.payload.args.activity)));
 ok(!anyMeters, "A: no 5h/weekly text anywhere in the activity");
-ok(act && act.buttons && act.buttons[0].url.includes("github.com/ReFxFrank/Burnglass") && act.buttons[0].label === "Get Burnglass", "A: Get Burnglass button (" + (act && act.buttons && act.buttons[0].label) + ")");
+ok(act && act.buttons && act.buttons[0].url.includes("github.com/ReFxFrank/Nightglass") && act.buttons[0].label === "Get Nightglass", "A: Get Nightglass button (" + (act && act.buttons && act.buttons[0].label) + ")");
 ok(act && act.timestamps && act.timestamps.start > 0, "A: elapsed timestamp (continuous across pages)");
 const A = require(SP + "/a.json").discord;
 ok(A && A.enabled && A.status === "ok", "A: payload.discord.status ok (" + (A && A.status) + ")");
 // provider logo: recent Claude activity -> claude art + "Using Claude Code"
 ok(require(SP + "/a.json").activeProvider === "claude", "A: activeProvider = claude (recent Claude entry)");
-ok(act && act.assets && act.assets.large_image === "https://raw.githubusercontent.com/ReFxFrank/Burnglass/v2.0.0/.github/assets/discord/idle-512.gif" && act.assets.large_text === "Using Claude Code",
+ok(act && act.assets && act.assets.large_image === "https://raw.githubusercontent.com/ReFxFrank/Nightglass/v2.0.0/.github/assets/discord/idle-512.gif" && act.assets.large_text === "Using Claude Code",
    "A: large logo tracks provider (img=" + (act && act.assets && act.assets.large_image) + ", text=" + (act && act.assets && act.assets.large_text) + ")");
 
 const clear = acts.find((f) => f.payload.args.activity === null);
@@ -281,14 +281,14 @@ const hImgs = require(SP + "/h-sum.json").discord.images;
 ok(hImgs && hImgs.claude === "https://i.imgur.com/6XNR72Z.gif" && hImgs.codex === null && hImgs.idle === "pulse_anim",
    "H: payload.discord.images mirrors config (" + JSON.stringify(hImgs) + ")");
 const hActs = (conns[conns.length - 1] || []).filter((f) => f.payload.cmd === "SET_ACTIVITY" && f.payload.args.activity);
-ok(hActs.length >= 2 && hActs[0].payload.args.activity.assets.large_image === "https://raw.githubusercontent.com/ReFxFrank/Burnglass/v2.0.0/.github/assets/discord/idle-512.gif" &&
+ok(hActs.length >= 2 && hActs[0].payload.args.activity.assets.large_image === "https://raw.githubusercontent.com/ReFxFrank/Nightglass/v2.0.0/.github/assets/discord/idle-512.gif" &&
    hActs.some((f) => f.payload.args.activity.assets.large_image === "https://i.imgur.com/6XNR72Z.gif"),
    "H: saved link re-published immediately with 60 s ticks (" + hActs.map((f) => f.payload.args.activity.assets.large_image).join(" -> ") + ")");
 
 // ---- I: built-in ANIMATED Clawd (v2.0.1) — the art choice, every combination
 {
   const { discordClaudeArt: art, DISCORD_DEFAULT_CLAUDE_ART: D } = require(process.argv[3] + "/server.js");
-  const BASE = "https://raw.githubusercontent.com/ReFxFrank/Burnglass/v2.0.0/.github/assets/discord/";
+  const BASE = "https://raw.githubusercontent.com/ReFxFrank/Nightglass/v2.0.0/.github/assets/discord/";
   ok(D.working === BASE + "working-512.gif" && D.thinking === BASE + "thinking-512.gif" && D.waiting === BASE + "waiting-512.gif" && D.idle === BASE + "idle-512.gif",
      "I: the defaults are the committed 512 px GIFs, pinned to the v2.0.0 tag (never main)");
   ok(art({}, "working") === D.working && art({}, "thinking") === D.thinking && art({}, "waiting") === D.waiting,
@@ -302,7 +302,7 @@ ok(hActs.length >= 2 && hActs[0].payload.args.activity.assets.large_image === "h
      "I: discordShowState:false -> static art, no built-in GIF");
   for (const [k, u] of Object.entries(D)) ok(u.length <= 256 && /^https:\/\/[^/\\?#@]/.test(u), "I: " + k + " default passes the presence URL rules (" + u.length + " chars)");
   const dflt = require(SP + "/h-sum.json").discord.images.defaults || {};
-  const E = "https://raw.githubusercontent.com/ReFxFrank/Burnglass/6ded8285b7f84b7098ebdee062d5c4aec42eb6b5/.github/assets/discord/";
+  const E = "https://raw.githubusercontent.com/ReFxFrank/Nightglass/6ded8285b7f84b7098ebdee062d5c4aec42eb6b5/.github/assets/discord/";
   ok(dflt.claudeWorking === D.working && dflt.claude === D.idle && dflt.codex === E + "codex-idle-512.gif" && dflt.antigravity === E + "antigravity-idle-512.gif" && dflt.idle === "pulse",
      "I: payload.discord.images.defaults says what an empty slot shows (additive)");
   const { discordProviderArt: pArt, DISCORD_DEFAULT_CODEX_ART: CXD, DISCORD_DEFAULT_ANTIGRAVITY_ART: AGD } = require(process.argv[3] + "/server.js");

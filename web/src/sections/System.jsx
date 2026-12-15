@@ -988,6 +988,18 @@ function Integrations({ data, notify, thresholds, ovr }) {
                   {(phone.addresses || []).length ? (
                     <span className="hint">Paired phones open <span className="mono nowrap">{phone.addresses[0].url}</span></span>
                   ) : null}
+                  {/* Firewall rules belong to one program path: after an installer
+                      upgrade the sign-in entry starts a new file (nightglass.exe)
+                      that Windows asks about again — unanswered or dismissed, it is
+                      blocked while this row still says On. Shown only until a
+                      paired phone has connected since this start. */}
+                  {phone.status === 'listening' && !phone.lastSeen
+                    && ((data.tray && data.tray.supported) || (data.startup && data.startup.supported)) ? (
+                    <span className="hint">
+                      Phone can’t connect? Windows Firewall asks again for every new program file (for example after an
+                      installer upgrade): allow <span className="mono nowrap">{launchInfo(data).source ? 'node.exe' : exeName(data)}</span> on <b>Private</b> networks.
+                    </span>
+                  ) : null}
                   <Btn size="sm" icon="mini" disabled={busy === 'phone-code'} onClick={() => showPairing(false)}>
                     {busy === 'phone-code' ? 'Loading…' : 'Pair a phone'}
                   </Btn>

@@ -56,7 +56,7 @@ mkdir -p "$CL/projects/demo" "$PH"
 # delete THAT home's meters-cache.json and rewrite its config.json — start()
 # pins both to $PH. An inherited HISTORY_DIR / MODES_FILE would do the same for
 # those two paths; unset, they default to inside $PH.
-unset BURNGLASS_HISTORY_DIR PULSE_HISTORY_DIR BURNGLASS_MODES_FILE PULSE_MODES_FILE
+unset NIGHTGLASS_HOME NIGHTGLASS_HISTORY_DIR NIGHTGLASS_MODES_FILE BURNGLASS_HISTORY_DIR PULSE_HISTORY_DIR BURNGLASS_MODES_FILE PULSE_MODES_FILE
 # Windows: the Claude desktop session-title store is read from %APPDATA% on
 # every (unmemoized) summary — an empty dir keeps that off the real profile and
 # out of B's timing.

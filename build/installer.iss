@@ -162,7 +162,11 @@ Source: "dist-exe\{#MyAppExe}"; DestDir: "{app}"; DestName: "{#V2Exe}"; Flags: i
 Source: "dist-exe\{#MyAppExe}"; DestDir: "{app}"; DestName: "{#LegacyExe}"; Flags: ignoreversion; Check: WantPulseTwin
 ; skipifsourcedoesntexist: a build machine without the .NET toolchain has no
 ; strip, and that must not break the installer build.
-Source: "dist-strip\{#StripExe}"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist; Tasks: strip
+; Written when the strip task is ticked, AND refreshed whenever this folder
+; already has one (like the twins below): a later run with the task unticked
+; must not leave a stale nightglass-strip.exe beside fresh twins — the server
+; launches nightglass-strip.exe first.
+Source: "dist-strip\{#StripExe}"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist; Check: WantNightglassStrip
 ; An older strip that is already in this folder is refreshed under its own
 ; name (same bytes), whatever the strip task says: a stale copy would keep
 ; running old code, and a stripPath or a shortcut may name it.
@@ -236,6 +240,7 @@ var
   BurnglassTwin: Boolean;      // burnglass.exe (a Burnglass 2.x folder)
   PulseStripTwin: Boolean;     // pulse-strip.exe
   BurnglassStripTwin: Boolean; // burnglass-strip.exe
+  NightglassStrip: Boolean;    // nightglass-strip.exe (an earlier Nightglass install)
   BurnglassIcon: Boolean;      // burnglass.ico (2.x shortcut / pin icon)
 
 function PulseProgramsDir: String;
@@ -340,6 +345,12 @@ begin
   Result := BurnglassStripTwin;
 end;
 
+// The strip task, or a nightglass-strip.exe this folder already had.
+function WantNightglassStrip: Boolean;
+begin
+  Result := WizardIsTaskSelected('strip') or NightglassStrip;
+end;
+
 function WantBurnglassIcon: Boolean;
 begin
   Result := BurnglassIcon;
@@ -348,7 +359,7 @@ end;
 // The openusage-windows MIT notice travels with every strip this run writes.
 function WantStripLicense: Boolean;
 begin
-  Result := WizardIsTaskSelected('strip') or BurnglassStripTwin or PulseStripTwin;
+  Result := WizardIsTaskSelected('strip') or NightglassStrip or BurnglassStripTwin or PulseStripTwin;
 end;
 
 function SamePath(const A, B: String): Boolean;
@@ -439,6 +450,7 @@ begin
   BurnglassTwin := FileExists(ExpandConstant('{app}\{#V2Exe}'));
   PulseStripTwin := FileExists(ExpandConstant('{app}\{#LegacyStripExe}'));
   BurnglassStripTwin := FileExists(ExpandConstant('{app}\{#V2StripExe}'));
+  NightglassStrip := FileExists(ExpandConstant('{app}\{#StripExe}'));
   BurnglassIcon := FileExists(ExpandConstant('{app}\burnglass.ico'));
   StopRunning(ExpandConstant('{app}'), True);
   StopStrips(ExpandConstant('{app}'));

@@ -79,6 +79,15 @@ jobs:
           fi
           echo "version $ver, prerelease=$PRERELEASE"
 
+      # server.js hard-codes the repo slug (UPDATE_REPO + the Discord art
+      # bases). After a product rename the new slug only exists once the GitHub
+      # repo is renamed; a release built before that would ship copies whose
+      # update check, post-update strip refresh, reach counters and Discord art
+      # all 404. Building in the renamed repo proves the slug resolves.
+      - name: Repo slug matches server.js
+        shell: bash
+        run: node build/check-release-slug.mjs "$GITHUB_REPOSITORY"
+
       - name: Build frontend
         run: |
           npm --prefix web ci

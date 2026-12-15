@@ -33,7 +33,7 @@ PORT=5121
 # ---- containment ------------------------------------------------------------------
 # Inherited BURNGLASS_* overrides are read BEFORE the PULSE_* spellings this
 # suite sets (envv), so drop them all.
-for v in $(env | sed -n 's/^\(BURNGLASS_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
+for v in $(env | sed -n 's/^\(\(BURNGLASS\|NIGHTGLASS\)_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
 CL=$TMP/claude; CX=$TMP/codex; PH=$TMP/home-bg; FH=$TMP/profile
 mkdir -p "$CL/projects" "$CX/sessions/2026/12/11" "$PH" "$FH/AppData/Roaming" "$FH/AppData/Local" \
   "$TMP/gemini" "$TMP/antigravity" "$TMP/continue" "$TMP/cline" "$TMP/roo"

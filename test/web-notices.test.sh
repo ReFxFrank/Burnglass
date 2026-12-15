@@ -79,7 +79,13 @@ const win = L({ packaged: true, exeName: "pulse.exe" });
 ok(win.cmd === "pulse.exe" && win.file === "pulse.exe" && win.shortcuts === true, "packaged Windows keeps its own (self-updated) name");
 ok(L({ packaged: true, exeName: "burnglass (1).exe" }).cmd === "\"burnglass (1).exe\"", "a name with spaces is quoted (Windows)");
 ok(L({ packaged: true, exeName: "burnglass linux" }).cmd === "\x27./burnglass linux\x27", "a name with spaces is quoted (POSIX)");
-ok(L(null).cmd === "burnglass.exe" && N.exeName(null) === "burnglass.exe", "before the first payload: the default exe name");
+ok(L(null).cmd === "nightglass.exe" && N.exeName(null) === "nightglass.exe", "before the first payload: the default exe name");
+// The unreachable page before any payload: an upgraded install keeps its old
+// file name (one-click update / installer twin), so all three are named.
+ok(JSON.stringify(N.startFileNames(null)) === JSON.stringify(["nightglass.exe", "burnglass.exe", "pulse.exe"]),
+   "no payload: the start-again copy names nightglass.exe, burnglass.exe and pulse.exe");
+ok(JSON.stringify(N.startFileNames({ packaged: true, exeName: "burnglass.exe" })) === JSON.stringify(["burnglass.exe"]),
+   "with payload.exeName: only the running file is named");
 
 // Per-issue dismissal storage (lib.js keeps it under pulse-dismissed-notices).
 ok(N.isDismissed(null, "a") === false && N.isDismissed("{not json", "a") === false && N.isDismissed("[1]", "a") === false,
@@ -411,8 +417,8 @@ for (const w of [1440, 1024]) {
   const base = { status: "failed", version: "2.0.0-rc.2", error: "release lookup failed: HTTP 500", at: Date.now(), attempts: 1, checking: false };
   const stripRow = async (refresh) => {
     const { ctx, page } = await open(1280, (j) => {
-      j.strip = { supported: true, enabled: true, path: "C:\\burnglass\\burnglass-strip.exe", refresh };
-      j.update = Object.assign({}, j.update, { releasesUrl: "https://github.com/ReFxFrank/Burnglass/releases" });
+      j.strip = { supported: true, enabled: true, path: "C:\\nightglass\\nightglass-strip.exe", refresh };
+      j.update = Object.assign({}, j.update, { releasesUrl: "https://github.com/ReFxFrank/Nightglass/releases" });
     });
     const t = await page.evaluate(() => {
       const row = [...document.querySelectorAll(".tg")].find((r) => /Strip/.test((r.querySelector(".tg-n") || {}).textContent || ""));
@@ -429,7 +435,7 @@ for (const w of [1440, 1024]) {
   t = await stripRow(Object.assign({}, base, { retriesLeft: 3, retryAt: null }));
   ok(t && /Retrying at the next start/.test(t.text), "System strip row: retried at the next start when no timer runs");
   t = await stripRow(Object.assign({}, base, { attempts: 5, retriesLeft: 0, retryAt: null }));
-  ok(t && /release page/.test(t.text) && t.href === "https://github.com/ReFxFrank/Burnglass/releases", "System strip row: after the last attempt, the release page link (" + JSON.stringify(t) + ")");
+  ok(t && /release page/.test(t.text) && t.href === "https://github.com/ReFxFrank/Nightglass/releases", "System strip row: after the last attempt, the release page link (" + JSON.stringify(t) + ")");
   t = await stripRow({ status: "updated", version: "2.0.0-rc.2", at: Date.now(), attempts: 1, files: [] });
   ok(t && !/Couldn’t update/.test(t.text) && !/Update failed/.test(t.text), "System strip row: a successful refresh adds nothing");
 }

@@ -19,7 +19,7 @@
 // =============================================================================
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import {
-  BRAND, FORMER_BRAND, FORMER_BRANDS, exeName, launchInfo, homeNoticeDismissed, dismissHomeNotice, renameNoticeDismissed, dismissRenameNotice, noticeDismissed, dismissNotice, useSummary, makeColorMap, srcLabel, money, num, clockTime, hm,
+  BRAND, FORMER_BRAND, FORMER_BRANDS, exeName, startFileNames, launchInfo, homeNoticeDismissed, dismissHomeNotice, renameNoticeDismissed, dismissRenameNotice, noticeDismissed, dismissNotice, useSummary, makeColorMap, srcLabel, money, num, clockTime, hm,
   alertThresholds, readGraphicsMode, effectiveLite, applyGraphicsMode, useTheme, motionReduced,
   readSourceFilter, writeSourceFilter, readPeriod, writePeriod,
   fireAlertNotifications, requestAlertPermission, notifyPermission,
@@ -212,7 +212,14 @@ export default function App() {
   if (!data) {
     return error ? (
       <PageState icon="alert" tone="warn" title="Can’t reach the server">
-        Is the {BRAND} server running? Start it by double-clicking <code>{exeName(data)}</code> (or <code>node server.js</code> from source).
+        {/* No payload yet, so the running file's name is unknown: an upgraded
+            install keeps its old name (burnglass.exe / pulse.exe). */}
+        Is the {BRAND} server running? Start it by double-clicking{' '}
+        {startFileNames(data).map((n, i, all) => (
+          <span key={n}>{i ? (i === all.length - 1 ? ' or ' : ', ') : ''}<code>{n}</code></span>
+        ))}
+        {startFileNames(data).length > 1 ? ' (an upgraded install keeps its old file name)' : ''}
+        {' '}(or <code>node server.js</code> from source).
         <span className="paths" style={{ display: 'block', marginTop: 8 }}>{error}</span>
       </PageState>
     ) : (

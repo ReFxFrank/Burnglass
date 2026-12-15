@@ -39,7 +39,7 @@
 #  S13 --no-update-check / {"updateCheck": false} -> skipped, nothing fetched
 #  S14 without the force hook (not a packaged Windows exe) -> null, nothing
 #      fetched
-#  S15 release tag missing (404) -> skipped; release w/o strip assets -> skipped
+#  S15 release tag missing (404) -> failed + retried; release w/o strip assets -> skipped
 #  S16 release carries only the pulse-strip.exe alias -> burnglass-strip.exe
 #      is refreshed from it (under its own name)
 #  S17 the home IS ~/.pulse (a failed migration's degraded run, a PULSE_HOME
@@ -170,6 +170,7 @@ mkdir -p "$TMP/assets" "$TMP/claude/projects"
 head -c 3145728 /dev/urandom > "$TMP/new.bin"
 head -c 3145728 /dev/urandom > "$TMP/old.bin"
 head -c 3145728 /dev/urandom > "$TMP/old2.bin"
+cp "$TMP/new.bin" "$TMP/assets/nightglass-strip.exe"
 cp "$TMP/new.bin" "$TMP/assets/burnglass-strip.exe"
 cp "$TMP/new.bin" "$TMP/assets/pulse-strip.exe"
 NEWSHA=$(sha256sum "$TMP/new.bin" | cut -d' ' -f1)
@@ -216,8 +217,8 @@ if (mode === "error500") { require("fs").writeFileSync(out, "ERROR500"); process
 const a = (name, digest) => ({ name, size: +size, browser_download_url: "http://127.0.0.1:" + port + "/dl/" + name,
   url: "http://127.0.0.1:" + port + "/api-asset/" + name, ...(digest ? { digest } : {}) });
 const d = mode === "nodigest" ? null : mode === "baddigest" ? "sha256:" + "0".repeat(64) : "sha256:" + sha;
-const assets = [a("burnglass.exe", "sha256:" + "1".repeat(64)), a("pulse.exe", "sha256:" + "1".repeat(64))];
-if (mode !== "nostrip" && mode !== "aliasonly") assets.push(a("burnglass-strip.exe", d));
+const assets = [a("nightglass.exe", "sha256:" + "1".repeat(64)), a("burnglass.exe", "sha256:" + "1".repeat(64)), a("pulse.exe", "sha256:" + "1".repeat(64))];
+if (mode !== "nostrip" && mode !== "aliasonly") assets.push(a("nightglass-strip.exe", d), a("burnglass-strip.exe", d));
 if (mode !== "nostrip") assets.push(a("pulse-strip.exe", d));
 require("fs").writeFileSync(out, JSON.stringify({ tag_name: "v0", assets }));
 ' "$1" "$NEWSHA" "$SIZE" "$MP" "$TMP/rel.json"
@@ -281,8 +282,8 @@ start_srv() {
   # passes — and the homedir guard cannot see that. Drop every inherited
   # BURNGLASS_* from both the guard and the launch; `env -u` runs before the
   # NAME=VALUE words, so a case's own BURNGLASS_* word still applies.
-  local unsets=(-u PULSE_HOME -u BURNGLASS_HOME -u PULSE_HISTORY_DIR -u PULSE_MODES_FILE) v
-  for v in $(compgen -e); do case $v in BURNGLASS_*) unsets+=(-u "$v") ;; esac; done
+  local unsets=(-u PULSE_HOME -u NIGHTGLASS_HOME -u BURNGLASS_HOME -u PULSE_HISTORY_DIR -u PULSE_MODES_FILE) v
+  for v in $(compgen -e); do case $v in BURNGLASS_*|NIGHTGLASS_*) unsets+=(-u "$v") ;; esac; done
   local want
   want=$(nativepath "$fh")
   if ! env "${unsets[@]}" \
@@ -352,7 +353,7 @@ check "S1 <home>/bin burnglass-strip.exe now holds the release bytes" "same '$TM
 check "S1 previous bytes kept as .old (each its own)" "same '$TMP/old.bin' '$C/exe/pulse-strip.exe.old' && same '$TMP/old2.bin' '$C/home/bin/burnglass-strip.exe.old'"
 check "S1 no .download left behind" "[ ! -e '$C/exe/pulse-strip.exe.download' ] && [ ! -e '$C/home/bin/burnglass-strip.exe.download' ]"
 check "S1 no burnglass-strip.exe invented beside the exe" "[ ! -e '$C/exe/burnglass-strip.exe' ]"
-check "S1 release looked up once, by tag v$VER" "[ \"\$(stats 'l.filter((u) => u.startsWith(\"/repos/\")).join(\",\")')\" = '/repos/ReFxFrank/Burnglass/releases/tags/v$VER' ]"
+check "S1 release looked up once, by tag v$VER" "[ \"\$(stats 'l.filter((u) => u.startsWith(\"/repos/\")).join(\",\")')\" = '/repos/ReFxFrank/Nightglass/releases/tags/v$VER' ]"
 check "S1 ONE download, of the own-name asset (pulse-strip.exe), via the 302" \
   "[ \"\$(stats 'l.filter((u) => u.startsWith(\"/cdn/\") || u.startsWith(\"/dl/\")).join(\",\")')\" = '/dl/pulse-strip.exe,/cdn/pulse-strip.exe' ]"
 check "S1 payload carries basenames only (no fixture path)" "! grep -q \"$TMP\" <<< \"\$(node -e 'console.log(JSON.stringify(JSON.parse(require(\"fs\").readFileSync(process.argv[1],\"utf8\")).strip.refresh))' '$TMP/s1.json')\""
@@ -435,7 +436,7 @@ start_srv 5868 "$TMP/s7.log" $(common) "${FORCE[@]}" -- --after-update
 wait_up 5868; wait_refresh 5868 "$TMP/s7.json"
 stop_srv $SRV
 check "S7 no managed strip: skipped, nothing fetched, nothing created" \
-  "js '$TMP/s7.json' 's.strip.refresh.status === \"skipped\" && /no Burnglass Strip/.test(s.strip.refresh.reason)' && [ \"\$(stats 'l.length')\" = 0 ] && [ ! -e '$C/home/bin' ]"
+  "js '$TMP/s7.json' 's.strip.refresh.status === \"skipped\" && /no Nightglass Strip/.test(s.strip.refresh.reason)' && [ \"\$(stats 'l.length')\" = 0 ] && [ ! -e '$C/home/bin' ]"
 check "S7b the skip reason carries no path" "js '$TMP/s7.json' '!s.strip.refresh.reason.includes(\"/\") && !s.strip.refresh.reason.includes(\"$TMP\")$(noleak_js s.strip.refresh.reason)'"
 
 # ------------------------------------------------------------------ S8 legacy ~/.pulse/bin
@@ -451,15 +452,15 @@ wait_file "$C/stub/launches.log"; sleep 0.8; summary 5869 "$TMP/s8.json"
 stop_srv $SRV
 hash_tree "$H8/.pulse" "$TMP/s8-after.txt"
 check "S8 the migration ran first (config read from ~/.burnglass)" "[ -f '$H8/.burnglass/config.json' ] && grep -q '\"strip\": true' '$H8/.burnglass/config.json'"
-check "S8 fresh burnglass-strip.exe placed in ~/.burnglass/bin (release bytes, no .old)" \
-  "same '$TMP/new.bin' '$H8/.burnglass/bin/burnglass-strip.exe' && [ ! -e '$H8/.burnglass/bin/burnglass-strip.exe.old' ] && [ ! -e '$H8/.burnglass/bin/burnglass-strip.exe.download' ]"
+check "S8 fresh nightglass-strip.exe placed in ~/.burnglass/bin (release bytes, no .old)" \
+  "same '$TMP/new.bin' '$H8/.burnglass/bin/nightglass-strip.exe' && [ ! -e '$H8/.burnglass/bin/nightglass-strip.exe.old' ] && [ ! -e '$H8/.burnglass/bin/nightglass-strip.exe.download' ]"
 check "S8 ~/.pulse byte-identical (nothing renamed, replaced or added)" "cmp -s '$TMP/s8-before.txt' '$TMP/s8-after.txt'"
 check "S8 payload: updated, the file reported as created in home-bin" \
-  "js '$TMP/s8.json' 's.strip.refresh.status === \"updated\" && JSON.stringify(s.strip.refresh.files) === JSON.stringify([{ file: \"burnglass-strip.exe\", where: \"home-bin\", result: \"created\" }])'"
-check "S8 payload.strip.path now the new ~/.burnglass/bin copy" "js '$TMP/s8.json' 's.strip.path === \"$(jspath "$H8/.burnglass/bin/burnglass-strip.exe")\"'"
-check "S8 the running (v1) strip stopped: taskkill argv names both images" \
-  "[ \"\$(lines '$C/stub/kills.log')\" = 1 ] && grep -qF '[\"/F\",\"/IM\",\"burnglass-strip.exe\",\"/IM\",\"pulse-strip.exe\"]' '$C/stub/kills.log'"
-check "S8 launched ONCE, from ~/.burnglass/bin" "[ \"\$(lines '$C/stub/launches.log')\" = 1 ] && launch_x '$H8/.burnglass/bin/burnglass-strip.exe' '$C/stub/launches.log'"
+  "js '$TMP/s8.json' 's.strip.refresh.status === \"updated\" && JSON.stringify(s.strip.refresh.files) === JSON.stringify([{ file: \"nightglass-strip.exe\", where: \"home-bin\", result: \"created\" }])'"
+check "S8 payload.strip.path now the new ~/.burnglass/bin copy" "js '$TMP/s8.json' 's.strip.path === \"$(jspath "$H8/.burnglass/bin/nightglass-strip.exe")\"'"
+check "S8 the running (v1) strip stopped: taskkill argv names all three images" \
+  "[ \"\$(lines '$C/stub/kills.log')\" = 1 ] && grep -qF '[\"/F\",\"/IM\",\"nightglass-strip.exe\",\"/IM\",\"burnglass-strip.exe\",\"/IM\",\"pulse-strip.exe\"]' '$C/stub/kills.log'"
+check "S8 launched ONCE, from ~/.burnglass/bin" "[ \"\$(lines '$C/stub/launches.log')\" = 1 ] && launch_x '$H8/.burnglass/bin/nightglass-strip.exe' '$C/stub/launches.log'"
 
 # ------------------------------------------------------------------ S9 kill + single launch
 case_dirs s9
@@ -551,8 +552,13 @@ mkrel notfound; reset_mock
 start_srv 5877 "$TMP/s15a.log" $(common) "${FORCE[@]}" -- --after-update
 wait_up 5877; wait_refresh 5877 "$TMP/s15a.json"
 stop_srv $SRV
-check "S15 no release for this tag (404): skipped, nothing downloaded" \
-  "js '$TMP/s15a.json' 's.strip.refresh.status === \"skipped\" && /no v$VER release/.test(s.strip.refresh.reason)' && [ \"\$(dl_count)\" = 0 ] && same '$TMP/old.bin' '$C/exe/burnglass-strip.exe'"
+# A 404 after a one-click update means the lookup is wrong FOR NOW (e.g. a
+# release built before the GitHub repo rename asks for the new slug): failed +
+# kept for a retry, never a final skip.
+check "S15 no release for this tag (404): failed (retried later), nothing downloaded" \
+  "js '$TMP/s15a.json' 's.strip.refresh.status === \"failed\" && /no v$VER release found on GitHub \\(HTTP 404\\)/.test(s.strip.refresh.error) && s.strip.refresh.retriesLeft > 0' && [ \"\$(dl_count)\" = 0 ] && same '$TMP/old.bin' '$C/exe/burnglass-strip.exe'"
+check "S15 the 404 is kept in strip-refresh.json for the next start" \
+  "marker '$C/home/strip-refresh.json' 'm.status === \"failed\" && m.version === \"$VER\" && /HTTP 404/.test(m.error)'"
 mkrel nostrip; reset_mock
 start_srv 5878 "$TMP/s15b.log" $(common) "${FORCE[@]}" -- --after-update
 wait_up 5878; wait_refresh 5878 "$TMP/s15b.json"
@@ -779,6 +785,29 @@ wait_up 5893; wait_refresh 5893 "$TMP/s25.json"
 stop_srv $SRV
 check "S25 degraded run on ~/.pulse, the strip beside the exe failed to refresh: no marker written into ~/.pulse" \
   "js '$TMP/s25.json' 's.homeMigration && s.homeMigration.status === \"failed\" && s.strip.refresh.status === \"failed\"' && [ ! -e '$H25/.pulse/strip-refresh.json' ] && ! ls '$H25/.pulse' | grep -q 'strip-refresh'"
+
+# ------------------------------------------------------------------ S26 strip names: nightglass-strip.exe first
+# findPulseStrip prefers nightglass-strip.exe > burnglass-strip.exe > pulse-strip.exe beside the exe.
+case_dirs s26
+cp "$TMP/old.bin" "$C/exe/pulse-strip.exe"; cp "$TMP/old.bin" "$C/exe/burnglass-strip.exe"; cp "$TMP/old.bin" "$C/exe/nightglass-strip.exe"
+echo '{"strip": true}' > "$C/home/config.json"
+reset_mock
+start_srv 5895 "$TMP/s26.log" $(common) "${FORCE[@]}"
+wait_up 5895; wait_file "$C/stub/launches.log"; sleep 1; summary 5895 "$TMP/s26.json"
+stop_srv $SRV
+check "S26 all three names beside the exe: payload.strip.path is nightglass-strip.exe" \
+  "js '$TMP/s26.json' 's.strip.path === \"$(jspath "$C/exe/nightglass-strip.exe")\"'"
+check "S26 ...and the start-up launch runs nightglass-strip.exe, once" \
+  "[ \"\$(lines '$C/stub/launches.log')\" = 1 ] && launch_x '$C/exe/nightglass-strip.exe' '$C/stub/launches.log'"
+case_dirs s26b
+cp "$TMP/old.bin" "$C/exe/pulse-strip.exe"; cp "$TMP/old.bin" "$C/exe/burnglass-strip.exe"
+echo '{"strip": true}' > "$C/home/config.json"
+reset_mock
+start_srv 5895 "$TMP/s26b.log" $(common) "${FORCE[@]}"
+wait_up 5895; wait_file "$C/stub/launches.log"; sleep 1; summary 5895 "$TMP/s26b.json"
+stop_srv $SRV
+check "S26 burnglass-strip.exe + pulse-strip.exe only: burnglass-strip.exe wins over pulse-strip.exe" \
+  "js '$TMP/s26b.json' 's.strip.path === \"$(jspath "$C/exe/burnglass-strip.exe")\"' && launch_x '$C/exe/burnglass-strip.exe' '$C/stub/launches.log'"
 
 # ------------------------------------------------------------------ hygiene
 check "no server log mentions an unexpected crash" "! grep -l 'TypeError\|ReferenceError\|Unhandled' '$TMP'/s*.log >/dev/null 2>&1"

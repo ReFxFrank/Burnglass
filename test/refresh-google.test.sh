@@ -33,7 +33,7 @@ done
 # An inherited BURNGLASS_* outranks every PULSE_* spelling (envv), and
 # run-all.sh exports GEMINI_DIR / ANTIGRAVITY_DIR: this suite sets each
 # discovery variable itself, per run.
-for v in $(env | sed -n 's/^\(BURNGLASS_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
+for v in $(env | sed -n 's/^\(\(BURNGLASS\|NIGHTGLASS\)_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
 unset GEMINI_DIR GEMINI_CLI_HOME ANTIGRAVITY_DIR CLAUDE_CONFIG_DIR CODEX_HOME CONTINUE_GLOBAL_DIR
 FAKEHOME=$W/home
 mkdir -p "$FAKEHOME" "$W/ph1" "$W/ph2" "$W/claude/projects" "$W/none"

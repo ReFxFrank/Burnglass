@@ -205,6 +205,15 @@ on `127.0.0.1`, so the tray icon, the strip and every setting keep working exact
   one of those services might have logged it, press **New code**.
 - **Windows Firewall** asks the first time the listener starts. Allow it on **Private**
   networks only, and set your home Wi-Fi to Private.
+- **After an upgrade that changes the program file, Windows asks again.** Firewall rules
+  belong to one program path. The Nightglass installer points the sign-in entry and the
+  shortcuts at `nightglass.exe`, even in a folder upgraded from Burnglass (`burnglass.exe`)
+  or Pulse (`pulse.exe`), and that file has no rule yet. If nobody answers the prompt (a
+  silent install, a start at sign-in), or it is dismissed, Windows blocks the new file.
+  System still says the listener is on, but paired phones time out. To fix it, allow
+  `nightglass.exe` on **Private** networks under Windows Security → Firewall & network
+  protection → Allow an app through firewall, and remove any block rule for it. A one-click
+  update keeps the file name, so it doesn't trigger this.
 
 ## Visible to others by design
 

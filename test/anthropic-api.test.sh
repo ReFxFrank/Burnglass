@@ -6,7 +6,7 @@
 #      the routes need allowMutation.
 #   B  the key: POST body only, never in the payload (any depth), the server
 #      log, the store, an export or a URL; x-api-key + anthropic-version +
-#      the analytics beta header; a User-Agent naming Burnglass; paging.
+#      the analytics beta header; a User-Agent naming Nightglass; paging.
 #   C  billed rows (cents → USD, verbatim), estimate rows after
 #      data_refreshed_at (list price via priceFor: batch half price, the
 #      200k-1M context window → Haiku 5.5's long tier), est badge, labels.
@@ -34,7 +34,7 @@ MOCK=""; SRV=""
 cleanup() { [ -n "$SRV" ] && kill $SRV 2>/dev/null; [ -n "$MOCK" ] && kill "$MOCK" 2>/dev/null; rm -rf "$TMP"; }
 trap cleanup EXIT
 
-for v in $(compgen -e); do case $v in BURNGLASS_*) unset "$v" ;; esac; done
+for v in $(compgen -e); do case $v in BURNGLASS_*|NIGHTGLASS_*) unset "$v" ;; esac; done
 unset PULSE_HISTORY_DIR PULSE_MODES_FILE CLAUDE_CONFIG_DIR CODEX_HOME GEMINI_CLI_HOME CONTINUE_GLOBAL_DIR
 
 IS_WIN=0
@@ -120,7 +120,7 @@ post "$B/api/anthropic-api/key" -d "{\"key\":\"$KEY\"}" > "$TMP/r2.json"
 mstats > "$TMP/m1.json"
 [ "$(J "$TMP/m1.json" 'j.keyInUrl+"/"+j.badAuth+"/"+j.missingBeta+"/"+j.missingVersion+"/"+j.pageViolations')" = "0/0/0/0/0" ] \
   && pass "B: key only in x-api-key, beta + version headers sent, paging kept its params" || fail "B: mock saw $(cat "$TMP/m1.json")"
-J "$TMP/m1.json" 'j.ua' | grep -q '^Burnglass/' && pass "B: User-Agent names Burnglass" || fail "B: UA $(J "$TMP/m1.json" 'j.ua')"
+J "$TMP/m1.json" 'j.ua' | grep -q '^Nightglass/' && pass "B: User-Agent names Nightglass" || fail "B: UA $(J "$TMP/m1.json" 'j.ua')"
 # config.json existed (umask default) before the key arrived: tightened to 0600.
 if [ "$IS_WIN" = 1 ]; then echo "SKIP  B: config.json mode (NTFS has no POSIX modes)"
 else

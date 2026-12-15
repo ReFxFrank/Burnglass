@@ -9,8 +9,9 @@
   the OS binary uploaded (the release job is `needs: build`), a broken OS
   binary must fail it, and the installer only builds with the strip;
 - the release job's bash steps, run for real against fixture dist/ folders and
-  a stub `gh`: every OS binary + pulse-* alias required, the Windows extras
-  checked only when present, the strip pair all-or-nothing.
+  a stub `gh`: every OS binary + its burnglass-* and pulse-* aliases required
+  (nightglass-* is the primary name, 14 assets in all), the Windows extras
+  checked only when present, the strip triple and the setup pair all-or-nothing.
 
 Usage: release-workflow.py <release.yml>. Prints PASS/FAIL lines, exits 1 on
 any FAIL.
@@ -197,7 +198,7 @@ installer_build = next((s for s in extras if 'ISCC' in str(s.get('run', '')) or 
 check(strip_build is not None and installer_build is not None, 'found the strip and installer build steps')
 
 status, ran, up = simulate('windows-latest')
-check(status == 'success' and up == [OS_ART, 'burnglass-strip.exe', 'BurnglassSetup.exe'],
+check(status == 'success' and up == [OS_ART, 'nightglass-strip.exe', 'NightglassSetup.exe'],
       'windows leg, nothing fails: OS binary, strip and installer all uploaded (%s)' % up)
 status, ran, up = simulate('ubuntu-latest')
 check(status == 'success' and up == [OS_ART] and not any(i > os_upload for i in ran),
@@ -210,7 +211,7 @@ for i in range(os_upload + 1, len(bsteps)):
     check(status == 'success' and OS_ART in up,
           'windows leg stays green with the OS binary uploaded when "%s" fails' % label(s))
     if s is strip_build or i == os_upload + 1:
-        check('burnglass-strip.exe' not in up and 'BurnglassSetup.exe' not in up and installer_idx not in ran,
+        check('nightglass-strip.exe' not in up and 'NightglassSetup.exe' not in up and installer_idx not in ran,
               'no strip artifact and no installer build after "%s" fails' % label(s))
 for i in range(os_upload + 1):
     s = bsteps[i]
@@ -226,16 +227,19 @@ publish = next((s for s in release['steps'] if 'action-gh-release' in str(s.get(
 check(verify is not None and digests is not None and publish is not None,
       'release job has the alias check, the publish and the digest check')
 
-NAMES = ['BurnglassSetup.exe', 'burnglass.exe', 'burnglass-linux', 'burnglass-macos', 'burnglass-strip.exe',
+NAMES = ['NightglassSetup.exe', 'nightglass.exe', 'nightglass-linux', 'nightglass-macos', 'nightglass-strip.exe',
+         'BurnglassSetup.exe', 'burnglass.exe', 'burnglass-linux', 'burnglass-macos', 'burnglass-strip.exe',
          'pulse.exe', 'pulse-linux', 'pulse-macos', 'pulse-strip.exe']
 files = str((publish.get('with') or {}).get('files', ''))
-check(all('dist/' + n in files for n in NAMES), 'the publish step lists all nine assets')
+check(all('dist/' + n in files for n in NAMES), 'the publish step lists all fourteen assets')
 check(str((publish.get('with') or {}).get('fail_on_unmatched_files', False)).lower() != 'true',
       'the publish step tolerates a best-effort asset that was not built')
 
-BYTES = {'burnglass.exe': b'W', 'pulse.exe': b'W', 'burnglass-linux': b'L', 'pulse-linux': b'L',
-         'burnglass-macos': b'M', 'pulse-macos': b'M', 'burnglass-strip.exe': b'S', 'pulse-strip.exe': b'S',
-         'BurnglassSetup.exe': b'I'}
+BYTES = {'nightglass.exe': b'W', 'burnglass.exe': b'W', 'pulse.exe': b'W',
+         'nightglass-linux': b'L', 'burnglass-linux': b'L', 'pulse-linux': b'L',
+         'nightglass-macos': b'M', 'burnglass-macos': b'M', 'pulse-macos': b'M',
+         'nightglass-strip.exe': b'S', 'burnglass-strip.exe': b'S', 'pulse-strip.exe': b'S',
+         'NightglassSetup.exe': b'I', 'BurnglassSetup.exe': b'I'}
 
 
 def run_step(step, env, cwd, gh_tsv=None):
@@ -271,26 +275,39 @@ def alias_case(desc, present, expect_ok, overrides=None, env=None, after=None):
 
 
 ALL = list(BYTES)
-OS_ONLY = ['burnglass.exe', 'pulse.exe', 'burnglass-linux', 'pulse-linux', 'burnglass-macos', 'pulse-macos']
-alias_case('all nine assets', ALL, True)
+OS_ONLY = ['nightglass.exe', 'burnglass.exe', 'pulse.exe', 'nightglass-linux', 'burnglass-linux', 'pulse-linux',
+           'nightglass-macos', 'burnglass-macos', 'pulse-macos']
+STRIPS = ['nightglass-strip.exe', 'burnglass-strip.exe', 'pulse-strip.exe']
+alias_case('all fourteen assets', ALL, True)
 alias_case('OS binaries + aliases only (strip and installer not built)', OS_ONLY, True)
-alias_case('strip built, installer not', OS_ONLY + ['burnglass-strip.exe', 'pulse-strip.exe'], True)
+alias_case('strip triple built, installer not', OS_ONLY + STRIPS, True)
 alias_case('pulse-linux missing', [n for n in ALL if n != 'pulse-linux'], False)
 alias_case('burnglass-macos missing', [n for n in ALL if n != 'burnglass-macos'], False)
+alias_case('nightglass-macos missing', [n for n in ALL if n != 'nightglass-macos'], False)
 alias_case('pulse.exe missing, no Windows extras', [n for n in OS_ONLY if n != 'pulse.exe'], False)
+alias_case('nightglass.exe missing, no Windows extras', [n for n in OS_ONLY if n != 'nightglass.exe'], False)
 alias_case('pulse-macos has different bytes', ALL, False, {'pulse-macos': b'X'})
-alias_case('strip pair has different bytes', ALL, False, {'pulse-strip.exe': b'X'})
-alias_case('lone burnglass-strip.exe is dropped, not published without its twin',
-           OS_ONLY + ['burnglass-strip.exe'], True,
-           after=lambda left: 'burnglass-strip.exe' not in left and set(OS_ONLY) <= left)
+alias_case('burnglass-linux has different bytes', ALL, False, {'burnglass-linux': b'X'})
+alias_case('burnglass-strip.exe has different bytes', ALL, False, {'burnglass-strip.exe': b'X'})
+alias_case('pulse-strip.exe has different bytes', ALL, False, {'pulse-strip.exe': b'X'})
+alias_case('BurnglassSetup.exe has different bytes', ALL, False, {'BurnglassSetup.exe': b'X'})
+alias_case('lone nightglass-strip.exe is dropped, not published without its aliases',
+           OS_ONLY + ['nightglass-strip.exe'], True,
+           after=lambda left: not (set(STRIPS) & left) and set(OS_ONLY) <= left)
+alias_case('two of the three strips are dropped together', OS_ONLY + STRIPS[:2], True,
+           after=lambda left: not (set(STRIPS) & left) and set(OS_ONLY) <= left)
 alias_case('lone pulse-strip.exe is dropped', OS_ONLY + ['pulse-strip.exe'], True,
            after=lambda left: 'pulse-strip.exe' not in left)
-alias_case('rc tag not published as a prerelease', ALL, False, env={'TAG': 'v2.0.0-rc.1', 'PRERELEASE': 'false'})
-alias_case('rc tag as a prerelease', ALL, True, env={'TAG': 'v2.0.0-rc.1', 'PRERELEASE': 'true'})
+alias_case('lone NightglassSetup.exe is dropped', OS_ONLY + STRIPS + ['NightglassSetup.exe'], True,
+           after=lambda left: 'NightglassSetup.exe' not in left and set(STRIPS) <= left)
+alias_case('rc tag not published as a prerelease', ALL, False, env={'TAG': 'v3.0.0-rc.1', 'PRERELEASE': 'false'})
+alias_case('rc tag as a prerelease', ALL, True, env={'TAG': 'v3.0.0-rc.1', 'PRERELEASE': 'true'})
 
-DIG = {'burnglass.exe': 'sha256:a', 'pulse.exe': 'sha256:a', 'burnglass-linux': 'sha256:b',
-       'pulse-linux': 'sha256:b', 'burnglass-macos': 'sha256:c', 'pulse-macos': 'sha256:c',
-       'burnglass-strip.exe': 'sha256:d', 'pulse-strip.exe': 'sha256:d', 'BurnglassSetup.exe': 'sha256:e'}
+DIG = {'nightglass.exe': 'sha256:a', 'burnglass.exe': 'sha256:a', 'pulse.exe': 'sha256:a',
+       'nightglass-linux': 'sha256:b', 'burnglass-linux': 'sha256:b', 'pulse-linux': 'sha256:b',
+       'nightglass-macos': 'sha256:c', 'burnglass-macos': 'sha256:c', 'pulse-macos': 'sha256:c',
+       'nightglass-strip.exe': 'sha256:d', 'burnglass-strip.exe': 'sha256:d', 'pulse-strip.exe': 'sha256:d',
+       'NightglassSetup.exe': 'sha256:e', 'BurnglassSetup.exe': 'sha256:e'}
 
 
 def digest_case(desc, names, expect_ok, overrides=None):
@@ -302,13 +319,18 @@ def digest_case(desc, names, expect_ok, overrides=None):
                                                          '' if ok else '\n' + out))
 
 
-digest_case('all nine, matching', ALL, True)
+digest_case('all fourteen, matching', ALL, True)
 digest_case('no strip and no installer published', OS_ONLY, True)
+digest_case('strip triple, no installer', OS_ONLY + STRIPS, True)
 digest_case('pulse-linux not published', [n for n in ALL if n != 'pulse-linux'], False)
-digest_case('neither burnglass-macos nor pulse-macos published',
+digest_case('only nightglass-macos of the macOS set published',
             [n for n in ALL if n not in ('burnglass-macos', 'pulse-macos')], False)
-digest_case('burnglass-strip.exe published without pulse-strip.exe', OS_ONLY + ['burnglass-strip.exe'], False)
+digest_case('the whole macOS set missing', [n for n in ALL if 'macos' not in n], False)
+digest_case('nightglass-strip.exe published without its aliases', OS_ONLY + ['nightglass-strip.exe'], False)
+digest_case('two of the three strips published', OS_ONLY + STRIPS[:2], False)
+digest_case('BurnglassSetup.exe published without NightglassSetup.exe', [n for n in ALL if n != 'NightglassSetup.exe'], False)
 digest_case('pulse-macos digest differs', ALL, False, {'pulse-macos': 'sha256:z'})
+digest_case('burnglass-strip.exe digest differs', ALL, False, {'burnglass-strip.exe': 'sha256:z'})
 digest_case('a digest not recorded yet (warning only)', ALL, True, {'pulse.exe': ''})
 
 sys.exit(1 if FAILS else 0)

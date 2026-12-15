@@ -24,7 +24,7 @@ export const FORMER_BRANDS = ['Burnglass', 'Pulse'];
 // (launchInfo(data).cmd: `node server.js` from source, `./nightglass-linux`
 // on Linux, `nightglass.exe` on Windows) live in the pure notices.js, so a
 // Node test can import them without React.
-export { EXE_NAME, exeName, launchInfo } from './notices.js';
+export { EXE_NAME, exeName, startFileNames, launchInfo } from './notices.js';
 // The Windows taskbar-strip companion's executable (System panel help copy).
 export const STRIP_EXE_NAME = 'nightglass-strip.exe';
 // A path inside the server's REAL home folder (payload.home: ~/.burnglass, a
