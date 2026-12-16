@@ -55,6 +55,8 @@ See [Limits, alerts and budgets](limits-and-budgets.md) for how each one behaves
 | Key | Default | Effect |
 | --- | --- | --- |
 | `accountMeters` | off | Anthropic's account-wide limit meters (`api.anthropic.com`). |
+| `claudeLoginRenew` | off | `true` = **Keep the Claude login fresh**: when the account meters find the saved Claude Code login rejected, Nightglass runs Claude Code's own CLI so it renews its login (see [Limits, alerts and budgets](limits-and-budgets.md#keep-the-claude-login-fresh-opt-in)). Set by the dashboard switch. |
+| `claudeCliPath` | unset | The Claude Code CLI that switch runs, as an absolute path, used exactly as given (no search when it is set; a wrong path shows *unavailable*). Unset = `claude.exe` (then `claude.cmd`) on Windows, `claude` elsewhere, found on `PATH`, in `~/.local/bin` and, on Windows, in `%APPDATA%\npm`. |
 | `codexAccountUsage` | off | Your ChatGPT account's Codex token totals and plan limits (`chatgpt.com`). The dashboard's **Account meters** switch sets both keys; a config from before Pulse 1.6.0 with only `accountMeters` keeps this call off until you toggle the switch again. |
 | `alerts` | on | `false` turns limit alerts off. |
 | `alertThresholds` | `[80, 95]` | Alert thresholds in %, each above 0 and at most 100. They also set the tick marks on every limit bar, the tray icon's levels and the strip's amber and red. |
@@ -233,6 +235,8 @@ nothing.
 | `tray.ps1` · `tray-error.log` | The tray icon's script and its own output (Windows). |
 | `strip.json` · `strip-ui.json` · `strip_cells.json` · `strip-web/` · `webview-strip/` | Nightglass Strip's position, cached data, unpacked popover and WebView2 profile (Windows). |
 | `bin/` | An optional home for `nightglass-strip.exe`. |
+| `claude-renew/` | An empty folder that **Keep the Claude login fresh** runs Claude Code's CLI in, so no project's `CLAUDE.md` or settings apply. Created the first time it runs. |
+| `claude-renew.json` | **Keep the Claude login fresh**: the logins (credentials-file change time + size, never content) a renewal already failed for, and the day's run times, so a restart neither retries them nor resets the daily caps. |
 | `strip-refresh.json` | Exists only while a strip update after a one-click update is still owed (Windows). |
 | `migrated-from-pulse.json` | Written once, if your settings were copied from `~/.pulse`. |
 | `renamed-to-nightglass.json` | Written once on the first Nightglass start (`{from, at}`; `fresh: true` on a new install). While it is under 14 days old and not `fresh`, the dashboard shows the one-time "Burnglass is now Nightglass" notice. |

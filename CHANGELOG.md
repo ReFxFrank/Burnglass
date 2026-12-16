@@ -1,5 +1,42 @@
 # Changelog
 
+## v3.0.1 — Keep the Claude login fresh
+
+- **Opt-in: Keep the Claude login fresh.** When the account meters find the saved Claude
+  Code login rejected (it expired, and the Claude desktop app's Code tab, which keeps its
+  own login, never renewed it), Nightglass can now ask **Claude Code** to renew it instead
+  of waiting for you to run `claude` in a terminal. Turn it on in **System → Integrations**
+  (config `claudeLoginRenew: true`). It runs `claude auth status` first and, only if that
+  didn't renew the login, one short `claude -p` request on Haiku (with
+  `--strict-mcp-config`, `--no-session-persistence`, `--disable-slash-commands` and
+  `--safe-mode` when your Claude Code lists them in `--help`), then checks the meters once.
+  If the login is still rejected, the card asks you to sign in again.
+- **Nightglass still never touches the login.** It doesn't refresh a token (refresh tokens
+  rotate, so a refresh behind Claude Code's back would sign its sessions out) and writes
+  nothing under `~/.claude`: it starts Claude Code's own CLI, which renews its own login.
+  No new network call of Nightglass's own; the CLI's requests are Claude Code's. What
+  `auth status` and the request print is never read or logged (only the exit code;
+  `claude --help` is scanned in memory for flag names). It runs in the empty folder
+  `~/.burnglass/claude-renew` (a private temp folder per run when the data folder is the
+  old `~/.pulse`), without the variables that mark a nested session and without
+  `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` / `CLAUDE_CODE_OAUTH_TOKEN` /
+  `ANTHROPIC_BASE_URL` / the Bedrock, Vertex and Foundry switches / model overrides, so it
+  uses the saved claude.ai login and never bills an API key or calls a proxy. At most
+  once per rejected login (a successful check allows the next expiry its own run), never
+  while the usage check is rate-limited, and at most 6 times a day (4 of them reaching
+  the request); the tried logins and the caps survive a restart
+  (`~/.burnglass/claude-renew.json`). A check after renewing that is rate-limited sends
+  nothing more and ends without a verdict; a failure clears once the meters work again.
+- **Which CLI:** `claudeCliPath` (absolute, used as given) when set; otherwise `claude.exe`
+  (preferred) or npm's `claude.cmd` on Windows, `claude` elsewhere, from `PATH`,
+  `~/.local/bin` or `%APPDATA%\npm`. A `.cmd` shim runs through `cmd.exe` with fixed
+  arguments only. Not found: the switch says *Claude Code CLI not found*.
+- **API (additive):** `payload.meters.renew` = `{enabled, supported, status, at, method,
+  cli, error, runs24h}`; POST `/api/meters/renew/enable` and `/api/meters/renew/disable`.
+  The meters' check journal names the new trigger `renew`.
+- New suite `test/meters-renew.test.sh` (a fake CLI, never the real one) and the test hooks
+  `NIGHTGLASS_CLAUDE_CLI_TEST_SCRIPT` and `NIGHTGLASS_CLAUDE_RENEW_STATUS_MS`.
+
 ## v3.0.0 — Nightglass
 
 Burnglass is now **Nightglass**, with a redesigned dashboard, the **Observatory**. Update

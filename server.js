@@ -35,6 +35,10 @@
  *   never logged, never in a payload, never in a URL, each sent to its own
  *   provider's host and nowhere else.
  *   - the Discord desktop client's LOCAL socket (opt-in; not the network).
+ *   Not a network call of Nightglass's: with the opt-in claudeLoginRenew,
+ *   a rejected Claude login makes Nightglass RUN Claude Code's own CLI, which
+ *   renews its own login (Claude Code's requests; Nightglass writes nothing
+ *   under ~/.claude and never refreshes a token itself).
  *
  * FROZEN COMPATIBILITY IDENTIFIERS (the product was called Pulse up to v1.34
  * and Burnglass in 2.0–2.7; these still say "pulse" / "burnglass" ON PURPOSE
@@ -66,7 +70,7 @@ const zlib = require('zlib'); // zstdDecompressSync (Node >= 22.15 / 23.8) for c
 
 // Version — keep in sync with package.json (build/make-exe.mjs enforces this).
 // The constant keeps its v1 NAME: make-exe's drift check greps for it.
-const PULSE_VERSION = '3.0.0';
+const PULSE_VERSION = '3.0.1';
 // Product name (Burnglass in 2.0–2.7, Pulse up to v1.34). Must equal web/src
 // lib.js BRAND; sent as payload.brand and /api/health brand. BRAND_SLUG is the
 // lowercase file / exe / User-Agent form. The data folder keeps its Burnglass
@@ -7087,6 +7091,9 @@ function refreshAccountMeters(done, trigger) {
         if (!metersLoginLatch.sig) metersState.nextAttemptAt = metersLoginLatch.until;
         metersState.error = metersLoginRejectedMessage(metersLoginLatch, now);
         persistMetersCache(); // a restart with the same stale file must not ask again
+        // Opt-in (3.0.1): ask Claude Code to renew its own login (once per
+        // rejected login; a no-op while a renewal runs — its own check ends here).
+        maybeRenewClaudeLogin('rejected');
       } else {
         metersState.error = 'meters fetch failed: ' + err.message;
       }
@@ -7095,6 +7102,7 @@ function refreshAccountMeters(done, trigger) {
     }
     meters429Streak = 0;
     metersLoginLatch = null; // the login works
+    renewOnLoginOk(); // so its next rejection may be renewed again (3.0.1)
     noteMeterCheck('ok', trigger, null);
     schedule(METERS_OK_MS);
     let j = null;
@@ -7687,6 +7695,7 @@ function cachedMeterBucket(b) {
 // snapshot + any live backoff, or remove the file when the meters are off.
 function restoreMetersCache() {
   metersCacheOwner = true;
+  restoreRenewState(); // the login renewal's tried logins + caps (3.0.1)
   if (!metersEnabled()) { removeMetersCache(); return; }
   const f = metersCachePath();
   if (!f) return;
@@ -7807,6 +7816,10 @@ function restoreMetersCache() {
   } else if (latch) {
     metersLoginLatch = latch;
     metersState.status = 'expired';
+    // Opt-in login renewal (3.0.1): a latch restored at start-up counts as a
+    // rejected check. Shortly after the start, so the server is up first.
+    const t = setTimeout(() => maybeRenewClaudeLogin('startup'), 500);
+    if (t.unref) t.unref();
     metersState.error = metersLoginRejectedMessage(latch, now);
     metersState.nextAttemptAt = latch.sig ? 0 : latch.until;
   }
@@ -7830,6 +7843,544 @@ function officialFiveHourBucket() {
   if (!metersEnabled()) return null;
   const b = (metersState.buckets || []).find((x) => x.key === 'five_hour');
   return b && b.resetsAt ? b : null;
+}
+
+// ---------------------------------------------------------------------------
+// CLAUDE LOGIN RENEWAL (3.0.1, opt-in `claudeLoginRenew: true`)
+// The saved Claude Code login expires; Claude Code renews it itself the next
+// time one of ITS sessions talks to Claude, but the Claude desktop app's Code
+// tab keeps its own login and does not rewrite ~/.claude/.credentials.json, so
+// the account meters can sit on a rejected login for days. Nightglass never
+// refreshes a token itself (refresh tokens rotate: a refresh behind Claude
+// Code's back would sign ITS sessions out) and never writes ~/.claude. With
+// this switch on it asks CLAUDE CODE to renew its own login instead, by
+// running Claude Code's own CLI — once per rejected login, never proactively:
+//   A. `claude auth status` (no model call). Renewed = the credentials file's
+//      mtime + size changed (stat only, never read here); one meters check.
+//   B. only if A did not renew it: one tiny print-mode request on Haiku
+//      (`-p "Reply with the single word OK." --model haiku --max-turns 1` +
+//      the minimal-mode flags the installed CLI lists in --help), then one
+//      meters check. Still rejected → failed: the refresh token itself is
+//      probably dead and only a sign-in (`claude`, /login) helps.
+// Nightglass makes no network call of its own here: the CLI's requests are
+// Claude Code's. The output of `auth status` and of the request is never read
+// (auth status prints the account's email) — only the exit code; the one
+// output read is `claude --help`, scanned in memory for flag names only.
+// Port owner only, one run at a time, ≤ 6 runs (≤ 4 of them reaching step B)
+// per rolling 24 h, never while the meters are rate-limited. The tried logins
+// and the run times survive a restart (<home>/claude-renew.json).
+const RENEW_STATUS_MS = parseInt(envv('CLAUDE_RENEW_STATUS_MS'), 10) || 60 * 1000; // test hook
+const RENEW_REQUEST_MS = 120 * 1000;
+const RENEW_HELP_MS = 15 * 1000;
+const RENEW_MAX_RUNS = 6;
+const RENEW_MAX_REQUESTS = 4;
+const RENEW_WINDOW_MS = 24 * 3600 * 1000;
+const RENEW_PROMPT = 'Reply with the single word OK.';
+// Optional flags that keep step B minimal, passed only when `claude --help`
+// lists them (never guessed): no MCP servers, no saved session (so the
+// request is not a transcript Nightglass would count), no skills / commands,
+// no user customizations (hooks, plugins, CLAUDE.md — auth works normally).
+const RENEW_OPTIONAL_FLAGS = ['--strict-mcp-config', '--no-session-persistence', '--disable-slash-commands', '--safe-mode'];
+// Not passed to the CLI: Claude Code reads the first three to tell it runs
+// INSIDE another Claude Code session (the renewal is a session of its own);
+// the rest would make it authenticate or route with something OTHER than the
+// saved claude.ai login — an API key or token (a billed API request that
+// renews nothing), a proxy / partner cloud (Z.ai, DeepSeek, Kimi, Bedrock,
+// Vertex, Foundry) or a remapped model. The renewal exists only to exercise
+// the saved login. (A settings.json `apiKeyHelper` or `env` block can still
+// redirect it — that is the user's own Claude Code configuration.)
+const RENEW_ENV_DROP = new Set(['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SSE_PORT',
+  'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_BASE_URL',
+  'ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'ANTHROPIC_CUSTOM_HEADERS',
+  'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY']);
+const RENEW_ENV_DROP_PREFIX = /^ANTHROPIC_DEFAULT_[A-Z0-9_]*_MODEL$/;
+const RENEW_STATE_FILE = 'claude-renew.json';
+
+const renewState = {
+  status: 'idle',   // idle | running | renewed | failed | unavailable (off = the switch)
+  at: null,         // when the status last changed
+  method: null,     // 'auth-status' | 'request' | null — the step that renewed / ran last
+  cli: null,        // the CLI's file name (basename only)
+  error: null,      // short text, never CLI output
+  running: false,
+  gen: 0,           // bumped by every disable / reset: a stale run's callbacks stop
+  child: null,
+  live: new Set(),  // CLI children not yet closed (a killed one may still be ending)
+  want: null,       // a run asked for while a killed child was still ending
+  runs: [],         // start times of full runs (rolling 24 h)
+  requests: [],     // start times of step-B requests (rolling 24 h)
+  tried: new Set(), // fingerprints a run was already made for (that did not renew)
+  help: null,       // { key, flags: Set } — the last good --help scan
+  stopped: false,   // /api/shutdown: this copy is exiting
+};
+
+function claudeRenewEnabled() { return readConfig().claudeLoginRenew === true; }
+function renewPrune(now) {
+  renewState.runs = renewState.runs.filter((t) => now - t < RENEW_WINDOW_MS);
+  renewState.requests = renewState.requests.filter((t) => now - t < RENEW_WINDOW_MS);
+}
+
+// <home>/claude-renew.json = { v:1, tried:[fingerprint], runs:[ms], requests:[ms] }
+// — the tried logins (credentials-file mtime:size strings or 'keychain', never
+// anything from the file) and the run times, so a restart neither retries a
+// login that already failed nor resets the daily caps. Port owner only; never
+// under ~/.pulse (rule 3b: memory only then).
+function renewStatePath() {
+  const home = appHome();
+  if (sameEntry(home, legacyHomePath())) return null;
+  return path.join(home, RENEW_STATE_FILE);
+}
+function persistRenewState() {
+  if (!metersCacheOwner || renewState.stopped) return;
+  const f = renewStatePath();
+  if (!f) return;
+  renewPrune(Date.now());
+  const snap = { v: 1, tried: [...renewState.tried], runs: renewState.runs, requests: renewState.requests };
+  const tmp = f + '.' + process.pid + '.tmp';
+  try {
+    if (!snap.tried.length && !snap.runs.length && !snap.requests.length) { try { fs.unlinkSync(f); } catch (_) {} return; }
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(tmp, JSON.stringify(snap), { mode: 0o600 });
+    fs.renameSync(tmp, f);
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch (_) {}
+    if (!renewState.saveWarned) {
+      renewState.saveWarned = true;
+      console.warn('[nightglass] Claude login renewal: could not save ' + homeLabel(RENEW_STATE_FILE) + ' (' + e.message + ')');
+    }
+  }
+}
+// Listen callback (via restoreMetersCache), before a restored latch can start a run.
+function restoreRenewState() {
+  const f = renewStatePath();
+  if (!f) return;
+  let j = null;
+  try {
+    const st = fs.statSync(f);
+    if (!st.isFile() || st.size > 64 * 1024) throw new Error('not a small file');
+    j = JSON.parse(fs.readFileSync(f, 'utf8'));
+  } catch (e) {
+    if (e && e.code !== 'ENOENT') console.warn('[nightglass] Claude login renewal: ignoring ' + homeLabel(RENEW_STATE_FILE));
+    return;
+  }
+  if (!j || typeof j !== 'object' || Array.isArray(j) || j.v !== 1) return;
+  const now = Date.now();
+  const times = (a) => (Array.isArray(a) ? a.filter((t) => typeof t === 'number' && isFinite(t) && t <= now + 60e3 && now - t < RENEW_WINDOW_MS)
+    .map((t) => Math.min(t, now)).slice(-32) : []);
+  renewState.runs = times(j.runs);
+  renewState.requests = times(j.requests);
+  renewState.tried = new Set(Array.isArray(j.tried)
+    ? j.tried.filter((s) => typeof s === 'string' && (s === 'keychain' || /^\d+(\.\d+)?:\d+$/.test(s))).slice(-32) : []);
+}
+// A meters check just succeeded: the login works, so the next rejection is a
+// new one (the same file fingerprint included — a renewed token expires again
+// hours later without the file changing), and an old failure is history.
+function renewOnLoginOk() {
+  if (renewState.tried.size) { renewState.tried.clear(); persistRenewState(); }
+  if (!renewState.running && (renewState.status === 'failed' || renewState.status === 'unavailable')) {
+    renewSet('idle', { method: null, error: null });
+  }
+}
+function renewSet(status, extra) {
+  renewState.status = status;
+  renewState.at = Date.now();
+  if (extra) Object.assign(renewState, extra);
+}
+// The login a run is made for: the credentials file's fingerprint, or the
+// Keychain (no file to watch — one run until a reset).
+function renewFingerprint() { return claudeCredsSig() || 'keychain'; }
+
+// The CLI's working folder: a dedicated dir, so no project CLAUDE.md, settings
+// or MCP config is picked up. → { dir, temp } (throws when unusable).
+// Normally <home>/claude-renew (the home is the user's own folder); it must be
+// a real directory, not a link. Never inside ~/.pulse (rule 3b): a run whose
+// home IS the legacy folder gets a PRIVATE temp dir per spawn instead —
+// mkdtemp (random name, 0700 on POSIX), removed again when the CLI ends — never
+// a fixed name in a shared /tmp that another local user could pre-create with
+// their own .claude/settings.json hooks.
+function claudeRenewDir() {
+  const home = appHome();
+  if (sameEntry(home, legacyHomePath())) {
+    return { dir: fs.mkdtempSync(path.join(os.tmpdir(), 'burnglass-claude-renew-')), temp: true };
+  }
+  const dir = path.join(home, 'claude-renew');
+  try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); } catch (_) { /* checked below */ }
+  const st = fs.lstatSync(dir);
+  if (!st.isDirectory() || st.isSymbolicLink()) throw Object.assign(new Error('not a directory'), { code: 'ENOTDIR' });
+  return { dir, temp: false };
+}
+
+// A .cmd / .bat shim can't be spawned without a shell on Windows (Node
+// CVE-2024-27980: EINVAL). npm's global install only HAS such a shim, so it
+// runs through %SystemRoot%\System32\cmd.exe /d /s /c with a command line
+// built from the shim's path and CONSTANT arguments only — nothing the user,
+// a file or a server supplies ever reaches it. The path is refused unless it
+// is a plain drive path without the characters cmd.exe treats specially
+// (% ! ^ & | < > ", control characters), so it can't expand or chain
+// anything inside its quotes. claude.exe (the native installer) is always
+// preferred and spawned directly.
+const CMD_SAFE_PATH = /^[A-Za-z]:\\[^%!^&|<>"\x00-\x1f\x7f]*$/;
+const CMD_CONST_ARG = /^[A-Za-z0-9 ._:=-]+$/;
+function cliKindFor(p) {
+  if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(p)) return CMD_SAFE_PATH.test(p) ? 'cmd' : null;
+  return 'exe';
+}
+function isRunnableFile(p) {
+  try {
+    if (!fs.statSync(p).isFile()) return false;
+    if (process.platform !== 'win32') fs.accessSync(p, fs.constants.X_OK);
+    return true;
+  } catch (_) { return false; }
+}
+// → { kind: 'exe'|'cmd'|'test', path, name } or { error }.
+function resolveClaudeCli() {
+  // Test hook: a node script stands in for the CLI (`node <script> <args…>`).
+  const test = envv('CLAUDE_CLI_TEST_SCRIPT');
+  if (test) {
+    let isFile = false;
+    try { isFile = fs.statSync(test).isFile(); } catch (_) {}
+    return isFile ? { kind: 'test', path: test, name: 'claude' } : { error: 'Claude Code CLI not found' };
+  }
+  const set = readConfig().claudeCliPath;
+  if (typeof set === 'string' && set) {
+    // Verbatim, and no fallback: an explicit path that is wrong is reported.
+    if (!path.isAbsolute(set)) return { error: 'claudeCliPath must be an absolute path' };
+    if (!isRunnableFile(set)) return { error: 'claudeCliPath: file not found' };
+    const kind = cliKindFor(set);
+    if (!kind) return { error: 'claudeCliPath: this .cmd path cannot be run safely' };
+    return { kind, path: set, name: path.basename(set) };
+  }
+  const dirs = [];
+  const add = (d) => {
+    // Only absolute PATH entries: a relative one ("." or empty) would make the
+    // lookup depend on the server's working folder.
+    if (typeof d !== 'string' || !d || !path.isAbsolute(d)) return;
+    const k = process.platform === 'win32' ? path.resolve(d).toLowerCase() : path.resolve(d);
+    if (!dirs.some((x) => x.k === k)) dirs.push({ k, d });
+  };
+  for (const d of String(process.env.PATH || '').split(path.delimiter)) add(d.replace(/^"(.*)"$/, '$1'));
+  add(path.join(os.homedir(), '.local', 'bin'));
+  if (process.platform === 'win32') {
+    if (process.env.USERPROFILE) add(path.join(process.env.USERPROFILE, '.local', 'bin'));
+    if (process.env.APPDATA) add(path.join(process.env.APPDATA, 'npm'));
+    for (const name of ['claude.exe', 'claude.cmd', 'claude.bat']) { // .exe anywhere beats a shim
+      for (const { d } of dirs) {
+        const p = path.join(d, name);
+        if (!isRunnableFile(p)) continue;
+        const kind = cliKindFor(p);
+        if (kind) return { kind, path: p, name };
+      }
+    }
+    return { error: 'Claude Code CLI not found' };
+  }
+  for (const { d } of dirs) {
+    const p = path.join(d, 'claude');
+    if (isRunnableFile(p)) return { kind: 'exe', path: p, name: 'claude' };
+  }
+  return { error: 'Claude Code CLI not found' };
+}
+
+function renewChildEnv() {
+  const env = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    const K = process.platform === 'win32' ? k.toUpperCase() : k;
+    if (RENEW_ENV_DROP.has(K) || RENEW_ENV_DROP_PREFIX.test(K)) continue;
+    env[k] = v;
+  }
+  // The CLI must renew the login Nightglass WATCHES: with Nightglass's own
+  // CLAUDE_DIR override pointing somewhere other than the default ~/.claude,
+  // that folder is Claude Code's CLAUDE_CONFIG_DIR. (Not for the default
+  // folder: a CLAUDE_CONFIG_DIR makes Claude Code look for its global config
+  // inside it instead of ~/.claude.json.)
+  if (process.env.CLAUDE_DIR) {
+    const norm = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
+    if (norm(process.env.CLAUDE_DIR) !== norm(path.join(os.homedir(), '.claude'))) {
+      for (const k of Object.keys(env)) if (k.toUpperCase() === 'CLAUDE_CONFIG_DIR') delete env[k];
+      env.CLAUDE_CONFIG_DIR = process.env.CLAUDE_DIR;
+    }
+  }
+  return env;
+}
+
+// Spawn the CLI with `args` (constants only). stdout is discarded unless
+// `wantOut` (the --help scan: kept in memory, ≤ 512 KB, never logged); stderr
+// always. cb(code | null, errKind | null, out). A timed-out child is killed
+// and cb waits (≤ 5 s) for it to end, so the next step never runs beside it.
+function spawnClaudeCli(cli, args, timeoutMs, wantOut, cb) {
+  cb = once(cb);
+  let file, argv, extra = {};
+  if (cli.kind === 'test') { file = process.execPath; argv = [cli.path, ...args]; }
+  else if (cli.kind === 'cmd') {
+    for (const a of args) if (!CMD_CONST_ARG.test(a)) return cb(null, 'EINVAL', '');
+    const q = (a) => (/[ ]/.test(a) ? '"' + a + '"' : a);
+    file = system32Exe('cmd.exe');
+    argv = ['/d', '/s', '/c', '""' + cli.path + '" ' + args.map(q).join(' ') + '"'];
+    extra = { windowsVerbatimArguments: true };
+  } else { file = cli.path; argv = args; }
+  let child, cwd;
+  let out = '';
+  try {
+    cwd = claudeRenewDir();
+  } catch (e) {
+    return cb(null, 'workdir', '');
+  }
+  const dropCwd = () => { if (cwd.temp) { try { fs.rmSync(cwd.dir, { recursive: true, force: true }); } catch (_) {} } };
+  try {
+    child = require('child_process').spawn(file, argv, {
+      cwd: cwd.dir, env: renewChildEnv(), shell: false, windowsHide: true,
+      stdio: ['ignore', wantOut ? 'pipe' : 'ignore', 'ignore'], ...extra,
+    });
+  } catch (e) {
+    dropCwd();
+    return cb(null, (e && e.code) || 'spawn', '');
+  }
+  renewState.child = child;
+  renewState.live.add(child);
+  if (wantOut && child.stdout) {
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (d) => { if (out.length < 512 * 1024) out += d; });
+  }
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    killRenewChild(child);
+    const t2 = setTimeout(() => cb(null, 'timeout', ''), 5000);
+    if (t2.unref) t2.unref();
+  }, timeoutMs);
+  if (timer.unref) timer.unref();
+  const ended = () => {
+    clearTimeout(timer);
+    if (renewState.child === child) renewState.child = null;
+    renewState.live.delete(child);
+    dropCwd();
+    // A run asked for while this (killed) child was still ending starts now.
+    if (!renewState.live.size && renewState.want) {
+      const why = renewState.want;
+      renewState.want = null;
+      setImmediate(() => maybeRenewClaudeLogin(why));
+    }
+  };
+  child.on('error', (e) => { ended(); cb(null, timedOut ? 'timeout' : (e && e.code) || 'spawn', ''); });
+  child.on('close', (code) => { ended(); cb(timedOut ? null : code, timedOut ? 'timeout' : null, timedOut ? '' : out); });
+}
+function killRenewChild(child) {
+  if (!child || child.exitCode !== null || child.killed) return;
+  if (process.platform === 'win32' && child.pid) {
+    // The whole tree (cmd.exe → node, claude.exe → its helpers), ours only.
+    try {
+      require('child_process').execFile(system32Exe('taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'],
+        { windowsHide: true }, () => {});
+      return;
+    } catch (_) { /* fall back */ }
+  }
+  try { child.kill('SIGKILL'); } catch (_) {}
+}
+
+// The optional flags the installed CLI lists in its --help (memo per file).
+function claudeCliFlags(cli, cb) {
+  let key = cli.kind + '|' + cli.path;
+  try { const st = fs.statSync(cli.path); key += '|' + st.mtimeMs + ':' + st.size; } catch (_) {}
+  if (renewState.help && renewState.help.key === key) return cb(renewState.help.flags);
+  spawnClaudeCli(cli, ['--help'], RENEW_HELP_MS, true, (code, errKind, out) => {
+    const flags = new Set();
+    const good = code === 0 && typeof out === 'string' && out.trim().length > 0;
+    if (good) {
+      for (const f of RENEW_OPTIONAL_FLAGS) {
+        if (new RegExp('(^|[\\s,])' + f.replace(/-/g, '\\-') + '(?![\\w-])', 'm').test(out)) flags.add(f);
+      }
+      // Memoized only when the scan worked: a slow cold start or an error must
+      // not pin "no optional flags" on this CLI until it is updated.
+      renewState.help = { key, flags };
+    }
+    cb(flags);
+  });
+}
+
+// Wait until no meters check is in flight (a dashboard poll may have started
+// one the moment the credentials file changed). ≤ 75 s: a check holds the
+// flag for up to two 30 s Keychain lookups plus its 8 s request.
+function whenMetersIdle(cb) {
+  const until = Date.now() + 75000;
+  const tick = () => {
+    if (!metersInFlight || Date.now() > until) return cb();
+    const t = setTimeout(tick, 200);
+    if (t.unref) t.unref();
+  };
+  tick();
+}
+// One meters check after a step that may have renewed the login.
+// cb(status): 'ok' | 'expired' (still rejected) | anything else = no verdict
+// ('rate-limited', 'error', 'busy', …) — the regular cadence checks later.
+function renewCheck(stepStart, gen, cb) {
+  whenMetersIdle(() => {
+    if (gen !== renewState.gen) return;
+    if (metersInFlight) return cb('busy'); // never read a check that is still running as its answer
+    const now = Date.now();
+    const fresh = metersState.fetchedAt != null && metersState.fetchedAt >= stepStart;
+    // A dashboard poll already checked the renewed login since the step began.
+    if (fresh && !metersLoginLatch && metersState.status === 'ok') return cb('ok');
+    // ...or found it still rejected (the latch is on the file as it is now).
+    if (fresh && metersState.status === 'expired' && metersLoginLatched(now)) return cb('expired');
+    // A 429 backoff is honoured: no request inside it.
+    if (metersState.status === 'rate-limited' && (metersState.nextAttemptAt || 0) > now) return cb('rate-limited');
+    clearMetersLoginLatch();
+    credCache = { at: 0, cred: null, sig: null };
+    metersState.nextAttemptAt = 0;
+    refreshAccountMeters((st) => cb(st && st.status), 'renew');
+  });
+}
+
+function renewAbort(status) {
+  renewState.gen++;
+  const c = renewState.child;
+  renewState.child = null;
+  renewState.running = false;
+  if (c) killRenewChild(c);
+  if (status) renewSet(status, { error: null });
+}
+// A deliberate fresh start (the switch, Recheck now, meters on/off): every
+// login may be tried again. The daily caps stay.
+function renewReset() {
+  if (!renewState.tried.size) return;
+  renewState.tried.clear();
+  persistRenewState();
+}
+function renewMarkTried(fp) {
+  renewState.tried.delete(fp); // re-added last = newest
+  renewState.tried.add(fp);
+  while (renewState.tried.size > 32) renewState.tried.delete(renewState.tried.values().next().value);
+}
+
+// Called whenever a Claude meters check ends with a rejected login (and after
+// a start-up restored such a latch, and when the switch is turned on).
+function maybeRenewClaudeLogin(why) {
+  if (!metersCacheOwner || renewState.stopped || !metersEnabled() || !claudeRenewEnabled()) return false;
+  if (renewState.running || !metersLoginLatch) return false;
+  // A CLI that was stopped (switch off, a timeout) may still be ending: never
+  // two at once — this run starts when it is gone.
+  if (renewState.live.size) { renewState.want = why; return false; }
+  const now = Date.now();
+  if (metersState.status === 'rate-limited' && (metersState.nextAttemptAt || 0) > now) return false;
+  const fp = renewFingerprint();
+  if (renewState.tried.has(fp)) return false;
+  renewPrune(now);
+  if (renewState.runs.length >= RENEW_MAX_RUNS) {
+    if (renewState.status !== 'failed' || renewState.method !== null) {
+      renewSet('failed', { method: null, error: 'renewal limit reached (' + RENEW_MAX_RUNS + ' a day) — run `claude` in a terminal to sign in' });
+    }
+    return false;
+  }
+  const cli = resolveClaudeCli();
+  renewMarkTried(fp);
+  if (cli.error) {
+    persistRenewState();
+    renewSet('unavailable', { method: null, cli: null, error: cli.error });
+    console.log('[nightglass] Claude login renewal: ' + cli.error);
+    return false;
+  }
+  renewState.runs.push(now);
+  persistRenewState();
+  renewState.running = true;
+  const gen = ++renewState.gen;
+  renewSet('running', { method: 'auth-status', cli: cli.name, error: null });
+  console.log('[nightglass] Claude login renewal (' + why + '): asking Claude Code to renew its login (' + cli.name + ' auth status)');
+  const finish = (status, method, error) => {
+    if (gen !== renewState.gen) return;
+    renewState.running = false;
+    renewSet(status, { method, error: error || null });
+    console.log('[nightglass] Claude login renewal: ' + status + (error ? ' — ' + error : ''));
+    // A run that did NOT renew: the login as it is now (the run's own
+    // rejected checks latch on the maybe rewritten file) counts as tried too.
+    // A renewed login is never marked: when ITS token expires hours later
+    // (same file, no change) that is a new rejection and gets its own run
+    // (the successful check already cleared the list — renewOnLoginOk).
+    if (status === 'failed' || status === 'unavailable') renewMarkTried(renewFingerprint());
+    persistRenewState();
+  };
+  // No verdict (the check after renewing was rate-limited, failed or still
+  // running): not a failure and nothing marked tried — the credentials moved,
+  // and the meters' regular cadence checks them (a rejection then starts a
+  // new run for that login).
+  const undecided = (method, st) => {
+    if (gen !== renewState.gen) return;
+    console.log('[nightglass] Claude login renewal: the check after renewing ended ' + (st || 'without an answer') +
+      ' — the meters check again by themselves');
+    finish('idle', method, null);
+  };
+  const exitText = (code, errKind) => (errKind ? errKind === 'timeout' ? 'timed out' : 'could not start (' + errKind + ')'
+    : 'exited with code ' + code);
+  const stepB = () => {
+    if (gen !== renewState.gen) return;
+    renewPrune(Date.now());
+    if (renewState.requests.length >= RENEW_MAX_REQUESTS) {
+      return finish('failed', 'auth-status', 'Claude Code did not renew its login, and the daily limit of ' + RENEW_MAX_REQUESTS +
+        ' renewal requests is used up — run `claude` in a terminal to sign in');
+    }
+    claudeCliFlags(cli, (flags) => {
+      if (gen !== renewState.gen) return;
+      if (!metersEnabled() || !claudeRenewEnabled()) return finish('idle', null, null);
+      renewState.requests.push(Date.now());
+      persistRenewState();
+      renewSet('running', { method: 'request' });
+      const args = ['-p', RENEW_PROMPT, '--model', 'haiku', '--max-turns', '1', ...RENEW_OPTIONAL_FLAGS.filter((f) => flags.has(f))];
+      const before = claudeCredsSig();
+      const start = Date.now();
+      console.log('[nightglass] Claude login renewal: one short request through Claude Code (Haiku)');
+      spawnClaudeCli(cli, args, RENEW_REQUEST_MS, false, (code, errKind) => {
+        if (gen !== renewState.gen) return;
+        const after = claudeCredsSig();
+        const moved = after !== before;
+        const maybe = !before && !after && code === 0; // the Keychain: nothing to watch
+        const dead = 'Claude Code could not renew its login (the saved sign-in has probably expired for good) — run `claude` in a terminal and sign in';
+        if (!moved && !maybe) {
+          // A request that ended in an error is not proof of a dead login (an
+          // unknown option, a crash, no network): said as what it is.
+          return finish('failed', 'request', errKind || code !== 0
+            ? 'Claude Code\'s renewal request ' + exitText(code, errKind) + ' and its login did not change — run `claude` in a terminal to check the sign-in'
+            : dead);
+        }
+        renewCheck(start, gen, (st) => {
+          if (st === 'ok') return finish('renewed', 'request', null);
+          if (st === 'expired') return finish('failed', 'request', dead);
+          undecided('request', st);
+        });
+      });
+    });
+  };
+  const before = claudeCredsSig();
+  const start = Date.now();
+  spawnClaudeCli(cli, ['auth', 'status'], RENEW_STATUS_MS, false, (code, errKind) => {
+    if (gen !== renewState.gen) return;
+    if (errKind && errKind !== 'timeout') {
+      return finish('unavailable', 'auth-status', 'Claude Code CLI ' + exitText(code, errKind));
+    }
+    const after = claudeCredsSig();
+    const moved = after !== before;
+    const maybe = !before && !after && code === 0;
+    if (!moved && !maybe) return stepB();
+    renewCheck(start, gen, (st) => {
+      if (st === 'ok') return finish('renewed', 'auth-status', null);
+      if (st === 'expired') return stepB();
+      undecided('auth-status', st);
+    });
+  });
+  return true;
+}
+
+function claudeRenewForPayload() {
+  const enabled = claudeRenewEnabled();
+  const now = Date.now();
+  renewPrune(now);
+  return {
+    enabled,
+    supported: metersCacheOwner && !renewState.stopped,
+    status: !enabled ? 'off' : renewState.status,
+    at: renewState.at,
+    method: renewState.method,
+    cli: renewState.cli,
+    error: renewState.error,
+    runs24h: renewState.runs.length,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -11222,7 +11773,9 @@ function projectedLeftAtReset(b) {
 }
 
 function metersForPayload(background) {
-  if (!metersEnabled()) return { enabled: false };
+  // Additive (3.0.1): `renew` = the opt-in Claude login renewal (also while
+  // the meters are off, so the switch can be shown).
+  if (!metersEnabled()) return { enabled: false, renew: claudeRenewForPayload() };
   // A rejected login that has not changed: no request at all (an fs.stat
   // here notices a refreshed login and makes the check due at once).
   const latched = metersLoginLatched(Date.now());
@@ -11267,6 +11820,7 @@ function metersForPayload(background) {
     checks: meterChecksForPayload(now),
     observed: meterObservedForPayload(now),
     hints: meterHintsForPayload(),
+    renew: claudeRenewForPayload(),
     error: metersState.status === 'rate-limited'
       ? metersRateLimitMessage((metersState.nextAttemptAt || 0) - now)
       : metersState.status === 'expired' && metersLoginLatch
@@ -13683,6 +14237,8 @@ function startServer(port, host, opts) {
           // owner any more, so no payload built meanwhile brings it back.
           phoneOwner = false;
           anthropicApiOwner = false;
+          renewState.stopped = true; // no Claude login renewal starts while this copy exits
+          renewAbort(null);
           stopPhoneServer();
           try { server.close(() => process.exit(0)); } catch (_) {}
           setTimeout(() => process.exit(0), 1000);
@@ -13699,7 +14255,9 @@ function startServer(port, host, opts) {
         console.log('[nightglass] account meters ' + (on ? 'enabled' : 'disabled') + ' from the dashboard');
         clearMetersLoginLatch(); // off, or a deliberate fresh start
         clearCodexLoginLatches();
+        renewReset(); // every login may be tried again
         if (!on) {
+          renewAbort('idle'); // a running login renewal stops with the meters
           metersState.status = 'off';
           metersState.buckets = [];
           metersState.error = null;
@@ -13739,6 +14297,30 @@ function startServer(port, host, opts) {
         }, 'enable');
         return;
       }
+      if (route === '/api/meters/renew/enable' || route === '/api/meters/renew/disable') {
+        // Opt-in (3.0.1): let Nightglass ask Claude Code to renew its own
+        // login when the account meters find it rejected. Not a phone-edit
+        // route: it starts a program on this PC.
+        if (!allowMutation(req, res)) return;
+        const on = route.endsWith('enable');
+        if (!writeConfig({ claudeLoginRenew: on }) || claudeRenewEnabled() !== on) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'couldn’t save config.json' + (configWriteError ? ' (' + configWriteError + ')' : '') }));
+          return;
+        }
+        console.log('[nightglass] Claude login renewal ' + (on ? 'enabled' : 'disabled') + ' from the dashboard');
+        renewReset();
+        if (!on) renewAbort('idle');
+        else {
+          if (!renewState.running) renewSet('idle', { method: null, error: null });
+          // Already rejected right now: renew at once (an fs.stat first — a
+          // login refreshed meanwhile releases the latch instead).
+          if (metersEnabled() && metersLoginLatched(Date.now())) maybeRenewClaudeLogin('enable');
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, renew: claudeRenewForPayload() }));
+        return;
+      }
       if (route === '/api/meters/recheck') {
         if (!allowMutation(req, res)) return;
         // "Recheck now" from the connect card: force a fresh credential lookup +
@@ -13753,6 +14335,7 @@ function startServer(port, host, opts) {
         meters429Streak = 0;
         metersState.nextAttemptAt = 0;
         clearMetersLoginLatch(); // the user asked: one deliberate attempt
+        renewReset(); // and a login renewal may run again for it
         clearCodexLoginLatches();
         clearClaudeAccountBackoff();
         // Forced: the saved backoff (restored across a restart or live) is

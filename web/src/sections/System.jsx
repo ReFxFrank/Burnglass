@@ -492,6 +492,9 @@ function Integrations({ data, notify, thresholds, ovr }) {
   const [phoneReply, setPhoneReply] = useState(null);
 
   const meters = data.meters || {};
+  // Additive (3.0.1): the opt-in Claude login renewal; absent from an older
+  // server, supported:false on a copy that doesn't own the port.
+  const renew = meters.renew && meters.renew.supported !== false ? meters.renew : null;
   const discord = data.discord || {};
   const meshy = data.meshy;
   const aapi = data.anthropicApi; // absent from a server without the Anthropic API source
@@ -532,6 +535,7 @@ function Integrations({ data, notify, thresholds, ovr }) {
 
   const actual = {
     meters: !!meters.enabled,
+    'meters/renew': !!(renew && renew.enabled),
     discord: !!discord.enabled,
     meshy: !!(meshy && meshy.enabled),
     'anthropic-api': !!(aapi && aapi.enabled),
@@ -620,6 +624,19 @@ function Integrations({ data, notify, thresholds, ovr }) {
           : meters.status === 'rate-limited' ? <Stat tone="warn" title={meters.error || undefined}>Rate-limited</Stat>
             : meters.status === 'error' ? <Stat tone="crit" title={meters.error || undefined}>Error</Stat>
               : <Stat tone="idle">Connecting…</Stat>;
+  const renewStat = !renew ? null
+    : !on('meters/renew') ? <Stat>Off</Stat>
+    : !on('meters') ? <Stat tone="warn">Needs account meters</Stat>
+    : renew.status === 'running' ? <Stat tone="idle">Renewing…</Stat>
+    : renew.status === 'renewed' ? <Stat tone="good">{'Renewed' + (renew.at ? ' · ' + ago(renew.at) : '')}</Stat>
+    : renew.status === 'failed' ? <Stat tone="crit" title={renew.error || undefined}>Couldn’t renew</Stat>
+    : renew.status === 'unavailable' ? <Stat tone="warn" title={renew.error || undefined}>{/not found/i.test(renew.error || '') ? 'Claude Code CLI not found' : 'Unavailable'}</Stat>
+    : <Stat tone="good">On</Stat>;
+  const renewExtra = !renew || !on('meters/renew') ? null
+    : renew.status === 'running' ? <span className="hint">Asking Claude Code to renew its login{renew.method === 'request' ? ' with one short request' : ''}…</span>
+    : renew.status === 'renewed' && renew.at ? <span className="hint">Last renewed {ago(renew.at)}{renew.method === 'request' ? ' with one short request' : ' by Claude Code’s login check'}.</span>
+    : (renew.status === 'failed' || renew.status === 'unavailable') && renew.error ? <span className="hint sys-renew-err"><b>{renew.error}</b>{/[.!?)]$/.test(renew.error) ? '' : '.'}</span>
+    : null;
   const discordStat = !on('discord') ? <Stat>Off</Stat>
     : discord.status === 'ok' ? <Stat tone="good">Connected</Stat>
       : discord.status === 'discord-not-found' ? <Stat tone="warn">Waiting for Discord</Stat>
@@ -765,6 +782,28 @@ function Integrations({ data, notify, thresholds, ovr }) {
           Official 5-hour and weekly limits from api.anthropic.com, plus Codex plan limits and account tokens from
           chatgpt.com. Uses the logins those tools already saved, read-only.
         </ToggleRow>
+
+        {renew ? (
+          <ToggleRow
+            title="Keep the Claude login fresh"
+            on={on('meters/renew')}
+            status={renewStat}
+            busy={busy === 'meters/renew'}
+            note={noteFor('meters/renew')}
+            extra={renewExtra}
+            onToggle={(next) => toggle('meters/renew', next, (n, r) => {
+              if (!n) return 'Off. The meters wait for a Claude Code session to renew the login again.';
+              const st = r.renew ? r.renew.status : null;
+              if (st === 'running') return 'On. The saved login is expired: asking Claude Code to renew it now…';
+              if (st === 'unavailable') return { text: (r.renew && r.renew.error) || 'Claude Code CLI not found.', tone: 'warn' };
+              return 'On. Next time the saved login expires, Claude Code is asked to renew it.';
+            }, 'Toggle failed: ')}
+          >
+            When the account meters find the saved Claude Code login expired, {BRAND} runs Claude Code’s own CLI so it
+            renews its login: <code>claude auth status</code>, and only if that isn’t enough one short Haiku request
+            (it counts toward your plan like any message). {BRAND} never touches the login itself.
+          </ToggleRow>
+        ) : null}
 
         <ToggleRow
           title="Discord presence"

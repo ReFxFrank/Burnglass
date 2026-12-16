@@ -84,10 +84,62 @@ doesn't count against these limits. Anthropic exposes that account-wide meter to
   it waits instead: 5 minutes, then twice as long each time, up to an hour (a changed
   credentials file still checks at once). The two Codex calls each do the same with
   `~/.codex/auth.json`, separately: one being rejected doesn't stop the other.
+  With **Keep the Claude login fresh** on (below), Nightglass asks Claude Code to renew
+  the login once instead of waiting for you.
 - **Limits of the feature:** it's an aggregate gauge, not per-chat line items; no
   per-conversation breakdown exists anywhere. The endpoint is internal to Anthropic and
   could change; the card degrades gracefully if it does. If you switch Claude logins
   between runs, the old account's numbers show until the next good reading.
+
+### Keep the Claude login fresh (opt-in)
+
+Claude Code renews its saved login by itself, but only when one of its own sessions talks
+to Claude. If you mostly use the Claude desktop app's Code tab, which keeps its own login,
+`~/.claude/.credentials.json` can stay expired for days and the meters stop. Turn on
+**System → Integrations → Keep the Claude login fresh** (config `claudeLoginRenew: true`)
+and, when a check finds the saved login rejected, Nightglass asks **Claude Code** to renew
+it:
+
+1. It runs `claude auth status` (no message to a model). If that rewrote the credentials
+   file, it checks the meters once.
+2. Only if that didn't help: one short request, `claude -p "Reply with the single word OK."
+   --model haiku --max-turns 1`, plus `--strict-mcp-config`, `--no-session-persistence`,
+   `--disable-slash-commands` and `--safe-mode` when your Claude Code lists them in
+   `claude --help` (no MCP servers, no saved session, no hooks or plugins — each only when
+   listed; on a Claude Code without `--no-session-persistence` the request is saved as a
+   tiny session that shows up in your usage under the `claude-renew` project). It counts
+   toward your plan like any tiny message. Then one more meters check.
+3. Still rejected: the card says so and asks you to run `claude` and sign in. The saved
+   sign-in itself has most likely expired, and nothing but a new sign-in helps. (When
+   the request itself exits with an error, the message says that instead.)
+
+If the check after renewing can't answer (the usage check is rate-limited, or fails for
+another reason), the run ends without a verdict: nothing is sent inside a rate-limit
+backoff, and the meters' regular checks pick up the renewed login afterwards.
+
+Nightglass never refreshes or writes the login itself: a refresh token is replaced each time
+it is used, so a refresh behind Claude Code's back would sign its own sessions out. It
+only starts Claude Code's CLI and reads nothing `auth status` or the request prints (just
+the exit code; `claude --help` is scanned in memory for flag names), and it watches the
+credentials file's change time and size, never its content. The CLI runs in its own
+folder, `~/.burnglass/claude-renew`, so no project's `CLAUDE.md` or settings apply,
+without the variables that mark a nested Claude Code session, and without
+`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`,
+`ANTHROPIC_BASE_URL`, the Bedrock / Vertex / Foundry switches and model overrides, so it
+uses your saved claude.ai login rather than an API key or a proxy (an `apiKeyHelper` or
+`env` block in your Claude Code `settings.json` still applies).
+
+Limits: once per rejected login (a changed credentials file, a successful check, **Recheck
+now**, or turning the switch or the meters off and on allows another try — so a renewed
+login that expires again hours later is renewed again), never while the check is
+rate-limited, at most 6 runs a day and 4 of them reaching step 2. A rejected login
+found when Nightglass starts counts too. The tried logins and the day's runs survive a
+restart (`~/.burnglass/claude-renew.json`). A failure shown in System clears once the
+meters work again. Which CLI runs: `claudeCliPath` when set, else
+`claude.exe` (preferred) or npm's `claude.cmd` on Windows, `claude` elsewhere, from your
+`PATH`, `~/.local/bin` or `%APPDATA%\npm`. Not found: the switch shows *Claude Code CLI not
+found*. With the macOS Keychain there is no file to watch, so a clean exit of the CLI is
+followed by one check.
 
 ### Rate-limited (HTTP 429)?
 

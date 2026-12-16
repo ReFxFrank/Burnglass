@@ -166,7 +166,24 @@ export function MeterCell({ b, provider, thresholds, staleText }) {
 // ---- Claude login states ------------------------------------------------------------
 // no-login / expired-without-bars: the app only ever READS the token, so the
 // fix is always "sign in to Claude Code", then Recheck (POST /api/meters/recheck).
-export function ConnectClaude({ expired, checking, onRecheck, err }) {
+// The opt-in login renewal (payload meters.renew, 3.0.1) under an expired
+// login: what it is doing, or — on the PC, while it is off — where to turn
+// it on. Nothing on a view-only device beyond the status.
+export function RenewLine({ renew, ro }) {
+  if (!renew || renew.supported === false) return null;
+  if (!renew.enabled) {
+    return ro ? null : (
+      <p className="hint ls-renew">Turn on <b>Keep the Claude login fresh</b> in System → Integrations and {BRAND} asks Claude Code to renew it for you.</p>
+    );
+  }
+  if (renew.status === 'running') return <p className="hint ls-renew">Asking Claude Code to renew its login…</p>;
+  if ((renew.status === 'failed' || renew.status === 'unavailable') && renew.error) {
+    return <p className="hint ls-renew" role="status">Keep the Claude login fresh: {renew.error}{/[.!?)]$/.test(renew.error) ? '' : '.'}</p>;
+  }
+  return null;
+}
+
+export function ConnectClaude({ expired, checking, onRecheck, err, renew, ro }) {
   return (
     <div className="lim-state">
       <FamilyMark family="claude" size={16} title="" />
@@ -178,6 +195,7 @@ export function ConnectClaude({ expired, checking, onRecheck, err }) {
             : <>No Claude Code login found. Sign in to Claude Code — desktop, IDE or <code>claude</code> in a terminal. </>}
           {BRAND} only reads the saved login; it never writes credentials.
         </p>
+        {expired ? <RenewLine renew={renew} ro={ro || !onRecheck} /> : null}
         {onRecheck ? (
           <div className="ls-act">
             <Btn size="sm" icon="refresh" onClick={onRecheck} disabled={checking} aria-busy={checking || undefined}>
@@ -318,7 +336,7 @@ const CODEX_REACHED = {
 // asked for, what triggered it), .observed (Claude Code status-line readings in
 // use) and .hints (a non-Nightglass status line / an OpenUsage tray, after a 429).
 const CHECK_WORD = { ok: 'OK', limited: 'rate-limited', login: 'login rejected', error: 'failed' };
-const TRIGGER_WORD = { dashboard: 'dashboard open', background: 'background', recheck: 'Recheck', enable: 'turned on' };
+const TRIGGER_WORD = { dashboard: 'dashboard open', background: 'background', recheck: 'Recheck', enable: 'turned on', renew: 'login renewal' };
 const mins = (ms) => Math.round(ms / 60000);
 // The status-line windows to name: the FRESH ones (observed.freshKeys, additive;
 // observed.keys from an older server) — an account with no 5-hour limit (a
@@ -446,7 +464,7 @@ export function AccountLimits({ id, meters, accountLabel, codexMeters, codexUsag
     } else if (st === 'no-login') {
       claudeState = <ConnectClaude checking={checking} onRecheck={ro ? null : recheck} err={err} />;
     } else if (st === 'expired' && !hasBars) {
-      claudeState = <ConnectClaude expired checking={checking} onRecheck={ro ? null : recheck} err={err} />;
+      claudeState = <ConnectClaude expired checking={checking} onRecheck={ro ? null : recheck} err={err} renew={anth.renew} ro={ro} />;
     } else if (st === 'expired' || st === 'error' || st === 'rate-limited') {
       // A throttled or failed refresh is not data loss: keep the last good
       // numbers on screen with an honest note about their age.
@@ -463,6 +481,7 @@ export function AccountLimits({ id, meters, accountLabel, codexMeters, codexUsag
             <span className="ln-t">{text}{age}</span>
             {st === 'rate-limited' ? <MeterChecks meters={anth} statuslineCmd={statuslineCmd} hasStatusline={hasStatusline} viewOnly={ro} /> : null}
             {/* Same guard as ConnectClaude: no recheck from a view-only device. */}
+            {st === 'expired' ? <RenewLine renew={anth.renew} ro={ro} /> : null}
             {st === 'expired' && !ro ? (
               <Btn size="sm" variant="ghost" icon="refresh" onClick={recheck} disabled={checking}>{checking ? 'Checking…' : 'Recheck'}</Btn>
             ) : null}

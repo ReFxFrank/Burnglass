@@ -20,7 +20,7 @@ for v in $(compgen -e | grep -E '^(NIGHTGLASS|BURNGLASS)_'); do
   case "$v" in *_REQUIRE_DOTNET) ;; *) unset "$v" ;; esac
 done
 FAILED=0
-for t in meters meters-observe multi-account refresh-claude-limits-ultra pricing refresh-anthropic refresh-openai refresh-deepseek-glm-kimi currency codex-usage refresh-codex-logs discord discord-presence effort-echo history statusline analytics model-families meters-polling alerts heatmap reach agents antigravity refresh-google budget comparison export projection tray meters-recheck meters-cache plan-value cache-savings speed-spend summary-cli startup meshy anthropic-api custom-sources reprice transcript-format phone-access agent-state migration web-notices packaging strip-heal; do
+for t in meters meters-observe meters-renew multi-account refresh-claude-limits-ultra pricing refresh-anthropic refresh-openai refresh-deepseek-glm-kimi currency codex-usage refresh-codex-logs discord discord-presence effort-echo history statusline analytics model-families meters-polling alerts heatmap reach agents antigravity refresh-google budget comparison export projection tray meters-recheck meters-cache plan-value cache-savings speed-spend summary-cli startup meshy anthropic-api custom-sources reprice transcript-format phone-access agent-state migration web-notices packaging strip-heal; do
   echo "=== $t ==="
   if ! bash "$DIR/$t.test.sh"; then
     FAILED=1

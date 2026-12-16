@@ -34,7 +34,10 @@ opted in and amounts in US dollars, it makes no network calls at all.
   custom-source files.
 
 Nightglass never writes, moves or deletes anything in those places. The status-line and
-effort-hook setup commands only **print** a snippet for you to paste.
+effort-hook setup commands only **print** a snippet for you to paste. With **Keep the
+Claude login fresh** on (opt-in), Nightglass *runs Claude Code’s own CLI* when the saved
+login is rejected, and Claude Code then renews its own login, writing its own files as it
+always does (see [Login tokens](#login-tokens-account-meters)).
 
 ## What it writes
 
@@ -107,6 +110,23 @@ analytics, no telemetry and no phone-home.
 - A token is never logged, never shown, never written, never included in a payload or an
   export, and sent **only** to its own provider's endpoint.
 - Nightglass never mints or refreshes a token; it uses the login those tools already saved.
+- **Keep the Claude login fresh** (opt-in, off by default) doesn’t change that: when a
+  check finds the saved Claude login rejected, Nightglass starts Claude Code’s own CLI
+  (`claude auth status`, then if needed one short `claude -p` request on Haiku) and lets
+  Claude Code renew its login. The CLI’s requests are Claude Code’s, not a new network
+  call of Nightglass’s. What `claude auth status` and the request print is never read,
+  kept or logged (only the exit code); the one output read is `claude --help`, scanned in
+  memory for flag names. Nightglass only checks whether the credentials file’s change
+  time and size moved. It runs in the folder `~/.burnglass/claude-renew` (a private,
+  freshly made temp folder instead when the data folder is the old `~/.pulse`), without
+  the variables that mark a nested Claude Code session and without the ones that would
+  make it use something other than your saved claude.ai login (`ANTHROPIC_API_KEY`,
+  `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_BASE_URL`, the
+  Bedrock / Vertex / Foundry switches, model overrides) — so it never bills an API key
+  or calls a proxy. An `apiKeyHelper` or `env` block in your own Claude Code
+  `settings.json` still applies to it, as to any Claude Code session. At most once per
+  rejected login and 6 times a day; both survive a restart
+  (`~/.burnglass/claude-renew.json` keeps only file fingerprints and times).
 - The saved meter reading (`~/.burnglass/meters-cache.json`) holds percentages and reset
   times only, never a token (after a rejected login also the credentials file's change
   time and size, never its content). Turning meters off deletes it.

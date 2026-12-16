@@ -153,6 +153,7 @@
 .sec-live .lim-state .hint { margin: 4px 0 0; overflow-wrap: anywhere; }
 .sec-live .lim-state .ls-act { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .sec-live .lim-state .ls-err { color: var(--crit); margin: 0; }
+.sec-live .lim-state .hint.ls-renew { margin-top: 8px; color: var(--text-2); }
 .sec-live .lim-state.line { align-items: center; }
 .sec-live .lim-state.line > .fam-wrap, .sec-live .lim-state.line > .ic { margin-top: 0; }
 .sec-live .lim-state.line .ls-body { margin: 0; }
@@ -167,6 +168,7 @@
 }
 .sec-live .lim-note > .ic { color: var(--warn); flex: none; margin-top: 1px; }
 .sec-live .lim-note .ln-t { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.sec-live .lim-note .ls-renew { flex: 1 1 100%; min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .sec-live .lim-note.warn .ln-t { color: var(--text-2); }
 .sec-live .lim-why { display: contents; }
 .sec-live .lw-body { flex: 1 0 100%; order: 10; display: flex; flex-direction: column; gap: 8px; padding: 4px 0 2px; color: var(--text-2); overflow-wrap: anywhere; }
