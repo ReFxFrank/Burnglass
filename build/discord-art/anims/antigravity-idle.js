@@ -9,16 +9,14 @@
   const SR = 72, SXs = TX, SYs = BASE + NG.TREE_TOP * TS - SR * 0.48; // the star sits on the tip
 
   NG.register({
-    name: 'antigravity-idle', seconds: 4, fps: 25,
+    name: 'antigravity-idle', seconds: 4, fps: 10, // a calm idle: 10 fps (see README "Frame rate")
     draw(ctx, t, info) {
-      NG.background(ctx, { gx: TX, gy: 260, gr: 240, ga: 0.13 });
       NG.snowBack(ctx, t, info, { seed: 83, density: 0.9 });
 
       NG.tree(ctx, t, { x: TX, ground: BASE, s: TS, star: false, dim: 1 });
 
       // --- the star, asleep on the tip ---
       const breath = pulse(t, 1, 0.75);
-      glow(ctx, SXs, SYs, 120, NG.TOPPER.glowRGB, 0.08 + 0.07 * breath);
       glow(ctx, SXs, SYs, 52, C.goldRGB, 0.05 + 0.05 * breath);
       NG.topper(ctx, { x: SXs, y: SYs, R: SR, rot: -0.12, dim: 0.64, rim: 0.65, eyes: 'closed', hat: { bend: 2.3 }, hatTilt: -0.1 });
 

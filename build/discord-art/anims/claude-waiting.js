@@ -58,10 +58,9 @@
   }
 
   NG.register({
-    name: 'claude-waiting', seconds: 2.4, fps: 25,
+    name: 'claude-waiting', seconds: 2.4, fps: 12.5, // 12.5 fps: see README "Frame rate"
     gif: { colors: 128 }, // the bell swings the whole loop: 469 -> ~424 KiB (under 450,000 bytes)
     draw(ctx, t, info) {
-      NG.background(ctx, { gx: 256, gy: 210, gr: 250, ga: 0.17 });
       NG.snowBack(ctx, t, info, { seed: 37, density: 0.85 });
 
       // pendulum: one swing per loop; it rings at each end (sin extremes, t = .25 and .75)
@@ -71,7 +70,6 @@
 
       // ring waves (the shared NG.ringWaves): two arcs per side leave the bell at each ring
       NG.ringWaves(ctx, t, PX, PY + 88, { starts: ends.map((e) => e - 0.02), r0: 76, r1: 140, spread: 0.55, w: 6.5, life: 0.26, gap: 0.08 });
-      glow(ctx, PX, PY + 90, 110, C.goldRGB, 0.12);
       hanger(ctx);
       bell(ctx, ang, clap);
       holly(ctx);
@@ -79,7 +77,7 @@
       // Clawd: looking up, eyes following the bell, claws up on every ring
       const bob = Math.max(bump(t, 0.28, 0.09), bump(t, 0.78, 0.09)); // both claws lift on each ring, hold between
       const sway = -Math.sin(TAU * t - 0.3); // eyes follow the bell mouth
-      const blink = bump(t, 0.52, 0.03);
+      const blink = bump(t, 0.52, 0.05);
       NG.clawd(ctx, {
         x: 256, y: 364, s: 0.86, // the body holds (a hop re-encoded all of Clawd): arms, hat and eyes react
         armL: 0.25 + 0.42 * bob, armR: 0.25 + 0.42 * bob,

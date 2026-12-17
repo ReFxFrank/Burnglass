@@ -22,8 +22,10 @@
   const BASE = 146;                            // the bottom of the foot (the squash pivot)
 
   const K = {
-    bezel: C.graphiteLight, bezelShade: '#25252f', bezelHi: '#3d3d4e',
-    stand: '#26262f', standShade: '#1c1c24',
+    // lifted a step from the v3.0.3 graphite (#2e2e3b / #25252f / #26262f): with no ground behind
+    // it the monitor must separate from Discord's dark theme (#1e1f22 .. #313338) on its own
+    bezel: '#383849', bezelShade: '#2c2c39', bezelHi: '#4a4a5e',
+    stand: '#33333f', standShade: '#272731',
     scrHi: '#123a31', scr: '#0d2722', scrEdge: '#081613',
     face: C.mint, faceRGB: C.mintRGB, faceHi: '#c9fbe6',
     warmRGB: '255,233,190',
@@ -55,11 +57,11 @@
       x: 256, y: 300, s: 1, sx: 1, sy: 1, rot: 0,
       screen: null,          // (ctx, S) => paint the glass contents
       dim: 0,                // 0..1 screen dimming (sleep)
-      glowA: 0.16,           // mint light the screen throws around the monitor
+      glowA: 0,              // mint light the screen throws around the monitor (off: the art is transparent)
       led: 1,                // power LED brightness 0..1
       lights: () => 0.7,     // garland bulb brightness (i) => 0..1
       hat: { bend: 1.95, side: -1, w: 150 }, hatScale: 0.58, hatTilt: -0.34, hatAt: [-MW / 2 + 40, -MH / 2 + 1],
-      shadow: true, shadowA: 0.45,
+      shadow: false, shadowA: 0.45, // no floor shadow on transparent art
     }, o);
     ctx.save();
     ctx.translate(p.x, p.y); ctx.scale(p.s, p.s);
@@ -71,7 +73,7 @@
     rrect(ctx, -24, MH / 2 - 8, 48, BASE - MH / 2 - 6, 8);
     cel(ctx, K.stand, (g) => { g.fillStyle = K.standShade; g.fillRect(8, 0, 40, 200); });
     rrect(ctx, -86, BASE - 18, 172, 18, 9);
-    cel(ctx, K.stand, (g) => { g.fillStyle = K.standShade; g.fillRect(-100, BASE - 7, 200, 10); g.fillStyle = '#34343f'; rrect(g, -70, BASE - 15, 48, 3.5, 1.75); g.fill(); });
+    cel(ctx, K.stand, (g) => { g.fillStyle = K.standShade; g.fillRect(-100, BASE - 7, 200, 10); g.fillStyle = '#44444f'; rrect(g, -70, BASE - 15, 48, 3.5, 1.75); g.fill(); });
 
     // body (bezel): flat graphite, an L shade (right + bottom), one highlight dash, a violet rim
     rrect(ctx, -MW / 2, -MH / 2, MW, MH, MR);
@@ -80,7 +82,7 @@
       g.fillStyle = K.bezelHi; rrect(g, -MW / 2 + 40, -MH / 2 + 6, 58, 5, 2.5); g.fill();
     });
     rrect(ctx, -MW / 2, -MH / 2, MW, MH, MR);
-    ctx.strokeStyle = rgba(C.violetRGB, 0.28); ctx.lineWidth = 2; ctx.stroke();
+    ctx.strokeStyle = rgba(C.violetRGB, 0.42); ctx.lineWidth = 2.4; ctx.stroke();
 
     // the glass
     const S = SCREEN;

@@ -6,14 +6,13 @@
   const X = NG.codex, G = 452, MS = 1.12, MX = 240, MY = G - X.BASE * MS;
 
   NG.register({
-    name: 'codex-idle', seconds: 3.2, fps: 25,
+    name: 'codex-idle', seconds: 3.2, fps: 25, snowEvery: 2, webp: { quality: 67 }, // snow steps at 12.5 fps: see README "Frame rate"; q 67 keeps it under 450 KB
     draw(ctx, t, info) {
-      NG.background(ctx, { gx: 250, gy: 300, gr: 250, ga: 0.13 });
       NG.snowBack(ctx, t, info, { seed: 83, density: 1 });
 
       const br = pulse(t, 1, 0.75);           // one slow breath per loop
       X.monitor(ctx, {
-        x: MX, y: MY, s: MS, dim: 0.62, glowA: 0.10, led: 0.25 + 0.75 * br,
+        x: MX, y: MY, s: MS, dim: 0.62, led: 0.25 + 0.75 * br,
         hat: { bend: 2.35, side: -1, w: 150 }, hatTilt: -0.36,
         lights: (i) => 0.25 + 0.6 * pulse(t, 1, i * 0.37),
         screen: (g, S) => X.face(g, S, { sleep: true, look: [0, 2 + 2 * br], prompt: true, cursor: 0.45, a: 0.55 + 0.1 * br, glowA: 0.10 + 0.05 * br }),

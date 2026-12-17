@@ -4,7 +4,7 @@
  * (red/gold, then pine/red), 3.2 s. Big shapes hold still between beats (cheaper GIF frames,
  * crisper motion). */
 (function () {
-  const { C, TAU, clamp, lerp, frac, ease, seg, wave, rrect, circle, lin, rad, glow, sparkle, shadow, rgba, ribbonPath } = NG;
+  const { C, TAU, clamp, lerp, frac, ease, seg, wave, rrect, circle, lin, rad, glow, sparkle, rgba, ribbonPath } = NG;
 
   const PRESENTS = [
     { box: C.red, boxShade: C.redDeep, lid: '#ea5a5f', lidHi: '#f07a7e', ribbon: C.gold, ribbonShade: C.goldDeep, ribbonRGB: C.goldRGB },
@@ -15,7 +15,6 @@
   const CS = 0.88; // Clawd's scale
 
   function box(ctx, x, P, vBand, hBand) {
-    shadow(ctx, x, GROUND + 2, 104, 11, 0.5);
     // body
     rrect(ctx, x - BOX_W / 2, GROUND - BODY_H, BOX_W, BODY_H, 10);
     ctx.fillStyle = P.box; ctx.fill();
@@ -70,9 +69,8 @@
   }
 
   NG.register({
-    name: 'claude-working', seconds: 3.2, fps: 25,
+    name: 'claude-working', seconds: 3.2, fps: 25, snowEvery: 2, // snow steps at 12.5 fps: see README "Frame rate"
     draw(ctx, t, info) {
-      NG.background(ctx, { gx: 256, gy: 300, gr: 240, ga: 0.16 });
       NG.snowBack(ctx, t, info, { seed: 11, density: 0.9 });
 
       const k = Math.floor(t * 2) % 2, q = frac(t * 2), P = PRESENTS[k];

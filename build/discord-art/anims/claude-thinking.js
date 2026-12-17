@@ -18,7 +18,6 @@
 
   function laptop(ctx, glowA) {
     const cx = 256, deckY = 448, lidTop = LID_TOP, lidW = 272;
-    NG.shadow(ctx, cx, deckY + 10, 170, 10, 0.55);
     // deck (keyboard base), seen edge-on
     rrect(ctx, cx - 166, deckY - 4, 332, 14, 7);
     ctx.fillStyle = lin(ctx, 0, deckY - 4, 0, deckY + 10, [[0, '#3a3a49'], [1, C.graphite]]); ctx.fill();
@@ -45,16 +44,15 @@
   }
 
   NG.register({
-    name: 'claude-thinking', seconds: 3.2, fps: 25,
+    name: 'claude-thinking', seconds: 3.2, fps: 12.5, // 12.5 fps: see README "Frame rate"
     draw(ctx, t, info) {
-      NG.background(ctx, { gx: 280, gy: 250, gr: 250, ga: 0.17 });
       NG.snowBack(ctx, t, info, { seed: 23, density: 0.85 });
 
-      // typing: 16 taps per loop, alternating claws, with a soft rhythm (two bursts)
+      // typing: 8 taps per loop, alternating claws, with a soft rhythm (two bursts)
       const rhythm = 0.55 + 0.45 * pulse(t, 2, 0.25);
-      const tapL = pulse(t, 16) * rhythm, tapR = pulse(t, 16, 0.5) * rhythm;
+      const tapL = pulse(t, 8) * rhythm, tapR = pulse(t, 8, 0.5) * rhythm; // 8 taps per loop: 5 frames each at 12.5 fps
       const keyGlow = 0.85 + 0.15 * Math.max(tapL, tapR);
-      const blink = bump(t, 0.68, 0.035);
+      const blink = bump(t, 0.68, 0.05);
       // arms reach DOWN behind the lid onto the keyboard; each tap dips a claw behind the edge
       NG.clawd(ctx, {
         x: 256, y: 296, s: 0.86, legs: false,
@@ -67,7 +65,7 @@
       // the idea star: gentle turn + bob + glow breathing
       const sx = 348, sy = 114 + 5 * wave(t, 1, 0.25), rot = TAU / 5 * t;
       const g = 1;
-      glow(ctx, sx, sy, 92, C.goldRGB, 0.30 * g);
+      glow(ctx, sx, sy, 58, C.goldRGB, 0.22 * g); // a warm halo of its own (no wide ambient haze: the art is transparent)
       glow(ctx, sx, sy, 40, C.goldRGB, 0.35 * g);
       ctx.save(); ctx.translate(sx, sy); ctx.rotate(rot);
       NG.facetStar(ctx, 0, 0, 40, 0);

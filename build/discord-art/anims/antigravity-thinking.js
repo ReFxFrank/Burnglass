@@ -28,15 +28,13 @@
   }
 
   NG.register({
-    name: 'antigravity-thinking', seconds: 3.2, fps: 25,
+    name: 'antigravity-thinking', seconds: 3.2, fps: 12.5, webp: { quality: 66 }, // 12.5 fps: see README "Frame rate"
     draw(ctx, t, info) {
-      NG.background(ctx, { gx: SX, gy: SY, gr: 250, ga: 0.17 });
       NG.snowBack(ctx, t, info, { seed: 29, density: 0.8 });
 
       const breath = pulse(t, 1, 0.75); // 0..1, peaks mid-loop
-      glow(ctx, SX, SY, 200, NG.TOPPER.glowRGB, 0.15 + 0.08 * breath);
-      glow(ctx, SX, SY, 92, C.goldRGB, 0.06 + 0.08 * breath);
-      NG.shadow(ctx, SX, 456, 96, 9, 0.34);
+      // its own light, close behind it (transparent art: no wide ambient haze)
+      glow(ctx, SX, SY, 84, C.goldRGB, 0.05 + 0.09 * breath);
 
       const pos = BAUBLES.map((b) => ({ b, p: orbitPos(t, b.ph) }));
       orbitArc(ctx, false);
@@ -46,7 +44,7 @@
       const bob = 0;
       NG.topper(ctx, {
         x: SX, y: SY + bob, R, yaw: 0.14,
-        look: [7 * wave(t, 1, 0.05), -5], blink: bump(t, 0.42, 0.03), hat: { bend: 1.95 },
+        look: [7 * wave(t, 1, 0.05), -5], blink: bump(t, 0.42, 0.05), hat: { bend: 1.95 },
       });
       glow(ctx, SX, SY, R * 0.55, NG.TOPPER.iceRGB, 0.14);
       // a soft glint near the top tip as the glow peaks

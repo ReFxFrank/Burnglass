@@ -54,9 +54,8 @@
   }
 
   NG.register({
-    name: 'codex-working', seconds: 3.2, fps: 25,
+    name: 'codex-working', seconds: 3.2, fps: 25, snowEvery: 2, // snow steps at 12.5 fps: see README "Frame rate"
     draw(ctx, t, info) {
-      NG.background(ctx, { gx: 256, gy: 280, gr: 250, ga: 0.16 });
       NG.snowBack(ctx, t, info, { seed: 41, density: 0.85 });
 
       X.monitor(ctx, {

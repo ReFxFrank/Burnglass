@@ -24,10 +24,9 @@
   }).flat();
 
   NG.register({
-    name: 'antigravity-working', seconds: 3.2, fps: 25,
+    name: 'antigravity-working', seconds: 3.2, fps: 12.5, // 12.5 fps: see README "Frame rate"
     gif: { colors: 128 }, // a turning faceted star: 465 -> ~433 KiB (under 450,000 bytes)
     draw(ctx, t, info) {
-      NG.background(ctx, { gx: SX, gy: SY, gr: 250, ga: 0.18 });
       NG.snowBack(ctx, t, info, { seed: 41, density: 0.85 });
 
       let yaw = 0, lift = 0;
@@ -35,10 +34,7 @@
       const y = SY - 12 * lift;
 
       // steady glow behind the star (static: costs nothing per frame)
-      glow(ctx, SX, SY, 190, NG.TOPPER.glowRGB, 0.20);
-      glow(ctx, SX, SY, 90, C.goldRGB, 0.12);
       glow(ctx, SX, SY, R * 0.7, NG.TOPPER.iceRGB, 0.16); // inner light, seen around the facets
-      NG.shadow(ctx, SX, FLOOR, 96 - 14 * lift, 9, 0.38 - 0.1 * lift);
 
       NG.topper(ctx, { x: SX, y, R, yaw, look: [0, -2], hat: { bend: 1.95 } });
 

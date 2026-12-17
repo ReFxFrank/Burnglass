@@ -37,9 +37,8 @@
   }
 
   NG.register({
-    name: 'codex-waiting', seconds: 2.4, fps: 25,
+    name: 'codex-waiting', seconds: 2.4, fps: 25, snowEvery: 2, // snow steps at 12.5 fps: see README "Frame rate"
     draw(ctx, t, info) {
-      NG.background(ctx, { gx: 256, gy: 280, gr: 250, ga: 0.16 });
       NG.snowBack(ctx, t, info, { seed: 61, density: 0.85 });
 
       let ang = 0, clap = 0, ring = 0;

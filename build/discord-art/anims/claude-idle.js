@@ -7,9 +7,8 @@
   const CX = 202, CS = 0.81;               // Clawd: centre, scale
 
   NG.register({
-    name: 'claude-idle', seconds: 3.2, fps: 25,
+    name: 'claude-idle', seconds: 3.2, fps: 10, // a calm idle: 10 fps (see README "Frame rate")
     draw(ctx, t, info) {
-      NG.background(ctx, { gx: 262, gy: 320, gr: 250, ga: 0.14 });
       NG.snowBack(ctx, t, info, { seed: 53, density: 1 });
 
       // --- the shared tree (behind Clawd; the lights are the only moving part) ---

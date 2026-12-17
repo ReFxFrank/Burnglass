@@ -1,8 +1,22 @@
 /* Nightglass Discord art — the shared style kit (build-time only).
  *
  * Every animation in ../anims/ draws onto a 512 x 512 canvas through these helpers, so the
- * whole set shares ONE look: the graphite ground, the violet ambient glow, the snow, the
- * vector Clawd and his Santa hat, the lights and sparkles.
+ * whole set shares ONE look: the snow, the vector Clawd and his Santa hat, the lights and
+ * sparkles.
+ *
+ * TRANSPARENT (v3.0.4). The art has NO backdrop: no ground, no ambient glow, no vignette, no
+ * floor glow or floor shadow. Discord shows it on its dark or light theme or on a user's
+ * coloured profile theme, so everything must read on all of them. Three things make that
+ * work, all applied by drawAt():
+ *  - LAYERS: NG.snowBack() / NG.snowFront() draw into their own layers (behind / in front of
+ *    the subject), so the snow keeps its own light-theme treatment (a soft cool-grey rim).
+ *  - RIM: after an animation draws its subject, NG.rim() adds a soft 2-3 px outline around
+ *    every solid shape (alpha >= half), in a DARKER tone of that shape's own colour (a
+ *    LIGHTER tone for a very dark one). It reads as a cel outline on white and on a coloured
+ *    theme and nearly vanishes on Discord dark. Per animation: register({ rim: { ... } }) or
+ *    rim: false.
+ *  - Glows only where they belong to an object (a bulb's halo, a star's light), small and
+ *    close; never a wide haze (it shows as a smudge on a light theme).
  *
  * TIME. An animation never reads a clock. Its draw(ctx, t, info) gets the loop PHASE
  * t in [0, 1); frame i of n is drawn at t = i / n, so frame n would equal frame 0 and the
@@ -17,6 +31,8 @@
 (function () {
   'use strict';
   const W = 512, H = 512, TAU = Math.PI * 2;
+  // dev switches for size experiments: render.html?debug=nosnow,norim,a8 (never used by a real build)
+  const DEBUG = new Set(((typeof location !== 'undefined' && new URLSearchParams(location.search).get('debug')) || '').split(',').filter(Boolean));
 
   // ---- palette (the ONLY colours the art uses; see README.md "Style rules") --------------
   const C = {
@@ -70,12 +86,24 @@
   function lin(ctx, x0, y0, x1, y1, stops) { const g = ctx.createLinearGradient(x0, y0, x1, y1); for (const [o, c] of stops) g.addColorStop(o, c); return g; }
   function rad(ctx, x, y, r0, r1, stops, x1, y1) { const g = ctx.createRadialGradient(x, y, r0, x1 == null ? x : x1, y1 == null ? y : y1, r1); for (const [o, c] of stops) g.addColorStop(o, c); return g; }
 
-  /** Soft additive glow (a radial falloff), for lights, stars, screens. */
+  /** Soft additive glow (a radial falloff), for lights, stars, screens.
+   *  Drawn as a stack of concentric anti-aliased discs (added with 'lighter'), NOT as a canvas
+   *  radial gradient: the browser DITHERS gradients, and on a transparent canvas that noise
+   *  lands in the alpha plane, which is stored lossless — once frameStable keeps the faint
+   *  levels (finer alpha steps at low alpha, so a glow no longer ends in a hard 3 % edge) the
+   *  dither noise cost ~25 % more bytes. The profile eases out to 0 at r (no slope at the edge). */
+  const GLOW_PROFILE = [[0, 1], [0.3, 0.5], [0.6, 0.18], [0.82, 0.05], [1, 0]];
+  const glowF = (u) => { for (let i = 1; i < GLOW_PROFILE.length; i++) { const [u1, f1] = GLOW_PROFILE[i]; if (u <= u1) { const [u0, f0] = GLOW_PROFILE[i - 1]; return f0 + (f1 - f0) * (u - u0) / (u1 - u0); } } return 0; };
   function glow(ctx, x, y, r, rgb, a) {
     if (a <= 0 || r <= 0) return;
     ctx.save(); ctx.globalCompositeOperation = 'lighter';
-    ctx.fillStyle = rad(ctx, x, y, 0, r, [[0, rgba(rgb, a)], [0.35, rgba(rgb, a * 0.45)], [1, rgba(rgb, 0)]]);
-    ctx.fillRect(x - r, y - r, 2 * r, 2 * r); ctx.restore();
+    const n = Math.max(10, Math.round(r / 2.5));
+    for (let k = n; k >= 1; k--) {
+      const da = a * (glowF((k - 1) / n) - glowF(k / n)); // what this ring adds inside radius k/n
+      if (da <= 0) continue;
+      ctx.fillStyle = rgba(rgb, da); circle(ctx, x, y, r * (k - 0.5) / n); ctx.fill();
+    }
+    ctx.restore();
   }
   /** A soft ground shadow ellipse. */
   function shadow(ctx, x, y, rx, ry, a = 0.45) {
@@ -138,42 +166,29 @@
     return { at: P, tangent: D };
   }
 
-  // ---- background ------------------------------------------------------------------------
-  const bgCache = new Map();
-  /** Full-bleed graphite ground: vertical + radial graphite, a violet ambient glow behind the
-   * subject (gx, gy, gr), a soft vignette. Cached per option set. */
-  function background(ctx, o = {}) {
-    const opt = Object.assign({ gx: 256, gy: 270, gr: 230, ga: 0.15, floor: true }, o);
-    const key = JSON.stringify(opt);
-    let cv = bgCache.get(key);
-    if (!cv) {
-      cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-      const g = cv.getContext('2d');
-      g.fillStyle = lin(g, 0, 0, 0, H, [[0, C.bgTop], [1, C.bgBottom]]); g.fillRect(0, 0, W, H);
-      g.fillStyle = rad(g, 256, 200, 0, 400, [[0, 'rgba(30,30,42,0.55)'], [1, 'rgba(30,30,42,0)']]); g.fillRect(0, 0, W, H);
-      g.fillStyle = rad(g, opt.gx, opt.gy, 0, opt.gr, [[0, rgba(C.violetRGB, opt.ga)], [0.5, rgba(C.violetRGB, opt.ga * 0.4)], [1, rgba(C.violetRGB, 0)]]);
-      g.fillRect(0, 0, W, H);
-      if (opt.floor) { // a faint snowy floor glow under the subject
-        g.save(); g.translate(256, 470); g.scale(1, 0.16);
-        g.fillStyle = rad(g, 0, 0, 0, 330, [[0, rgba(C.snowRGB, 0.075)], [0.7, rgba(C.snowRGB, 0.03)], [1, rgba(C.snowRGB, 0)]]);
-        g.fillRect(-330, -330, 660, 660); g.restore();
-      }
-      g.fillStyle = rad(g, 256, 256, 170, 380, [[0, 'rgba(0,0,0,0)'], [1, C.vignette]]); g.fillRect(0, 0, W, H);
-      bgCache.set(key, cv);
-    }
-    ctx.drawImage(cv, 0, 0);
-  }
+  // ---- no background ---------------------------------------------------------------------
+  // The art is transparent: there is no NG.background() any more. (The old graphite ground
+  // lives on only as the flat fill of the optional flattened GIF, capture.mjs --gif.)
 
   // ---- snow ------------------------------------------------------------------------------
   // Three depth layers of flat, round flakes. Each flake lives exactly one loop: it drifts
   // down `speed * seconds` px and fades in and out, so the loop seam is invisible whatever the
-  // loop length. Kept sparse on purpose (negative space, and every moving pixel costs GIF bytes).
+  // loop length. Kept sparse on purpose (negative space, and every moving pixel costs bytes).
+  // Light themes: every flake sits on a slightly larger soft cool-grey disc (SNOW_RIM), so a
+  // white flake still shows on white; on a dark theme the rim just reads as a soft edge.
+  // The snow draws into its own layers (see drawAt), so NG.rim() never outlines it.
+  const SNOW_RIM = { rgb: '104,114,150', w: 1.5, a: 0.62 };
   const SNOW_LAYERS = [
     { name: 'far', n: 10, r: [1.6, 2.2], a: 0.32, speed: 16, sway: 4 },
     { name: 'mid', n: 7, r: [2.6, 3.4], a: 0.55, speed: 28, sway: 7 },
     { name: 'near', n: 4, r: [4.0, 5.0], a: 0.78, speed: 44, sway: 10 },
   ];
   function snowLayer(ctx, t, info, L, seed, density) {
+    // the snow moves on its own, coarser frame grid (info.snowEvery frames per step, see
+    // register): on the frames in between it is pixel-identical, so those frames only store
+    // what the subject changed (moving snow on a transparent canvas forces a full re-encode)
+    const ev = info.snowEvery || 1;
+    if (ev > 1 && info.frames) t = Math.floor(t * info.frames / ev + 1e-6) * ev / info.frames;
     const R = rng(seed);
     const n = Math.round(L.n * density), travel = L.speed * info.seconds;
     for (let i = 0; i < n; i++) {
@@ -182,17 +197,34 @@
       const a = L.a * Math.pow(Math.sin(Math.PI * u), 0.7); // 0 at both ends of the life
       if (a < 0.02) continue;
       const y = y0 + (u - 0.5) * travel, x = x0 + L.sway * Math.sin(TAU * (t + sw));
-      ctx.fillStyle = rgba(C.snowRGB, a); circle(ctx, x, y, r); ctx.fill();
+      ctx.fillStyle = rgba(SNOW_RIM.rgb, a * SNOW_RIM.a); circle(ctx, x, y, r + SNOW_RIM.w); ctx.fill();
+      ctx.fillStyle = rgba(C.snowRGB, Math.min(1, a * 1.15)); circle(ctx, x, y, r); ctx.fill();
     }
   }
-  /** Far + mid layers: draw BEFORE the subject. */
+  /** A white dot with the snow's cool-grey rim (thought dots and the like): visible on white. */
+  function snowDot(ctx, x, y, r, a, rgb = C.snowRGB) {
+    if (a <= 0.01 || r <= 0) return;
+    ctx.fillStyle = rgba(SNOW_RIM.rgb, a * SNOW_RIM.a); circle(ctx, x, y, r + SNOW_RIM.w); ctx.fill();
+    ctx.fillStyle = rgba(rgb, a); circle(ctx, x, y, r); ctx.fill();
+  }
+  // while drawAt() runs an animation, the snow goes to its own layers (null = draw on ctx)
+  let snowCtx = null;
+  /** The layer ABOVE the subject that NG.rim() never outlines (the front snow layer): for a
+   *  thing that brings its own thin edge, e.g. codex-thinking's crystal snowflake, whose rim
+   *  outline filled the gaps between its arms with grey on a light theme. Same transform. */
+  function overlay(ctx) { return snowCtx ? snowCtx.front : ctx; }
+  /** Far + mid layers: BEHIND the subject. */
   function snowBack(ctx, t, info, o = {}) {
+    if (DEBUG.has('nosnow')) return;
+    if (snowCtx) ctx = snowCtx.back;
     const seed = o.seed || 7, d = o.density == null ? 1 : o.density;
     snowLayer(ctx, t, info, SNOW_LAYERS[0], seed * 31 + 1, d);
     snowLayer(ctx, t, info, SNOW_LAYERS[1], seed * 31 + 2, d);
   }
-  /** Near layer: draw AFTER the subject (parallax depth). */
+  /** Near layer: IN FRONT of the subject (parallax depth). */
   function snowFront(ctx, t, info, o = {}) {
+    if (DEBUG.has('nosnow')) return;
+    if (snowCtx) ctx = snowCtx.front;
     snowLayer(ctx, t, info, SNOW_LAYERS[2], (o.seed || 7) * 31 + 3, o.density == null ? 1 : o.density);
   }
 
@@ -247,19 +279,24 @@
 
   // ---- ring waves (the shared "waiting" bell note) ---------------------------------------
   /** Two symmetric arcs per side (left + right) leave (x, y) after every start in o.starts
-   *  (loop phases), o.count of them a little apart. Full gold with a soft halo (a wide faint
-   *  stroke under the core, no gradient), so they read on graphite at 80 px. Wraps, so any
-   *  start is loop-safe. Used by every *-waiting animation. */
+   *  (loop phases), o.count of them a little apart. SOLID gold (alpha >= ~0.75 for almost the
+   *  whole life) over a thin deep-gold edge (o.edgeRgb, o.edge px each side), so they read on a
+   *  white, a near-black and a saturated backdrop alike; a wave fades by THINNING (and only at
+   *  the very end by alpha), never as a translucent wash, which turned muddy olive on Discord
+   *  dark and pale cream on white. Wraps, so any start is loop-safe. Used by every *-waiting
+   *  animation. */
   function ringWaves(ctx, t, x, y, o = {}) {
-    const p = Object.assign({ starts: [0], count: 2, gap: 0.07, life: 0.22, r0: 50, r1: 94, spread: 0.5, w: 6, rgb: C.goldRGB, a: 0.95, halo: 0.24, haloW: 2.3 }, o);
+    const p = Object.assign({ starts: [0], count: 2, gap: 0.07, life: 0.22, r0: 50, r1: 94, spread: 0.5, w: 6, rgb: C.goldRGB, edgeRgb: '176,112,24', edge: 1.4, a: 1 }, o);
     ctx.save(); ctx.lineCap = 'round';
     for (const c of p.starts) {
       for (let j = 0; j < p.count; j++) {
         const k = frac(t - c - j * p.gap) / p.life;
         if (k <= 0 || k >= 1) continue;
-        const r = p.r0 + (p.r1 - p.r0) * ease.out(k), a = p.a * Math.pow(1 - k, 1.3) * smooth(k * 8), w = p.w * (1 - 0.42 * k);
-        for (const [lw, aa] of [[w * p.haloW, a * p.halo], [w, a]]) {
-          ctx.strokeStyle = rgba(p.rgb, aa); ctx.lineWidth = lw;
+        const r = p.r0 + (p.r1 - p.r0) * ease.out(k);
+        const a = p.a * smooth(k * 8) * (1 - 0.25 * smooth((k - 0.55) / 0.45)) * smooth((1 - k) * 7); // solid, then a quick fade at the end
+        const w = p.w * (1 - 0.55 * k);
+        for (const [lw, rgb] of [[w + 2 * p.edge, p.edgeRgb], [w, p.rgb]]) {
+          ctx.strokeStyle = rgba(rgb, a); ctx.lineWidth = lw;
           for (const sd of [-1, 1]) { const m = sd > 0 ? 0 : Math.PI; ctx.beginPath(); ctx.arc(x, y, r, m - p.spread, m + p.spread); ctx.stroke(); }
         }
       }
@@ -294,7 +331,7 @@
    *  star: draw the gold star on top (false when something else sits there). dim: 0..1 lowers
    *  the lights (idle). Returns the tip position in frame coordinates. */
   function tree(ctx, t, o = {}) {
-    const p = Object.assign({ x: 256, ground: 450, s: 1, star: true, dim: 0, shadow: true }, o);
+    const p = Object.assign({ x: 256, ground: 450, s: 1, star: true, dim: 0, shadow: false }, o); // no floor shadow on transparent art
     ctx.save(); ctx.translate(p.x, p.ground); ctx.scale(p.s, p.s);
     if (p.shadow) shadow(ctx, 0, 2, 96, 10, 0.5);
     rrect(ctx, -12, -26, 24, 28, 5); ctx.fillStyle = lin(ctx, -12, 0, 12, 0, [[0, '#7d5440'], [1, '#553627']]); ctx.fill();
@@ -317,7 +354,7 @@
       ctx.fillStyle = `rgba(255,255,255,${0.5 * b})`; circle(ctx, x - 1.4, y - 1.5, 1.8); ctx.fill();
     }
     if (p.star) {
-      glow(ctx, 0, TREE_TOP - 12, 60, C.goldRGB, 0.32 * lo);
+      glow(ctx, 0, TREE_TOP - 12, 44, C.goldRGB, 0.30 * lo); // the star's own light (kept small: a wide halo is a haze on a light theme)
       facetStar(ctx, 0, TREE_TOP - 12, 22, 0);
     }
     ctx.restore();
@@ -342,7 +379,7 @@
       armLDy: 0, armRDy: 0,
       legs: true, legDy: [0, 0, 0, 0],
       look: [0, 0], blink: 0, sleep: false, sleepW: 9, eyeScale: 1,
-      blush: true, shadow: true, shadowA: 0.42,
+      blush: true, shadow: false, shadowA: 0.42, // no floor shadow on transparent art
       hat: { bend: 1.85, side: 1 }, hatTilt: -0.06, hatDx: -4,
       tint: null, // { color, alpha } — a flat colour wash over the body (screen light …)
       before: null, after: null, // hooks in body space (for props held in front / behind)
@@ -411,75 +448,165 @@
     point: [20.66, 17, 2.2], centre: [12, 12], outer: 11, inner: 9,
   };
 
+  // ---- the rim: a soft outline so transparent art reads on any backdrop -----------------
+  /** Outlines every SOLID shape on the canvas (alpha >= o.thr) with a soft band o.w px wide,
+   * drawn UNDER the content (so it only shows outside the shapes and under their soft edges).
+   * Its colour is the nearest solid pixel's own colour, shifted for contrast: a darker tone
+   * (x o.dark) for anything but very dark colours, a lighter tone (toward white by o.light) for
+   * very dark ones (luma < ~0.1 -> lighter, > ~0.28 -> darker, blended in between so a
+   * gradient never gets a hard switch in its outline). Semi-transparent effects (glows, halos,
+   * faint strokes) stay un-outlined; the snow lives on its own layers and is never touched. */
+  const RIM = { w: 2.5, thr: 0.5, a: 0.85, dark: 0.5, light: 0.42, lo: 0.10, hi: 0.28, minPx: 1.25 };
+  const rimOffs = new Map();
+  function rimOffsets(w) {
+    const key = w.toFixed(3);
+    if (rimOffs.has(key)) return rimOffs.get(key);
+    const R = Math.ceil(w + 0.5), list = [];
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+      const d = Math.hypot(dx, dy); if (d > 0 && d <= w + 0.5) list.push([dx, dy, d]);
+    }
+    list.sort((a, b) => a[2] - b[2]);
+    rimOffs.set(key, list); return list;
+  }
+  function rim(cv, opt) {
+    const o = Object.assign({}, RIM, opt || {}), size = cv.width;
+    const w = Math.max(o.minPx, o.w * size / W), thr = Math.round(o.thr * 255);
+    const g = cv.getContext('2d'), img = g.getImageData(0, 0, size, size), d = img.data, n = size * size;
+    const solid = new Uint8Array(n);
+    for (let i = 0; i < n; i++) solid[i] = d[i * 4 + 3] >= thr ? 1 : 0;
+    const offs = rimOffsets(w);
+    // o.darkIn: circles [x, y, r] (512 units) where the outline only ever DARKENS — e.g. the
+    // narrow cut between the mark's lens and its mint point, where a lifted (light grey) edge on
+    // the dark lens read as a hairline circle around the point
+    const darkIn = o.darkIn ? o.darkIn.map(([cx, cy, cr]) => [cx * size / W, cy * size / W, cr * size / W]) : null;
+    const sm = (u) => { u = clamp(u); return u * u * (3 - 2 * u); };
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const i = y * size + x, ca = d[i * 4 + 3];
+      if (ca >= 254 || solid[i]) continue;
+      let hit = -1, dist = 0;
+      for (const [dx, dy, dd] of offs) {
+        const xx = x + dx, yy = y + dy;
+        if (xx < 0 || yy < 0 || xx >= size || yy >= size) continue;
+        const j = yy * size + xx; if (solid[j]) { hit = j; dist = dd; break; }
+      }
+      if (hit < 0) continue;
+      const ra = o.a * clamp(w + 0.5 - dist);
+      if (ra <= 0) continue;
+      const r = d[hit * 4], gg = d[hit * 4 + 1], b = d[hit * 4 + 2];
+      const L = (0.2126 * r + 0.7152 * gg + 0.0722 * b) / 255;
+      const f = darkIn && darkIn.some(([cx, cy, cr]) => (x - cx) * (x - cx) + (y - cy) * (y - cy) <= cr * cr) ? 1 : sm((L - o.lo) / (o.hi - o.lo));
+      const tone = (c) => lerp(c + (255 - c) * o.light, c * o.dark, f);
+      const rr = tone(r), rg = tone(gg), rb = tone(b);
+      // content OVER rim (un-premultiplied RGBA)
+      const a1 = ca / 255, oa = a1 + ra * (1 - a1);
+      const k = i * 4;
+      d[k] = Math.round((d[k] * a1 + rr * ra * (1 - a1)) / oa);
+      d[k + 1] = Math.round((d[k + 1] * a1 + rg * ra * (1 - a1)) / oa);
+      d[k + 2] = Math.round((d[k + 2] * a1 + rb * ra * (1 - a1)) / oa);
+      d[k + 3] = Math.round(oa * 255);
+    }
+    g.putImageData(img, 0, 0);
+    return cv;
+  }
+
   // ---- registry + render API (used by render.html / capture.mjs) -------------------------
   const anims = {};
   function register(a) {
-    const d = Object.assign({ fps: 25, seconds: 3, gif: {} }, a);
+    // snowEvery: the snow steps every N frames (default 1 = every frame)
+    const d = Object.assign({ fps: 25, seconds: 3, snowEvery: 1, gif: {}, webp: {}, rim: {} }, a);
     d.frames = Math.round(d.fps * d.seconds);
+    if (Math.abs(d.frames - d.fps * d.seconds) > 1e-6) throw new Error(d.name + ': fps x seconds must be a whole number of frames');
     anims[d.name] = d;
   }
-  let canvas = null;
-  function canvasFor() {
-    if (!canvas) { canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H; }
-    return canvas;
+  /** capture.mjs --fps: re-time an animation (same loop, another frame count). */
+  function retime(name, fps, snowEvery) { const d = anims[name]; d.fps = fps; if (snowEvery) d.snowEvery = snowEvery; d.frames = Math.round(fps * d.seconds); if (Math.abs(d.frames - fps * d.seconds) > 1e-6) throw new Error(name + ': ' + fps + ' fps x ' + d.seconds + ' s is not a whole number of frames'); return meta(name); }
+  const layers = {};
+  // The render layers are HALF-FLOAT canvases where the browser has them (Chromium: colorType
+  // 'float16'). An 8-bit canvas stores colour PREMULTIPLIED, so a pixel at alpha 2/255 keeps
+  // ~1 bit per channel: the faint tail of a gold glow came back as olive / brown when
+  // un-premultiplied (the "dull disc" on Discord dark). float16 keeps the colour, and
+  // getImageData() still returns exact 8-bit un-premultiplied RGBA. NG.F16 says which one ran.
+  const F16 = (() => {
+    try { const g = document.createElement('canvas').getContext('2d', { colorType: 'float16' }); return !!(g && g.getContextAttributes && g.getContextAttributes().colorType === 'float16'); } catch (e) { return false; }
+  })();
+  function layer(key, size) {
+    let c = layers[key + size];
+    if (!c) { c = layers[key + size] = document.createElement('canvas'); c.width = c.height = size; if (F16) c.getContext('2d', { colorType: 'float16' }); }
+    const g = c.getContext('2d');
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+    g.clearRect(0, 0, size, size);
+    return c;
   }
-  function drawAt(name, t) {
+  /** Draws animation `name` at loop phase t, NATIVELY at `size` px (the 512 drawing scaled as
+   * vectors — the 160 file is rendered at 160, not scaled down from 512). Returns a canvas:
+   * back snow, then the subject (with its rim), then the front snow. */
+  function drawAt(name, t, size = W) {
     const a = anims[name]; if (!a) throw new Error('no animation ' + name);
-    const cv = canvasFor(), ctx = cv.getContext('2d');
-    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
-    ctx.clearRect(0, 0, W, H);
-    a.draw(ctx, t, { seconds: a.seconds, fps: a.fps, frames: a.frames, W, H });
-    return cv;
+    const k = size / W, main = layer('main', size), back = layer('back', size), front = layer('front', size);
+    const ctx = main.getContext('2d'), bg = back.getContext('2d'), fg = front.getContext('2d');
+    for (const g of [ctx, bg, fg]) g.setTransform(k, 0, 0, k, 0, 0);
+    snowCtx = { back: bg, front: fg };
+    try { a.draw(ctx, t, { seconds: a.seconds, fps: a.fps, frames: a.frames, snowEvery: a.snowEvery, W, H, size }); } finally { snowCtx = null; }
+    if (a.rim !== false && !DEBUG.has('norim')) rim(main, a.rim);
+    const out = layer('out', size), og = out.getContext('2d');
+    og.drawImage(back, 0, 0); og.drawImage(main, 0, 0); og.drawImage(front, 0, 0);
+    return out;
   }
-  const frame = (name, i) => drawAt(name, i / anims[name].frames).toDataURL('image/png');
-  const meta = (name) => { const a = anims[name]; return { name: a.name, fps: a.fps, seconds: a.seconds, frames: a.frames, gif: a.gif }; };
-  // Temporal stabiliser for the GIF encoder: frames are rendered in order, and a pixel keeps
-  // its value from the previous OUTPUT frame unless some channel moved by more than `tol` levels.
-  // Soft glows that breathe by 1-3 levels then stop flipping palette indices every frame
-  // (the GIF stores only what changed), at an error of at most `tol` levels — invisible on
-  // the graphite ground. tol 0 = off. Frame 0 is always exact.
-  // `size` < 512 renders the frame downscaled first (two high-quality halvings) and
-  // stabilises at that size, so the small GIF gets the same treatment.
+  const frame = (name, i, size = W) => drawAt(name, i / anims[name].frames, size).toDataURL('image/png');
+  const meta = (name) => { const a = anims[name]; return { name: a.name, fps: a.fps, seconds: a.seconds, frames: a.frames, snowEvery: a.snowEvery, gif: a.gif, webp: a.webp }; };
+  // Temporal stabiliser: frames are rendered in order, and a pixel keeps its value from the
+  // previous OUTPUT frame unless some channel (alpha included) moved by more than `tol` levels.
+  // Soft glows that breathe by 1-3 levels then stop changing every frame, so the encoder
+  // (WebP's sub-frame diff, or the GIF's transdiff) stores only what really moved. A fully
+  // transparent pixel is always stored as 0,0,0,0 (its colour is junk), and two transparent
+  // pixels always count as equal. tol 0 = off. Frame 0 is always exact.
+  // `flat` (a CSS colour, the --gif path only) fills the frame under the art first: a GIF has
+  // no real alpha, so the flattened GIF gets a solid ground.
   const stabs = {};
-  const scaled = {};
-  function downscale(src, size) {
-    let cur = src, w = src.width;
-    while (w / 2 >= size * 1.001) {
-      const nw = Math.max(size, Math.round(w / 2)), c = scaled[nw] || (scaled[nw] = document.createElement('canvas'));
-      c.width = c.height = nw; const g = c.getContext('2d'); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
-      g.clearRect(0, 0, nw, nw); g.drawImage(cur, 0, 0, nw, nw); cur = c; w = nw;
-    }
-    if (w !== size) {
-      const c = scaled['f' + size] || (scaled['f' + size] = document.createElement('canvas'));
-      c.width = c.height = size; const g = c.getContext('2d'); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
-      g.clearRect(0, 0, size, size); g.drawImage(cur, 0, 0, size, size); cur = c;
-    }
-    return cur;
+  // alphaStep (> 1): the alpha plane is rounded to multiples of alphaStep (255 stays 255). The
+  // WebP alpha plane is stored LOSSLESS, and every frame of these animations is a full re-encode
+  // (moving snow on a transparent canvas), so 8-bit soft edges cost every frame: step 8 (33
+  // levels) halves the alpha bytes; on a light theme the bands in a glow are a few levels apart.
+  // The step is FINER where alpha is low (2 below 32, 4 below 96, alphaStep above): a soft glow
+  // ends in its faintest levels, and with one step of 8 everywhere it ended in a hard 3 % edge
+  // (a banded disc behind the idea star, the tree star, the auras). Monotone, so no new edges.
+  function quantA(v, step) {
+    const s = v < 32 ? Math.min(2, step) : v < 96 ? Math.min(4, step) : step;
+    return Math.min(254, Math.round(v / s) * s);
   }
-  function frameStable(name, i, tol, size = W) {
+  function frameStable(name, i, tol, size = W, flat = null, alphaStep = 1) {
     const a = anims[name];
-    let cv = drawAt(name, i / a.frames);
-    if (size !== W) cv = downscale(cv, size);
-    const g = cv.getContext('2d'), key = name + '@' + size;
+    let cv = drawAt(name, i / a.frames, size);
+    if (flat) {
+      const f = layer('flat', size), fg = f.getContext('2d');
+      fg.fillStyle = flat; fg.fillRect(0, 0, size, size); fg.drawImage(cv, 0, 0); cv = f;
+    }
+    const g = cv.getContext('2d'), key = name + '@' + size + (flat ? '/' + flat : '');
+    const img = g.getImageData(0, 0, size, size), d = img.data;
+    for (let k = 0; k < d.length; k += 4) {
+      if (alphaStep > 1 && d[k + 3] < 255) d[k + 3] = quantA(d[k + 3], alphaStep);
+      if (d[k + 3] === 0) { d[k] = 0; d[k + 1] = 0; d[k + 2] = 0; }
+    }
     if (tol > 0) {
-      const img = g.getImageData(0, 0, size, size), d = img.data;
       const stab = stabs[key];
       if (i === 0 || !stab || stab.i !== i - 1) stabs[key] = { i, buf: d.slice() };
       else {
         const p = stab.buf;
         for (let k = 0; k < d.length; k += 4) {
-          if (Math.abs(d[k] - p[k]) > tol || Math.abs(d[k + 1] - p[k + 1]) > tol || Math.abs(d[k + 2] - p[k + 2]) > tol) { p[k] = d[k]; p[k + 1] = d[k + 1]; p[k + 2] = d[k + 2]; }
-          else { d[k] = p[k]; d[k + 1] = p[k + 1]; d[k + 2] = p[k + 2]; }
+          const same = (d[k + 3] === 0 && p[k + 3] === 0) || (Math.abs(d[k] - p[k]) <= tol && Math.abs(d[k + 1] - p[k + 1]) <= tol && Math.abs(d[k + 2] - p[k + 2]) <= tol && Math.abs(d[k + 3] - p[k + 3]) <= tol);
+          if (same) { d[k] = p[k]; d[k + 1] = p[k + 1]; d[k + 2] = p[k + 2]; d[k + 3] = p[k + 3]; }
+          else { p[k] = d[k]; p[k + 1] = d[k + 1]; p[k + 2] = d[k + 2]; p[k + 3] = d[k + 3]; }
         }
-        stab.i = i; g.putImageData(img, 0, 0);
+        stab.i = i;
       }
     }
+    g.putImageData(img, 0, 0);
     return cv.toDataURL('image/png');
   }
-  /** max per-channel difference between t = 0 and t = 1 (should be ~0: a seamless loop). */
-  function seam(name) {
-    const a = drawAt(name, 0).getContext('2d').getImageData(0, 0, W, H).data.slice();
-    const b = drawAt(name, 1).getContext('2d').getImageData(0, 0, W, H).data;
+  /** max per-channel difference (RGBA) between t = 0 and t = 1 (should be 0: a seamless loop). */
+  function seam(name, size = W) {
+    const a = drawAt(name, 0, size).getContext('2d').getImageData(0, 0, size, size).data.slice();
+    const b = drawAt(name, 1, size).getContext('2d').getImageData(0, 0, size, size).data;
     let m = 0; for (let i = 0; i < a.length; i++) { const d = Math.abs(a[i] - b[i]); if (d > m) m = d; }
     return m;
   }
@@ -488,24 +615,63 @@
     const n = anims[name].frames;
     const A = drawAt(name, i / n).getContext('2d').getImageData(0, 0, W, H).data.slice();
     const B = drawAt(name, j / n).getContext('2d').getImageData(0, 0, W, H).data;
-    let c = 0, big = 0; for (let k = 0; k < A.length; k += 4) { const d = Math.max(Math.abs(A[k] - B[k]), Math.abs(A[k + 1] - B[k + 1]), Math.abs(A[k + 2] - B[k + 2])); if (d) c++; if (d > 3) big++; }
+    let c = 0, big = 0; for (let k = 0; k < A.length; k += 4) { const d = Math.max(Math.abs(A[k] - B[k]), Math.abs(A[k + 1] - B[k + 1]), Math.abs(A[k + 2] - B[k + 2]), Math.abs(A[k + 3] - B[k + 3])); if (d) c++; if (d > 3) big++; }
     return { changed: c, over3: big, of: W * H };
   }
-  /** Contact sheet at Discord size: n evenly spaced frames, each scaled to `px` with a
-   * rounded-square mask (radius `rr` of the side), on a Discord dark card. */
-  function sheetSmall(name, n = 8, px = 80, rr = 0.16) {
-    const a = anims[name], pad = 16, cw = n * px + (n + 1) * pad, ch = px + 2 * pad;
-    const out = document.createElement('canvas'); out.width = cw; out.height = ch;
-    const g = out.getContext('2d'); g.fillStyle = '#232428'; g.fillRect(0, 0, cw, ch);
-    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
-    for (let k = 0; k < n; k++) {
-      const i = Math.round(k * a.frames / n), src = drawAt(name, i / a.frames);
-      // two-step downscale (512 -> 2*px -> px) for a clean result
-      const mid = document.createElement('canvas'); mid.width = mid.height = px * 2;
-      const mg = mid.getContext('2d'); mg.imageSmoothingQuality = 'high'; mg.drawImage(src, 0, 0, px * 2, px * 2);
-      const x = pad + k * (px + pad), y = pad;
-      g.save(); rrect(g, x, y, px, px, px * rr); g.clip(); g.drawImage(mid, x, y, px, px); g.restore();
+
+  // ---- review sheets from the ENCODED file -----------------------------------------------
+  // Discord shows the large image on its dark theme, its light theme or a user's coloured
+  // profile theme. The sheets decode the real encoded WebP (WebCodecs ImageDecoder) and lay
+  // n evenly spaced frames over each of these backdrops, one row each.
+  const BACKDROPS = ['#1e1f22', '#ffffff', '#5865f2', '#eb459e'];
+  function b64bytes(b64) { const s = atob(b64), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
+  /** Decode an animated WebP (base64). Returns { frameCount, repetitionCount, frames: [ImageBitmap] (only `picks`), durations }. */
+  async function decodeWebp(b64, picks) {
+    if (typeof ImageDecoder === 'undefined') throw new Error('this browser has no ImageDecoder');
+    const dec = new ImageDecoder({ data: b64bytes(b64), type: 'image/webp' });
+    await dec.tracks.ready; await dec.completed;
+    const tr = dec.tracks.selectedTrack, out = { frameCount: tr.frameCount, repetitionCount: tr.repetitionCount, animated: tr.animated, frames: [], durations: [], alphaMin: 255, alphaMax: 0, w: 0 };
+    const want = picks || [];
+    for (const i of want) {
+      const { image } = await dec.decode({ frameIndex: i, completeFramesOnly: true });
+      out.durations.push(image.duration);
+      const c = document.createElement('canvas'); c.width = image.displayWidth; c.height = image.displayHeight; out.w = c.width;
+      const g = c.getContext('2d'); g.drawImage(image, 0, 0); image.close();
+      const px = g.getImageData(0, 0, c.width, c.height).data;
+      for (let k = 3; k < px.length; k += 4) { if (px[k] < out.alphaMin) out.alphaMin = px[k]; if (px[k] > out.alphaMax) out.alphaMax = px[k]; }
+      out.frames.push(c);
     }
+    dec.close();
+    return out;
+  }
+  /** Sheet: rows = BACKDROPS, columns = the picked frames. px = cell size (frames scaled to it,
+   * two-step), rr = rounded-square radius as a fraction of px (0 = square, Discord ~0.16). */
+  async function sheet(b64, picks, px, rr = 0) {
+    const dec = await decodeWebp(b64, picks);
+    const pad = px >= 200 ? 8 : 12, n = picks.length, cw = n * px + (n + 1) * pad, ch = BACKDROPS.length * (px + pad) + pad;
+    const out = document.createElement('canvas'); out.width = cw; out.height = ch;
+    const g = out.getContext('2d'); g.fillStyle = '#8a8d93'; g.fillRect(0, 0, cw, ch);
+    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+    BACKDROPS.forEach((bd, row) => {
+      const y = pad + row * (px + pad);
+      g.fillStyle = bd; g.fillRect(0, y - pad / 2, cw, px + pad);
+      dec.frames.forEach((src, k) => {
+        let im = src;
+        if (src.width >= px * 4) { const mid = document.createElement('canvas'); mid.width = mid.height = px * 2; const mg = mid.getContext('2d'); mg.imageSmoothingQuality = 'high'; mg.drawImage(src, 0, 0, px * 2, px * 2); im = mid; }
+        const x = pad + k * (px + pad);
+        g.save(); if (rr > 0) { rrect(g, x, y, px, px, px * rr); g.clip(); }
+        g.drawImage(im, x, y, px, px); g.restore();
+      });
+    });
+    return { png: out.toDataURL('image/png'), frameCount: dec.frameCount, repetitionCount: dec.repetitionCount, animated: dec.animated, alphaMin: dec.alphaMin, alphaMax: dec.alphaMax, durations: dec.durations, w: dec.w };
+  }
+
+  /** One frame of the encoded WebP at full size over the four backdrops, 2 x 2 (a close look). */
+  async function peek(b64, frameIndex) {
+    const dec = await decodeWebp(b64, [frameIndex]), src = dec.frames[0], s = src.width;
+    const out = document.createElement('canvas'); out.width = out.height = s * 2;
+    const g = out.getContext('2d');
+    BACKDROPS.forEach((bd, k) => { const x = (k % 2) * s, y = Math.floor(k / 2) * s; g.fillStyle = bd; g.fillRect(x, y, s, s); g.drawImage(src, x, y); });
     return out.toDataURL('image/png');
   }
 
@@ -513,7 +679,7 @@
     W, H, TAU, C, MARK, BW, BH, FOOT, LEG,
     clamp, lerp, frac, smooth, ease, seg, wave, pulse, bump, rng, rgba,
     rrect, circle, lin, rad, glow, shadow, sparkle, star, facetStar, ribbonPath,
-    background, snowBack, snowFront, cel, santaHat, clawd, ringWaves, tree, TREE_TOP,
-    anims, register, drawAt, frame, frameStable, meta, seam, changed, sheetSmall,
+    snowBack, snowFront, snowDot, SNOW_RIM, overlay, F16, cel, santaHat, clawd, ringWaves, tree, TREE_TOP, RIM, rim,
+    anims, register, retime, drawAt, frame, frameStable, meta, seam, changed, BACKDROPS, decodeWebp, sheet, peek,
   };
 })();
