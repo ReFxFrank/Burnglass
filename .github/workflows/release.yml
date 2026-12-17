@@ -88,6 +88,14 @@ jobs:
         shell: bash
         run: node build/check-release-slug.mjs "$GITHUB_REPOSITORY"
 
+      # The slug guard only checks the SHAPE of the holiday-art ref. This step
+      # proves the pinned commit exists on origin and holds all thirteen
+      # festive GIFs: a wrong pin would ship 404 holiday art for good (the
+      # base can never change for copies already shipped).
+      - name: Holiday art commit holds the files
+        shell: bash
+        run: node build/check-release-slug.mjs --verify-git "$GITHUB_REPOSITORY"
+
       - name: Build frontend
         run: |
           npm --prefix web ci

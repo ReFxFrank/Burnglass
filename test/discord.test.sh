@@ -16,14 +16,32 @@
 #    validation (https only, no spaces, length cap, asset keys lowercased),
 #    all-or-nothing writes, partial updates, empty = built-in art, and an
 #    immediate re-publish (no 15 s wait).
+# K: holiday art (v3.0.3), in-process — festiveSeason() boundaries (local time,
+#    Dec 1 00:00 .. Jan 6 23:59:59.999), the PULSE_DISCORD_FESTIVE_NOW hook,
+#    the tables each presence uses in/out of season, user slots always winning,
+#    discordFestive:false, discordShowState:false, and no caching across a
+#    season change. The e2e side (presence frames, route, payload, release
+#    guard) is test/discord-festive.test.sh.
 # Second line (state): "<model> · <effort> · N sessions" from the newest MAIN-
 # conversation entry (a newer subagent line must not flip it) + live sessions;
 # config discordShowModel:false removes it (checked in phase C).
 set -u
+# The built-in art is festive from Dec 1 to Jan 6 (local time); every phase
+# below asserts the usual art, so the season decision is pinned to June.
+# test/discord-festive.test.sh owns the season (it sets this hook itself).
+export PULSE_DISCORD_FESTIVE_NOW=2026-06-15
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 CL=$TMP/claude; PH=$TMP/pulse
+# Phase K needs two copies of server.js, whatever the checkout holds (the
+# __FESTIVE_SHA__ placeholder before a release pins the art, a real commit after):
+# UNPINDIR = the holiday-art base put back to the placeholder (a source copy run
+# before the pin), PINDIR = that copy with a commit filled in (what a release ships).
+UNPINDIR=$TMP/unpinned; PINDIR=$TMP/pinned; mkdir -p "$UNPINDIR" "$PINDIR"
+sed "s#^\(const DISCORD_FESTIVE_ART_BASE = 'https://raw.githubusercontent.com/[^/]*/[^/]*/\)[^/]*/#\1__FESTIVE_SHA__/#" "$ROOT/server.js" > "$UNPINDIR/server.js"
+grep -q "^const DISCORD_FESTIVE_ART_BASE = '.*/__FESTIVE_SHA__/" "$UNPINDIR/server.js" || { echo "FAIL  setup: could not put the holiday-art base back to the placeholder"; exit 1; }
+sed "s/__FESTIVE_SHA__/$(printf 'abcdef0123%.0s' 1 2 3 4)/" "$UNPINDIR/server.js" > "$PINDIR/server.js"
 # Windows has no unix-domain listeners — the mock listens on a named pipe there
 # and PULSE_DISCORD_IPC points the server at the same name (no server change;
 # discordIpcCandidates returns the override verbatim on every platform).
@@ -314,6 +332,98 @@ ok(hActs.length >= 2 && hActs[0].payload.args.activity.assets.large_image === "h
      agArt({ discordShowState: false }, "working") === "pulse",
      "I: an empty Antigravity slot still uses the Idle image first, then the animated star");
 }
+// ---- K: holiday art — the season decision and the tables it picks (v3.0.3)
+{
+  // A copy with the __FESTIVE_SHA__ placeholder offers NO holiday art (links
+  // would 404): U = that copy, S = a copy with a commit filled in, which is what
+  // a release ships. The checkout itself may hold either (see the setup above).
+  const U = require(process.argv[5] + "/server.js");
+  const S = require(process.argv[4] + "/server.js");
+  const HOOK = process.env.PULSE_DISCORD_FESTIVE_NOW;
+  const at = (y, mo, d, h, mi, s, ms) => S.festiveSeason(new Date(y, mo - 1, d, h || 0, mi || 0, s || 0, ms || 0));
+  ok(at(2026, 11, 30, 23, 59, 59, 999) === false, "K: Nov 30 23:59:59.999 is out of season");
+  ok(at(2026, 12, 1, 0, 0, 0, 0) === true, "K: Dec 1 00:00 starts the season");
+  ok(at(2026, 12, 31, 23, 59, 59, 999) === true && at(2027, 1, 1, 0, 0, 0, 0) === true, "K: the season crosses New Year");
+  ok(at(2027, 1, 6, 23, 59, 59, 999) === true, "K: Jan 6 23:59:59.999 is still in season (inclusive)");
+  ok(at(2027, 1, 7, 0, 0, 0, 0) === false, "K: Jan 7 00:00 ends it");
+  ok(at(2028, 2, 29, 12) === false && at(2026, 6, 15, 12) === false && at(2026, 10, 31, 23, 59) === false, "K: leap day and the rest of the year are out of season");
+  ok(at(2027, 1, 1, 0, 0, 0, 0) === true && at(2026, 1, 3, 9) === true && at(2026, 1, 7, 9) === false, "K: it is the same window every year");
+  ok(S.festiveSeason("2026-12-25T12:00:00") === true && S.festiveSeason("garbage") === false, "K: festiveSeason(now) takes a date or an ISO string; junk is out of season");
+  // The test hook replaces "now" for the no-argument form only.
+  const hook = (v) => { if (v === undefined) delete process.env.PULSE_DISCORD_FESTIVE_NOW; else process.env.PULSE_DISCORD_FESTIVE_NOW = v; };
+  hook("2026-12-01"); ok(S.festiveSeason() === true, "K: hook, a bare date is LOCAL midnight (Dec 1 = in)");
+  hook("2026-11-30"); ok(S.festiveSeason() === false, "K: hook, Nov 30 = out");
+  hook("2027-01-06"); ok(S.festiveSeason() === true, "K: hook, Jan 6 = in");
+  hook("2027-01-07T00:00:00"); ok(S.festiveSeason() === false, "K: hook, a zone-less time is LOCAL (Jan 7 00:00 = out)");
+  hook("not a date"); ok(S.festiveSeason() === S.festiveSeason(new Date()), "K: an unreadable hook value falls back to the real clock");
+  ok(S.festiveSeason(new Date(2026, 5, 1)) === false, "K: an explicit argument ignores the hook");
+  const C = S.DISCORD_FESTIVE_CLAUDE_ART, X = S.DISCORD_FESTIVE_CODEX_ART, G = S.DISCORD_FESTIVE_ANTIGRAVITY_ART;
+  const FB = S.DISCORD_FESTIVE_ART_BASE;
+  ok(U.DISCORD_FESTIVE_ART_BASE === "https://raw.githubusercontent.com/ReFxFrank/Nightglass/__FESTIVE_SHA__/.github/assets/discord/festive/" && U.DISCORD_FESTIVE_PINNED === false,
+     "K: the source keeps the placeholder commit the release manager fills in, and is NOT pinned");
+  ok(S.DISCORD_FESTIVE_PINNED === true && /\/[0-9a-f]{40}\/\.github\/assets\/discord\/festive\/$/.test(FB), "K: a copy with a 40-hex commit is pinned (" + FB + ")");
+  ok(S.festiveSeason(null) === S.festiveSeason() && S.festiveSeason(undefined) === S.festiveSeason(), "K: festiveSeason(null) is the clock / hook, not 1970-01-01");
+  ok(!S.PHONE_EDIT_ROUTES.has("/api/discord/festive") && !S.PHONE_EDIT_ROUTES.has("/api/discord/images") && S.PHONE_EDIT_ROUTES.has("/api/budget/set"),
+     "K: /api/discord/festive is NOT a phone-edit route");
+  for (const st of ["working", "thinking", "waiting", "idle"]) {
+    ok(C[st] === FB + "claude-" + st + "-512.gif" && X[st] === FB + "codex-" + st + "-512.gif" && G[st] === FB + "antigravity-" + st + "-512.gif",
+       "K: festive files for " + st + " are <presence>-" + st + "-512.gif");
+  }
+  ok(S.DISCORD_FESTIVE_IDLE_ART === FB + "idle-512.gif", "K: festive idle (no provider) = idle-512.gif");
+  for (const u of [].concat(Object.values(C), Object.values(X), Object.values(G), [S.DISCORD_FESTIVE_IDLE_ART])) {
+    if (u.length > 256 || !/^https:\/\/[^/\\?#@]/.test(u)) ok(false, "K: " + u + " fails the presence URL rules");
+  }
+  // out of season (the pinned June): the frozen art, byte for byte
+  hook("2026-06-15");
+  const OFF = S.DISCORD_DEFAULT_CLAUDE_ART;
+  ok(S.discordClaudeArt({}, "working") === OFF.working && S.discordIdleArt({}) === "pulse" && S.discordAntigravityArt({}, "idle") === S.DISCORD_DEFAULT_ANTIGRAVITY_ART.idle,
+     "K: out of season every default is the frozen art ('pulse' for idle)");
+  // in season
+  hook("2026-12-20");
+  const st4 = ["working", "thinking", "waiting", "idle"];
+  ok(st4.every((st) => S.discordClaudeArt({}, st) === C[st]) && S.discordClaudeArt({}, null) === C.idle && S.discordClaudeArt({}, "bogus") === C.idle,
+     "K: Claude — every state (and unknown -> idle) uses the festive set");
+  ok(S.discordImageDefaults({}).codex === X.idle && st4.every((st) => S.discordProviderArt(null, X, "codex", {}, st) === X[st]),
+     "K: Codex — the festive table is what an empty slot resolves to");
+  ok(st4.every((st) => S.discordAntigravityArt({}, st) === G[st]), "K: Antigravity — every state uses the festive set");
+  ok(S.discordIdleArt({}) === S.DISCORD_FESTIVE_IDLE_ART, "K: no active provider -> the festive idle GIF (was the key 'pulse')");
+  const dflt = S.discordImageDefaults({});
+  ok(dflt.claude === C.idle && dflt.claudeWorking === C.working && dflt.claudeThinking === C.thinking && dflt.claudeWaiting === C.waiting &&
+     dflt.codex === X.idle && dflt.antigravity === G.idle && dflt.idle === S.DISCORD_FESTIVE_IDLE_ART,
+     "K: payload defaults say what an empty slot shows now (festive)");
+  // user slots always win
+  const mine = { discordClaudeWorkingImage: "https://x.test/w.gif", discordClaudeImage: "https://x.test/c.gif", discordCodexImage: "https://x.test/x.gif",
+                 discordAntigravityImage: "https://x.test/g.gif", discordLargeImage: "https://x.test/i.gif" };
+  ok(S.discordClaudeArt(mine, "working") === "https://x.test/w.gif" && S.discordClaudeArt(mine, "thinking") === "https://x.test/c.gif" &&
+     S.discordClaudeArt({ discordClaudeImage: "k" }, "idle") === "k", "K: a Claude slot / the Claude Code image beats festive art");
+  ok(S.discordProviderArt(mine.discordCodexImage, X, "codex", mine, "working") === "https://x.test/x.gif" &&
+     S.discordAntigravityArt(mine, "working") === "https://x.test/g.gif" && S.discordAntigravityArt({ discordLargeImage: "https://x.test/i.gif" }, "working") === "https://x.test/i.gif" &&
+     S.discordIdleArt(mine) === "https://x.test/i.gif", "K: Codex / Antigravity / Idle images set by the user beat festive art");
+  // an unpinned copy (placeholder) never offers holiday art, even in season
+  ok(U.festiveSeason() === true && U.discordFestiveActive({}) === false && U.discordClaudeArt({}, "working") === U.DISCORD_DEFAULT_CLAUDE_ART.working &&
+     U.discordIdleArt({}) === "pulse" && U.discordImageDefaults({}).idle === "pulse" && U.discordImageDefaults({}).codex === U.DISCORD_DEFAULT_CODEX_ART.idle,
+     "K: an unpinned copy (placeholder in the base) keeps the usual art in season, defaults included");
+  // opt-out and static art
+  const off = { discordFestive: false };
+  ok(S.discordFestiveActive(off) === false && S.discordFestiveActive({ discordFestive: true }) === true && S.discordFestiveActive({}) === true,
+     "K: discordFestive false = never; true and absent = seasonal");
+  ok(S.discordClaudeArt(off, "working") === OFF.working && S.discordIdleArt(off) === "pulse" && S.discordAntigravityArt(off, "idle") === S.DISCORD_DEFAULT_ANTIGRAVITY_ART.idle &&
+     S.discordImageDefaults(off).claude === OFF.idle && S.discordImageDefaults(off).idle === "pulse",
+     "K: discordFestive:false keeps the usual art in season (defaults too)");
+  ok(S.discordClaudeArt({ discordShowState: false }, "working") === "claude" && S.discordIdleArt({ discordShowState: false }) === "pulse" &&
+     S.discordAntigravityArt({ discordShowState: false }, "working") === "pulse",
+     "K: discordShowState:false stays static (claude / pulse) in season");
+  const ns = S.discordImageDefaults({ discordShowState: false });
+  ok(S.discordFestiveActive({ discordShowState: false }) === false && ns.claude === "claude" && ns.claudeWorking === "claude" && ns.codex === "codex" && ns.antigravity === "pulse" && ns.idle === "pulse",
+     "K: discordShowState:false -> images.defaults are the static keys and holiday art is not in force (" + JSON.stringify(ns) + ")");
+  ok(S.discordImageDefaults({ discordShowState: false, discordLargeImage: "mine" }).idle === "pulse" && S.discordImageDefaults({ discordLargeImage: "mine" }).idle === S.DISCORD_FESTIVE_IDLE_ART,
+     "K: images.defaults.idle is what an EMPTY idle slot shows (a slot the user set never changes it)");
+  // no caching: the same config answers differently as the clock crosses a boundary
+  const cfg = {};
+  const seq = ["2026-11-30T23:59:59", "2026-12-01T00:00:00", "2027-01-06T23:59:59", "2027-01-07T00:00:00"].map((t) => { hook(t); return S.discordClaudeArt(cfg, "idle") === C.idle; });
+  ok(seq.join() === "false,true,true,false", "K: nothing caches the default — it follows the clock across Dec 1 / Jan 7 (" + seq.join() + ")");
+  hook(HOOK);
+}
 // ---- J: Unix socket search follows the documented Discord order, incl. TMP / TEMP
 if (process.platform !== "win32") {
   const { discordIpcCandidates: cands } = require(process.argv[3] + "/server.js");
@@ -329,7 +439,7 @@ if (process.platform !== "win32") {
   for (const [k, v] of Object.entries(keep)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
 }
 process.exit(fail);
-' "$TMP" "$ECONN" "$ROOT"
+' "$TMP" "$ECONN" "$ROOT" "$PINDIR" "$UNPINDIR"
 RES=$?
 echo "---- exit $RES"
 exit $RES

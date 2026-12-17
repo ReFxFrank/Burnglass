@@ -87,6 +87,42 @@ art. Click **Save images** and the new art is published straight away.
   an image you set is used for every state.
 - `{"discordShowState": false}` turns the state-following images and hover text off.
 
+## Holiday art
+
+From **December 1 to January 6** (your computer's local time, both days included, every
+year) the built-in art turns festive: Clawd, the Codex terminal, the Antigravity star and
+the idle Nightglass lens all put on their holiday look, in every state. It's automatic.
+Nothing to turn on, and it switches back by itself on January 7, without a restart.
+
+| Working | Thinking | Waiting on you | Idle |
+| :-: | :-: | :-: | :-: |
+| <img src="../.github/assets/discord/festive/claude-working.gif" alt="Clawd in a Santa hat, hammering, the working state" width="160" height="160" /> | <img src="../.github/assets/discord/festive/claude-thinking.gif" alt="Clawd in a Santa hat typing at a laptop, the thinking state" width="160" height="160" /> | <img src="../.github/assets/discord/festive/claude-waiting.gif" alt="Clawd in a Santa hat with a red exclamation mark, the waiting on you state" width="160" height="160" /> | <img src="../.github/assets/discord/festive/claude-idle.gif" alt="Clawd asleep in a Santa hat with floating Zs, the idle state" width="160" height="160" /> |
+| <img src="../.github/assets/discord/festive/codex-working.gif" alt="The Codex terminal in festive trim, typing, the working state" width="160" height="160" /> | <img src="../.github/assets/discord/festive/codex-thinking.gif" alt="The Codex terminal in festive trim looking up at a trail of dots, the thinking state" width="160" height="160" /> | <img src="../.github/assets/discord/festive/codex-waiting.gif" alt="The Codex terminal in festive trim hopping under a yellow exclamation mark, the waiting on you state" width="160" height="160" /> | <img src="../.github/assets/discord/festive/codex-idle.gif" alt="The Codex terminal in festive trim, asleep, the idle state" width="160" height="160" /> |
+| <img src="../.github/assets/discord/festive/antigravity-working.gif" alt="The Antigravity star with festive lights over a filling code bar, the working state" width="160" height="160" /> | <img src="../.github/assets/discord/festive/antigravity-thinking.gif" alt="The Antigravity star with festive lights watching a trail of dots, the thinking state" width="160" height="160" /> | <img src="../.github/assets/discord/festive/antigravity-waiting.gif" alt="The Antigravity star with festive lights beside an amber exclamation mark, the waiting on you state" width="160" height="160" /> | <img src="../.github/assets/discord/festive/antigravity-idle.gif" alt="The Antigravity star with dimmed festive lights, asleep, the idle state" width="160" height="160" /> |
+
+Rows: Claude Code, Codex, Antigravity. The idle Nightglass art, shown when none of them is
+active, has a festive version too ([idle-512.gif](../.github/assets/discord/festive/idle-512.gif)).
+
+- **Your own images always win.** Any slot you filled in (a state slot, **Claude Code**,
+  **Codex**, **Antigravity** or **Idle**) keeps showing your image, in season or not.
+  Festive art only replaces what an empty slot shows. **System → Discord images** says
+  so while the season is on.
+- **Switch it off:** **System → Discord images → Holiday art (Dec 1 – Jan 6)**, or
+  `{"discordFestive": false}`. There is no "always on": outside the window the usual
+  art shows.
+- **Static art stays static.** With `discordShowState: false` the presence shows the plain art keys
+  all year and the dashboard says the holiday art isn't in use.
+- **Built releases only.** A copy run straight from source before the holiday art is pinned to a
+  commit keeps the usual art rather than linking to files that can't be loaded yet.
+- `"discordShowState": false` still means static art (`claude`, `codex` and the idle
+  key), season or not.
+- Like the rest of the built-in art, these are `https://` links to files in this
+  repository (the 512 px ones, pinned to one commit so they never change); Discord's
+  media proxy loads them, Nightglass makes no request.
+- The set is original Nightglass art, with the Clawd frames in the same fan-art spirit as
+  the set below. How it was drawn:
+  [`.github/assets/discord/README.md`](../.github/assets/discord/README.md).
+
 ## Animated GIFs: the Clawd set
 
 Discord animates a GIF or animated WebP only when it's given as an **https link**.
@@ -184,7 +220,8 @@ disappears on Discord's dark themes.
 | `discordRotateSecs` | `45` | Seconds per page, 15 to 300. |
 | `discordShowModel` | on | `false` hides the model · effort · sessions line. |
 | `discordShowState` | on | `false` turns off the state-following images and hover text. |
+| `discordFestive` | automatic | Holiday art, Dec 1 to Jan 6 (local time). Absent or `true`: festive built-in art in season. `false`: never. |
 | `discordClaudeImage` · `discordClaudeWorkingImage` · `discordClaudeThinkingImage` · `discordClaudeWaitingImage` · `discordCodexImage` · `discordAntigravityImage` · `discordLargeImage` | built-in art (Claude slots: the animated Clawd; Codex and Antigravity: their animated sets) | One art-asset key or `https://` link per slot (see the table above). |
 
-The dashboard's **Save images** button uses `POST /api/discord/images`; see the
-[HTTP API](api.md).
+The dashboard's **Save images** button uses `POST /api/discord/images` and the **Holiday
+art** switch uses `POST /api/discord/festive`; see the [HTTP API](api.md).

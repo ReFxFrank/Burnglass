@@ -179,6 +179,10 @@
 .sec-system .imgs .field > label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sec-system .imgs .input { width: 100%; min-width: 0; }
 .sec-system .disc-form .formacts { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.sec-system .disc-festive { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 14px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.sec-system .disc-festive .hint { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.sec-system .disc-festive .hint.bad { color: var(--crit); }
+.sec-system .disc-festive-t { color: var(--text); }
 .sec-system .disc-msg { min-width: 0; overflow-wrap: anywhere; }
 .sec-system .disc-msg.ok { color: var(--good); }
 .sec-system .disc-msg.bad { color: var(--crit); }

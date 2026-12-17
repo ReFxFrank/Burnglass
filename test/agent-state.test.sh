@@ -12,6 +12,10 @@
 # image check) never see — so there the fixture pids come from keeper
 # processes whose REAL Windows pid is read back (see "fixture pids" below).
 set -u
+# The built-in art is festive from Dec 1 to Jan 6 (local time); every phase
+# below asserts the usual art, so the season decision is pinned to June.
+# test/discord-festive.test.sh owns the season (it sets this hook itself).
+export PULSE_DISCORD_FESTIVE_NOW=2026-06-15
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TMP=$(mktemp -d)
 SRV=""; MOCK=""; OTHER=""; NODEP=""; LIVEK=""

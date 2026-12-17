@@ -24,7 +24,7 @@
 // pre-redesign server panel: /api/update/check, /api/update/install (then poll GET
 // /api/health until the version changes → reload), /api/meters/enable|disable,
 // /api/discord/enable|disable, /api/discord/images (JSON body, ONLY the edited
-// slots), /api/meshy/enable|disable (+ key in the BODY via MeshyKeyForm),
+// slots), /api/discord/festive (JSON {enabled}: the Holiday art switch), /api/meshy/enable|disable (+ key in the BODY via MeshyKeyForm),
 // /api/anthropic-api/enable|disable + /api/anthropic-api/key (Admin key in the BODY, MeshyKeyForm),
 // /api/tray/…, /api/strip/…, /api/startup/enable|disable,
 // /api/currency/set?code[&rate] (then lib.requestRefresh → a fresh payload),
@@ -1123,7 +1123,11 @@ const DISCORD_IMAGE_ROWS = [
 ];
 const rowValues = (src) => Object.fromEntries(DISCORD_IMAGE_ROWS.map(([k]) => [k, (src && src[k]) || '']));
 
-export function DiscordImagesForm({ images, idPrefix, configPath = 'config.json' }) {
+// During the holiday season (payload.discord.festive.active) an empty slot shows
+// the festive set, so the placeholders say so instead of naming the usual art.
+const festivePlaceholder = (def, festive) => (festive && festive.active ? 'holiday art (animated)' : def);
+
+export function DiscordImagesForm({ images, idPrefix, configPath = 'config.json', festive = null }) {
   const fromServer = rowValues(images);
   const sig = DISCORD_IMAGE_ROWS.map(([k]) => fromServer[k]).join('\n');
   // The dashboard polls every ~10 s, so right after a save the props are
@@ -1168,7 +1172,7 @@ export function DiscordImagesForm({ images, idPrefix, configPath = 'config.json'
               type="text"
               spellCheck={false}
               autoComplete="off"
-              placeholder={def}
+              placeholder={k === 'idle' || k === 'antigravity' ? (festive && festive.active ? (k === 'idle' ? 'holiday art (animated)' : 'empty: the Idle image, else holiday art (animated)') : def) : festivePlaceholder(def, festive)}
               value={shown[k]}
               disabled={busy}
               onChange={(e) => edit(k, e.target.value)}
@@ -1188,7 +1192,51 @@ export function DiscordImagesForm({ images, idPrefix, configPath = 'config.json'
   );
 }
 
-function DiscordImages({ discord, configPath }) {
+// Holiday art: built-in art turns festive from Dec 1 to Jan 6 (local time).
+// Automatic by default; this switch is the opt-out. Images you set always win.
+// The whole festive block of the save reply is kept until a NEWER poll arrives,
+// so the switch, its hint and the image placeholders (which read `active`)
+// all follow the reply at once instead of the stale props.
+const FESTIVE_DEFAULT = { enabled: true, active: false, season: false, from: '12-01', to: '01-06' };
+function useFestive(polled) {
+  const base = polled || FESTIVE_DEFAULT;
+  const sig = JSON.stringify(base);
+  const [sent, setSent] = useState(null); // { festive, sig } — the reply until a newer poll arrives
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  useEffect(() => { if (sent && sent.sig !== sig) setSent(null); }, [sig, sent]);
+  const festive = sent && sent.sig === sig ? sent.festive : base;
+  async function change(next) {
+    if (busy) return;
+    setBusy(true); setMsg(null);
+    try {
+      const r = await postJson('/api/discord/festive', { enabled: next });
+      const got = r && r.discord && r.discord.festive;
+      setSent({ festive: got ? { ...FESTIVE_DEFAULT, ...got } : { ...base, enabled: next }, sig });
+    } catch (e) { setMsg('Couldn’t save: ' + e.message); }
+    setBusy(false);
+  }
+  return { festive, busy, msg, change };
+}
+
+function FestiveSwitch({ festive, busy, msg, onChange, canEdit, id }) {
+  if (!canEdit) return null;
+  const f = festive;
+  const hint = msg ? msg
+    : !f.enabled ? 'Off: the usual built-in art stays all year.'
+      : f.active ? 'On now. Any image you set below still replaces it.'
+        : f.season ? 'It’s the holiday season, but this copy isn’t showing holiday art (live-state art is off, or this is an unreleased build).'
+          : 'Automatic: the built-in art turns festive from Dec 1 to Jan 6.';
+  return (
+    <div className="disc-festive">
+      <Switch checked={f.enabled} busy={busy} disabled={busy} onChange={onChange} label="Holiday art (Dec 1 – Jan 6)" id={id} />
+      <span className="disc-festive-t"><b>Holiday art (Dec 1 – Jan 6)</b></span>
+      <span className={cx('hint', msg && 'bad')} role="status" aria-live="polite">{hint}</span>
+    </div>
+  );
+}
+
+function DiscordImages({ discord, configPath, canEdit = true }) {
   const phone = useMedia(BP.sm);
   const [open, setOpen] = useState(false);
   const bodyId = useId();
@@ -1222,7 +1270,8 @@ function DiscordImages({ discord, configPath }) {
             Claude Code image first, if you set one). Discord fetches the link, not {BRAND}, and anyone who can see your
             presence can see where it’s hosted. Avoid Discord attachment links, which expire.
           </p>
-          <DiscordImagesForm images={discord.images} idPrefix={bodyId + '-'} configPath={configPath} />
+          <FestiveSwitch festive={fest.festive} busy={fest.busy} msg={fest.msg} onChange={fest.change} canEdit={canEdit} id={bodyId + '-festive'} />
+          <DiscordImagesForm images={discord.images} idPrefix={bodyId + '-'} configPath={configPath} festive={fest.festive} />
         </div>
       ) : null}
     </Panel>
@@ -1297,7 +1346,8 @@ export function SystemPanel({ data, gfx, theme, notify, thresholds, onStopped })
     <>
       <ServerColumn data={data} gfx={gfx} theme={theme} onStopped={onStopped} host={host} />
       <Integrations data={data} notify={notify} thresholds={thresholds} ovr={ovr} />
-      {discordOn ? <DiscordImages discord={discord} configPath={homePath(data, 'config.json')} /> : null}
+      {discordOn ? <DiscordImages discord={discord} configPath={homePath(data, 'config.json')}
+        canEdit={!(data.access && (data.access.mode === 'phone' || data.access.readOnly))} /> : null}
       <LogTail />
     </>
   );

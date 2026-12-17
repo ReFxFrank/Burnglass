@@ -85,12 +85,20 @@ SLUG=$(sed -n "s/^const UPDATE_REPO = '\([^']*\)';.*/\1/p" "$ROOT/server.js" | h
 CHK=$ROOT/build/check-release-slug.mjs
 if [ -z "$SLUG" ]; then fail "slug guard: no UPDATE_REPO line in server.js"
 else
-  node "$CHK" "$SLUG" >/dev/null 2>&1 && pass "slug guard: passes in the repo server.js names ($SLUG)" \
+  # server.js holds the holiday art's __FESTIVE_SHA__ placeholder until the
+  # release manager pins it (v3.0.3), and the guard refuses the placeholder by
+  # design — so the slug checks run against a copy with a known commit filled in
+  # whatever the checkout holds (the placeholder is asserted in
+  # test/discord-festive.test.sh).
+  sed -e "s#^\(const DISCORD_FESTIVE_ART_BASE = 'https://raw.githubusercontent.com/[^/]*/[^/]*/\)[^/]*/#\1__FESTIVE_SHA__/#" \
+      -e "s/__FESTIVE_SHA__/$(printf 'abcdef0123%.0s' 1 2 3 4)/" "$ROOT/server.js" > "$T/server-pinned.js"
+  PIN=$T/server-pinned.js
+  node "$CHK" "$SLUG" "$PIN" >/dev/null 2>&1 && pass "slug guard: passes in the repo server.js names ($SLUG)" \
     || fail "slug guard: fails in its own repo ($SLUG)"
   lower=$(printf '%s' "$SLUG" | tr 'A-Z' 'a-z')
-  node "$CHK" "$lower" >/dev/null 2>&1 && pass "slug guard: GitHub slugs compare case-insensitively" \
+  node "$CHK" "$lower" "$PIN" >/dev/null 2>&1 && pass "slug guard: GitHub slugs compare case-insensitively" \
     || fail "slug guard: a lower-case spelling of $SLUG was refused"
-  out=$(node "$CHK" ReFxFrank/Burnglass 2>&1); rc=$?
+  out=$(node "$CHK" ReFxFrank/Burnglass "$PIN" 2>&1); rc=$?
   [ $rc = 1 ] && printf '%s' "$out" | grep -q '^::error::.*built in ReFxFrank/Burnglass' \
     && pass "slug guard: a release dispatched before the repo rename fails with an ::error::" \
     || fail "slug guard: built in ReFxFrank/Burnglass, rc=$rc: $out"
@@ -98,12 +106,12 @@ else
   [ $rc = 1 ] && pass "slug guard: no repository given = fail closed" || fail "slug guard: no repo, rc=$rc: $out"
   # A Discord art base left on another slug is caught too (fixture copy).
   sed "s#^\(const DISCORD_EXTRA_ART_BASE = 'https://raw.githubusercontent.com/\)[^/]*/[^/]*/#\1ReFxFrank/Burnglass/#" \
-    "$ROOT/server.js" > "$T/server-slug.js"
+    "$PIN" > "$T/server-slug.js"
   out=$(node "$CHK" "$SLUG" "$T/server-slug.js" 2>&1); rc=$?
   [ $rc = 1 ] && printf '%s' "$out" | grep -q 'DISCORD_EXTRA_ART_BASE = ReFxFrank/Burnglass' \
     && pass "slug guard: a Discord art base on an old slug fails the release" \
     || fail "slug guard: mismatched DISCORD_EXTRA_ART_BASE not caught (rc=$rc): $out"
-  sed '/^const UPDATE_REPO = /d' "$ROOT/server.js" > "$T/server-noslug.js"
+  sed '/^const UPDATE_REPO = /d' "$PIN" > "$T/server-noslug.js"
   node "$CHK" "$SLUG" "$T/server-noslug.js" >/dev/null 2>&1 && fail "slug guard: a server.js without UPDATE_REPO passed" \
     || pass "slug guard: a server.js without UPDATE_REPO fails closed"
 fi
@@ -113,6 +121,12 @@ awk '/- name: Repo slug matches server.js/{s=NR} /node build\/check-release-slug
   && ! sed -n '/- name: Repo slug matches server.js/,/- name: Build frontend/p' "$RELEASE_YML" | grep -q 'continue-on-error' \
   && pass "release.yml runs the slug guard before Build frontend, failure not tolerated" \
   || fail "release.yml: no strict 'Repo slug matches server.js' step before Build frontend"
+# ...and proves the pinned holiday-art commit exists and holds the festive files
+# (the slug guard alone only checks the shape of the ref).
+awk '/- name: Holiday art commit holds the files/{s=NR} /node build\/check-release-slug.mjs --verify-git "\$GITHUB_REPOSITORY"/{r=NR} /- name: Build frontend/{b=NR} END{exit !(s && r > s && b > r)}' "$RELEASE_YML" \
+  && ! sed -n '/- name: Holiday art commit holds the files/,/- name: Build frontend/p' "$RELEASE_YML" | grep -q 'continue-on-error' \
+  && pass "release.yml verifies the holiday-art commit (--verify-git) before Build frontend, failure not tolerated" \
+  || fail "release.yml: no strict 'Holiday art commit holds the files' step before Build frontend"
 
 # Installer (text checks; ISCC can't run here): every strip exe this folder
 # already holds is refreshed whatever the strip task says — a stale

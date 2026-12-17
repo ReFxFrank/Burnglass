@@ -70,7 +70,7 @@ const zlib = require('zlib'); // zstdDecompressSync (Node >= 22.15 / 23.8) for c
 
 // Version — keep in sync with package.json (build/make-exe.mjs enforces this).
 // The constant keeps its v1 NAME: make-exe's drift check greps for it.
-const PULSE_VERSION = '3.0.2';
+const PULSE_VERSION = '3.0.3';
 // Product name (Burnglass in 2.0–2.7, Pulse up to v1.34). Must equal web/src
 // lib.js BRAND; sent as payload.brand and /api/health brand. BRAND_SLUG is the
 // lowercase file / exe / User-Agent form. The data folder keeps its Burnglass
@@ -11417,13 +11417,56 @@ const DISCORD_DEFAULT_ART_BASE = 'https://raw.githubusercontent.com/ReFxFrank/Ni
 // SHA (a short SHA can turn ambiguous and 404 later). Same rules as the Clawd
 // base: never move or delete these files at that commit; a new set gets a new base.
 const DISCORD_EXTRA_ART_BASE = 'https://raw.githubusercontent.com/ReFxFrank/Nightglass/6ded8285b7f84b7098ebdee062d5c4aec42eb6b5/.github/assets/discord/';
+// Holiday art (v3.0.3): the festive set under .github/assets/discord/festive/.
+// PINNED like the Codex base — the release manager replaces the placeholder
+// below with the FULL 40-hex commit that first holds the art, before the
+// release is built (build/check-release-slug.mjs fails while anything but a
+// 40-hex SHA is still there, and checks in CI that the commit really holds the
+// files). Same rules as the other bases: never move or delete those files at
+// that commit; a new set gets a new base.
+const DISCORD_FESTIVE_ART_BASE = 'https://raw.githubusercontent.com/ReFxFrank/Nightglass/74e05a9923ff9940d423be1574e9209840a91be3/.github/assets/discord/festive/';
+// A copy that still carries the placeholder (run from source, a VPS clone made
+// between the art commit and the pin commit) must never publish links that 404:
+// the holiday art is offered only when the base is pinned to a full commit, so
+// such a copy keeps the usual art and payload.discord.festive says so.
+const DISCORD_FESTIVE_PINNED = /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/[0-9a-f]{40}\/\.github\//.test(DISCORD_FESTIVE_ART_BASE);
+// The season: Dec 1 00:00 → Jan 6 23:59:59.999, LOCAL time, inclusive, every
+// year (the window crosses New Year, so the test is month/day, not a range of
+// one year). PULSE_DISCORD_FESTIVE_NOW (an ISO date / date-time; a bare date
+// or a time without a zone is LOCAL) replaces "now" for THIS decision only —
+// a test hook; nothing else in the server reads it.
+const DISCORD_FESTIVE_WINDOW = { from: '12-01', to: '01-06' };
+function discordFestiveClock() {
+  const raw = envv('DISCORD_FESTIVE_NOW');
+  if (raw) {
+    const t = String(raw).trim();
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t);
+    const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(t);
+    if (!isNaN(d.getTime())) return d;
+  }
+  return new Date();
+}
+function festiveSeason(now) {
+  const d = now == null ? discordFestiveClock() : new Date(now);
+  if (isNaN(d.getTime())) return false;
+  const month = d.getMonth(), day = d.getDate(); // local time
+  return month === 11 || (month === 0 && day <= 6);
+}
+// Config discordFestive: absent / true = seasonal (automatic), false = never.
+function discordFestiveEnabled(cfg) { return !cfg || cfg.discordFestive !== false; }
+// "In force": the setting is on, the base is pinned, the state art is on (with
+// discordShowState:false the presence stays static, nothing festive is shown)
+// and the season is on. Everything that picks or reports art asks THIS.
+function discordFestiveActive(cfg) {
+  return discordFestiveEnabled(cfg) && DISCORD_FESTIVE_PINNED && !(cfg && cfg.discordShowState === false) && festiveSeason();
+}
 // The Claude Code large image for a live state (working|thinking|waiting|idle|
 // null): the user's state link > their Claude Code image > the built-in
 // animated Clawd (idle/unknown → asleep); state art off → static art.
 function discordClaudeArt(cfg, live) {
   const slot = live && DISCORD_STATE_SLOTS[live];
   return (slot && cfg[slot]) || cfg.discordClaudeImage ||
-    (cfg.discordShowState === false ? 'claude' : DISCORD_DEFAULT_CLAUDE_ART[slot ? live : 'idle']);
+    (cfg.discordShowState === false ? 'claude' : discordClaudeTable(cfg)[slot ? live : 'idle']);
 }
 // Codex / Antigravity large image: the user's own image (for Antigravity, its
 // slot and then the Idle image, as before) > the built-in animated GIF for the
@@ -11435,7 +11478,7 @@ function discordProviderArt(custom, table, fallbackKey, cfg, live) {
 }
 function discordAntigravityArt(cfg, live) {
   return discordProviderArt(cfg.discordAntigravityImage || cfg.discordLargeImage,
-    DISCORD_DEFAULT_ANTIGRAVITY_ART, 'pulse', cfg, live);
+    discordAntigravityTable(cfg), 'pulse', cfg, live);
 }
 const DISCORD_DEFAULT_CLAUDE_ART = {
   working: DISCORD_DEFAULT_ART_BASE + 'working-512.gif',   // hammering
@@ -11455,6 +11498,39 @@ const DISCORD_DEFAULT_ANTIGRAVITY_ART = {
   waiting: DISCORD_EXTRA_ART_BASE + 'antigravity-waiting-512.gif',
   idle: DISCORD_EXTRA_ART_BASE + 'antigravity-idle-512.gif',
 };
+// Festive twins of the three tables (the Claude files carry a claude- prefix
+// there because the festive folder holds all four presences side by side), and
+// the festive idle art — the Nightglass lens, shown where the key 'pulse' is.
+const DISCORD_FESTIVE_CLAUDE_ART = {
+  working: DISCORD_FESTIVE_ART_BASE + 'claude-working-512.gif',
+  thinking: DISCORD_FESTIVE_ART_BASE + 'claude-thinking-512.gif',
+  waiting: DISCORD_FESTIVE_ART_BASE + 'claude-waiting-512.gif',
+  idle: DISCORD_FESTIVE_ART_BASE + 'claude-idle-512.gif',
+};
+const DISCORD_FESTIVE_CODEX_ART = {
+  working: DISCORD_FESTIVE_ART_BASE + 'codex-working-512.gif',
+  thinking: DISCORD_FESTIVE_ART_BASE + 'codex-thinking-512.gif',
+  waiting: DISCORD_FESTIVE_ART_BASE + 'codex-waiting-512.gif',
+  idle: DISCORD_FESTIVE_ART_BASE + 'codex-idle-512.gif',
+};
+const DISCORD_FESTIVE_ANTIGRAVITY_ART = {
+  working: DISCORD_FESTIVE_ART_BASE + 'antigravity-working-512.gif',
+  thinking: DISCORD_FESTIVE_ART_BASE + 'antigravity-thinking-512.gif',
+  waiting: DISCORD_FESTIVE_ART_BASE + 'antigravity-waiting-512.gif',
+  idle: DISCORD_FESTIVE_ART_BASE + 'antigravity-idle-512.gif',
+};
+const DISCORD_FESTIVE_IDLE_ART = DISCORD_FESTIVE_ART_BASE + 'idle-512.gif';
+// The built-in tables IN FORCE right now (evaluated per call — a season that
+// starts or ends while the server runs needs no restart, and nothing caches
+// the choice). A slot the user set never reaches these: the callers check it first.
+function discordClaudeTable(cfg) { return discordFestiveActive(cfg) ? DISCORD_FESTIVE_CLAUDE_ART : DISCORD_DEFAULT_CLAUDE_ART; }
+function discordCodexTable(cfg) { return discordFestiveActive(cfg) ? DISCORD_FESTIVE_CODEX_ART : DISCORD_DEFAULT_CODEX_ART; }
+function discordAntigravityTable(cfg) { return discordFestiveActive(cfg) ? DISCORD_FESTIVE_ANTIGRAVITY_ART : DISCORD_DEFAULT_ANTIGRAVITY_ART; }
+// The idle large image when no provider is active: the user's Idle image >
+// (state art on + season) the festive idle GIF > the frozen key 'pulse'.
+function discordIdleArt(cfg) {
+  return cfg.discordLargeImage || (discordFestiveActive(cfg) ? DISCORD_FESTIVE_IDLE_ART : 'pulse');
+}
 // Working ↔ thinking flip every few seconds — faster than a 15 s tick can
 // show honestly, and every image swap makes viewers reload a GIF. Once one of
 // the two is on screen, the other must persist for the hold before taking
@@ -11512,12 +11588,12 @@ function buildDiscordActivity() {
   if (shown.prov && shown.state && shown.state !== 'idle') prov = shown.prov;
   const live = shown.prov === prov ? shown.state : null;
   const claudeArt = discordClaudeArt(cfg, live);
-  const codexArt = discordProviderArt(cfg.discordCodexImage, DISCORD_DEFAULT_CODEX_ART, 'codex', cfg, live);
+  const codexArt = discordProviderArt(cfg.discordCodexImage, discordCodexTable(cfg), 'codex', cfg, live);
   const antigravityArt = discordAntigravityArt(cfg, live);
   const asset = prov === 'codex' ? codexArt
     : prov === 'claude' ? claudeArt
     : prov === 'antigravity' ? antigravityArt
-    : (cfg.discordLargeImage || 'pulse');
+    : discordIdleArt(cfg);
   const verb = live && DISCORD_STATE_TEXT[live];
   const assetText = prov === 'codex' ? (verb ? 'OpenAI Codex · ' + verb : 'Using OpenAI Codex')
     : prov === 'claude' ? (verb ? 'Claude Code · ' + verb : 'Using Claude Code')
@@ -11633,19 +11709,38 @@ function discordImagesForPayload() {
   return out;
 }
 
-// Additive: what an EMPTY Claude slot shows (the dashboard's placeholders).
-const DISCORD_IMAGE_DEFAULTS = {
-  claude: DISCORD_DEFAULT_CLAUDE_ART.idle, claudeWorking: DISCORD_DEFAULT_CLAUDE_ART.working,
-  claudeThinking: DISCORD_DEFAULT_CLAUDE_ART.thinking, claudeWaiting: DISCORD_DEFAULT_CLAUDE_ART.waiting,
-  codex: DISCORD_DEFAULT_CODEX_ART.idle,
-  antigravity: DISCORD_DEFAULT_ANTIGRAVITY_ART.idle,
-  idle: 'pulse',
-};
+// Additive: what an EMPTY slot shows RIGHT NOW (the dashboard's placeholders) —
+// the festive set during the season, the frozen v2.0.0 / PR #4 art otherwise.
+// Built from the same deciders the presence uses; with discordShowState:false
+// the presence is static, so an empty slot shows the old art KEYS.
+function discordImageDefaults(cfg) {
+  const idle = discordIdleArt({ ...cfg, discordLargeImage: null });
+  if (cfg && cfg.discordShowState === false) {
+    return { claude: 'claude', claudeWorking: 'claude', claudeThinking: 'claude', claudeWaiting: 'claude', codex: 'codex', antigravity: 'pulse', idle };
+  }
+  const cl = discordClaudeTable(cfg);
+  return {
+    claude: cl.idle, claudeWorking: cl.working, claudeThinking: cl.thinking, claudeWaiting: cl.waiting,
+    codex: discordCodexTable(cfg).idle,
+    antigravity: discordAntigravityTable(cfg).idle,
+    idle,
+  };
+}
+// Additive payload.discord.festive: the setting, whether holiday art is IN FORCE
+// now (`active` = enabled + pinned + state art on + season, what an empty slot
+// really shows), and `season` = the calendar window alone (so the dashboard
+// can tell "out of season" from "season, but not applied").
+function discordFestiveForPayload(cfg) {
+  const enabled = discordFestiveEnabled(cfg);
+  return { enabled, active: discordFestiveActive(cfg), season: festiveSeason(), from: DISCORD_FESTIVE_WINDOW.from, to: DISCORD_FESTIVE_WINDOW.to };
+}
 function discordForPayload() {
+  const cfg = readConfig();
   const images = discordImagesForPayload();
-  images.defaults = DISCORD_IMAGE_DEFAULTS;
-  if (!discordEnabled()) return { enabled: false, status: 'off', images };
-  return { enabled: true, status: discordState.status === 'off' ? 'connecting' : discordState.status, error: discordState.error, images };
+  images.defaults = discordImageDefaults(cfg);
+  const festive = discordFestiveForPayload(cfg);
+  if (!discordEnabled()) return { enabled: false, status: 'off', images, festive };
+  return { enabled: true, status: discordState.status === 'off' ? 'connecting' : discordState.status, error: discordState.error, images, festive };
 }
 
 // ---------------------------------------------------------------------------
@@ -14513,6 +14608,31 @@ function startServer(port, host, opts) {
         });
         return;
       }
+      if (route === '/api/discord/festive') {
+        // Holiday art (v3.0.3): JSON {enabled: boolean} → config discordFestive
+        // (true = seasonal, false = never; absent = seasonal). Loopback only —
+        // NOT one of PHONE_EDIT_ROUTES. The write is VERIFIED by re-reading
+        // config.json, so a locked file can't claim a setting that didn't stick.
+        if (!allowMutation(req, res)) return;
+        readJsonBody(req, 1024, (bodyErr, body) => {
+          const reply = (code, obj) => {
+            res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify(obj));
+          };
+          if (bodyErr) return reply(400, { ok: false, error: bodyErr.message });
+          if (typeof body.enabled !== 'boolean') return reply(400, { ok: false, error: 'enabled must be true or false' });
+          const wrote = writeConfig({ discordFestive: body.enabled });
+          const back = wrote ? readConfigStrict() : null;
+          if (!wrote || !back || back.discordFestive !== body.enabled) {
+            return reply(500, { ok: false, error: 'couldn’t save config.json (' + (configWriteError || configReadError || 'unknown error') + '): holiday art is unchanged', discord: discordForPayload() });
+          }
+          console.log('[nightglass] discord holiday art ' + (body.enabled ? 'on (seasonal)' : 'off') + ' from the dashboard');
+          discordLastActivity = ''; // publish now rather than on the next tick
+          if (discordEnabled()) discordTick();
+          reply(200, { ok: true, discord: discordForPayload() });
+        });
+        return;
+      }
       if (route === '/api/tray/enable' || route === '/api/tray/disable') {
         if (!allowMutation(req, res)) return;
         const on = route.endsWith('enable');
@@ -16678,6 +16798,8 @@ module.exports = {
   computeBlocks, floorToHour, aggregate, parseAll, tokensOf, localDateStr,
   psQuote, trayScript, summarizeTrayOutput, integrationTargetExists, sameEntry, discordClaudeArt, DISCORD_DEFAULT_CLAUDE_ART,
   discordProviderArt, discordAntigravityArt, DISCORD_DEFAULT_CODEX_ART, DISCORD_DEFAULT_ANTIGRAVITY_ART,
+  festiveSeason, discordFestiveActive, discordIdleArt, discordImageDefaults, DISCORD_FESTIVE_ART_BASE, DISCORD_FESTIVE_PINNED, PHONE_EDIT_ROUTES,
+  DISCORD_FESTIVE_CLAUDE_ART, DISCORD_FESTIVE_CODEX_ART, DISCORD_FESTIVE_ANTIGRAVITY_ART, DISCORD_FESTIVE_IDLE_ART,
   parseFile, parseEffortArgs, parseEffortStdout, mergeModes, annotateModes, discordIpcCandidates,
   fmtMoney, parseEcbXml, currencyInfo, usableCurrency, statusLineToolName, statusLineScriptToken, statusLineForwardsToUs, newLoginLatch, loginLatchHolds,
   sqliteOpen, sqliteTable, pbFields, parseAntigravityFile, antigravityModel,

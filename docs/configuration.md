@@ -86,6 +86,7 @@ See [Discord Rich Presence](discord.md).
 | `discordRotateSecs` | `45` | Seconds per page (Today, Past 7 days, All-time), 15 to 300. |
 | `discordShowModel` | on | `false` hides the model · effort · sessions line. |
 | `discordShowState` | on | `false` turns off the images and hover text that follow Claude's live state. |
+| `discordFestive` | automatic | Holiday art: from Dec 1 to Jan 6 (local time) the built-in Discord art is festive. Absent or `true` = seasonal; `false` = never. A slot you set always wins. See [Discord Rich Presence](discord.md#holiday-art). |
 | `discordClaudeImage` | `claude` | The **Claude Code** image, also the fallback for an empty state slot. |
 | `discordClaudeWorkingImage` | the Claude Code image | Shown while Claude is working. |
 | `discordClaudeThinkingImage` | the Claude Code image | Shown while Claude is thinking. |
