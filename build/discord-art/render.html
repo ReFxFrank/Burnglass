@@ -1,0 +1,46 @@
+<!doctype html>
+<!-- Nightglass Discord art — the render page. capture.mjs opens it in headless Edge as
+     render.html?anims=claude-working,idle and steps every frame through window.NG.
+     Open it in a browser with &play=<name> to watch one animation loop (preview only). -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Nightglass Discord art</title>
+<style>
+  html, body { margin: 0; background: #232428; color: #ccc; font: 13px system-ui, sans-serif; }
+  canvas { display: block; margin: 24px auto; }
+</style>
+<script src="lib/ng.js"></script>
+<script src="lib/codex.js"></script>
+<script src="lib/topper.js"></script>
+</head>
+<body>
+<script>
+(function () {
+  const q = new URLSearchParams(location.search);
+  const names = (q.get('anims') || '').split(',').map((s) => s.trim()).filter(Boolean);
+  window.NG_ERRORS = [];
+  window.addEventListener('error', (e) => window.NG_ERRORS.push(String(e.message || e)));
+  let left = names.length;
+  const done = () => {
+    window.NG_READY = true;
+    const play = q.get('play');
+    if (play && window.NG.anims[play]) { // live preview (wall clock is fine here — nothing is captured)
+      const a = window.NG.anims[play], cv = document.createElement('canvas'); cv.width = cv.height = 512;
+      document.body.appendChild(cv); const g = cv.getContext('2d'); const t0 = performance.now();
+      const tick = () => { const t = ((performance.now() - t0) / 1000 / a.seconds) % 1; g.drawImage(window.NG.drawAt(play, t), 0, 0); requestAnimationFrame(tick); };
+      tick();
+    }
+  };
+  if (!left) done();
+  for (const n of names) {
+    if (!/^[a-z0-9-]+$/.test(n)) { window.NG_ERRORS.push('bad animation name ' + n); if (!--left) done(); continue; }
+    const s = document.createElement('script'); s.src = 'anims/' + n + '.js';
+    s.onload = () => { if (!--left) done(); };
+    s.onerror = () => { window.NG_ERRORS.push('could not load anims/' + n + '.js'); if (!--left) done(); };
+    document.body.appendChild(s);
+  }
+})();
+</script>
+</body>
+</html>
