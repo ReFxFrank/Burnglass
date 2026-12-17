@@ -11427,7 +11427,7 @@ const DISCORD_EXTRA_ART_BASE = 'https://raw.githubusercontent.com/ReFxFrank/Nigh
 // 40-hex SHA is still there, and checks in CI that the commit really holds the
 // files). Same rules as the other bases: never move or delete those files at
 // that commit; a new set gets a new base.
-const DISCORD_FESTIVE_ART_BASE = 'https://raw.githubusercontent.com/ReFxFrank/Nightglass/__FESTIVE_SHA__/.github/assets/discord/festive/';
+const DISCORD_FESTIVE_ART_BASE = 'https://raw.githubusercontent.com/ReFxFrank/Nightglass/8243230fa20d981ad5f26154ad6792e18e5375e3/.github/assets/discord/festive/';
 // Extension of the 512 px files Discord gets (build/check-release-slug.mjs reads the
 // names below from the festiveArt('…') calls + this constant).
 const DISCORD_FESTIVE_EXT = '.webp';

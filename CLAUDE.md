@@ -219,7 +219,10 @@ can see and breaks that handoff:
   thirteen `<name>-512.gif` in `.github/assets/discord/festive/`); every shipped
   3.0.3 copy links there. It is no longer in the source or the working tree —
   it lives in git history; never rewrite that history.
-  (2) **v3.0.4, transparent animated WebP**: `DISCORD_FESTIVE_ART_BASE` carries the
+  (2) **v3.0.4, transparent animated WebP**: the FULL commit
+  **`8243230fa20d981ad5f26154ad6792e18e5375e3`** (thirteen `<name>-512.webp`,
+  pinned in v3.0.4; every shipped 3.0.4 copy links there). The procedure for a
+  future set: `DISCORD_FESTIVE_ART_BASE` carries the
   literal placeholder `__FESTIVE_SHA__` in source and the release manager
   replaces it with the FULL 40-hex commit that first holds the thirteen
   `claude-/codex-/antigravity-<state>-512.webp` + `idle-512.webp` files BEFORE
@@ -230,7 +233,7 @@ can see and breaks that handoff:
   HEAD — a copy with the placeholder shows no holiday art). After the pin,
   those files at that commit must stay forever; a new holiday set gets a new
   base. The suites test both forms (they rebuild placeholder / pinned copies
-  themselves). Record the pinned SHA here after the v3.0.4 release.
+  themselves).
 - Discord client id `DISCORD_CLIENT_ID_DEFAULT` and the art keys `claude`,
   `codex` and **`pulse`** (the idle key — the art behind it is swapped, the
   key is not; a new key would blank the idle art until uploaded + cached).
