@@ -1,5 +1,20 @@
 # Changelog
 
+## v3.0.4 — Transparent holiday art
+
+- **The holiday Discord art now has a transparent background**, so it sits cleanly on any
+  Discord theme: dark, light or a coloured profile theme. The graphite backdrop, the glow
+  behind the character and the floor shadow are gone; the character, its props and the
+  effects (snow, sparkles, ring waves, Zs, thought dots) stay, and the snow keeps a faint
+  cool rim so it shows on a light theme too.
+- Animated **WebP** with a real alpha channel instead of GIF (a GIF has only one-bit
+  transparency; Discord animates an https link to either). Clawd, Codex, Antigravity and the
+  idle Nightglass lens, every state: the same thirteen animations, 512 px for Discord and a
+  160 px preview each.
+- Unchanged: the same Dec 1 – Jan 6 season (local time), the switch in System → Discord
+  images, and your own images always win. 3.0.3 copies keep showing their GIFs from the
+  frozen commit.
+
 ## v3.0.3 — Holiday art for Discord
 
 - **Festive Discord art, automatically, from December 1 to January 6** (your computer's

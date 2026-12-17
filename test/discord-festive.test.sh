@@ -3,7 +3,7 @@
 # server + a mock Discord IPC endpoint. The in-process side (season boundaries,
 # the tables, slot precedence) is phase K of test/discord.test.sh.
 #   A: in season (hook = 2026-12-20): Claude, Codex and the idle presence all
-#      publish the festive GIFs; payload.discord.festive + images.defaults say so.
+#      publish the festive WebP files; payload.discord.festive + images.defaults say so.
 #   B: out of season (hook = 2026-06-15): the frozen v2.0.0 / PR #4 art, 'pulse'.
 #   C: a slot the user set (Claude Code image / Idle image) always wins in season.
 #   D: config discordFestive:false -> the usual art in season (payload agrees).
@@ -180,11 +180,11 @@ GR=$W/gr; mkdir -p "$GR"
   git rev-parse HEAD > "$W/gr-before.txt"
   mkdir -p .github/assets/discord/festive
   for f in idle claude-working claude-thinking claude-waiting claude-idle codex-working codex-thinking codex-waiting codex-idle antigravity-working antigravity-thinking antigravity-waiting antigravity-idle; do
-    case $f in idle) n=idle-512.gif ;; *) n=$f-512.gif ;; esac
-    echo gif > ".github/assets/discord/festive/$n"
+    case $f in idle) n=idle-512.webp ;; *) n=$f-512.webp ;; esac
+    echo webp > ".github/assets/discord/festive/$n"
   done
   git add -A && git commit -q -m art && git rev-parse HEAD > "$W/gr-art.txt"
-  rm .github/assets/discord/festive/codex-idle-512.gif && git add -A && git commit -q -m dropped && git rev-parse HEAD > "$W/gr-partial.txt"
+  rm .github/assets/discord/festive/codex-idle-512.webp && git add -A && git commit -q -m dropped && git rev-parse HEAD > "$W/gr-partial.txt"
 ) >/dev/null 2>&1
 vcheck() { # <name> <sha>  -> "<rc>|<output>"
   sed "s/__FESTIVE_SHA__/$2/" "$SRC" > "$W/g/$1.js"
@@ -221,15 +221,15 @@ const V2 = "https://raw.githubusercontent.com/ReFxFrank/Nightglass/v2.0.0/.githu
 const PR4 = "https://raw.githubusercontent.com/ReFxFrank/Nightglass/6ded8285b7f84b7098ebdee062d5c4aec42eb6b5/.github/assets/discord/";
 
 // A: in season
-ok(imgOf("A-claude") === FB + "claude-idle-512.gif" && txtOf("A-claude") === "Using Claude Code", "A: Claude presence = the festive Clawd (" + imgOf("A-claude") + ")");
-ok(imgOf("A-codex") === FB + "codex-idle-512.gif" && txtOf("A-codex") === "Using OpenAI Codex", "A: Codex presence = the festive Codex art (" + imgOf("A-codex") + ")");
-ok(imgOf("A-idle") === FB + "idle-512.gif" && txtOf("A-idle") === "Nightglass — idle", "A: idle presence = the festive idle GIF, was the key pulse (" + imgOf("A-idle") + ")");
+ok(imgOf("A-claude") === FB + "claude-idle-512.webp" && txtOf("A-claude") === "Using Claude Code", "A: Claude presence = the festive Clawd (" + imgOf("A-claude") + ")");
+ok(imgOf("A-codex") === FB + "codex-idle-512.webp" && txtOf("A-codex") === "Using OpenAI Codex", "A: Codex presence = the festive Codex art (" + imgOf("A-codex") + ")");
+ok(imgOf("A-idle") === FB + "idle-512.webp" && txtOf("A-idle") === "Nightglass — idle", "A: idle presence = the festive idle WebP, was the key pulse (" + imgOf("A-idle") + ")");
 const aSum = rd("sum-A-claude.json").discord;
 ok(aSum.festive && aSum.festive.enabled === true && aSum.festive.active === true && aSum.festive.from === "12-01" && aSum.festive.to === "01-06",
    "A: payload.discord.festive = {enabled, active, from, to} (" + JSON.stringify(aSum.festive) + ")");
 const aDef = aSum.images.defaults;
-ok(aDef.claude === FB + "claude-idle-512.gif" && aDef.claudeWorking === FB + "claude-working-512.gif" && aDef.claudeThinking === FB + "claude-thinking-512.gif" &&
-   aDef.claudeWaiting === FB + "claude-waiting-512.gif" && aDef.codex === FB + "codex-idle-512.gif" && aDef.antigravity === FB + "antigravity-idle-512.gif" && aDef.idle === FB + "idle-512.gif",
+ok(aDef.claude === FB + "claude-idle-512.webp" && aDef.claudeWorking === FB + "claude-working-512.webp" && aDef.claudeThinking === FB + "claude-thinking-512.webp" &&
+   aDef.claudeWaiting === FB + "claude-waiting-512.webp" && aDef.codex === FB + "codex-idle-512.webp" && aDef.antigravity === FB + "antigravity-idle-512.webp" && aDef.idle === FB + "idle-512.webp",
    "A: images.defaults = what an empty slot shows now (festive)");
 ok(aSum.images.claude === null && aSum.images.codex === null && aSum.images.idle === null, "A: the festive art never lands in the user slots");
 for (const n of ["A-claude", "A-codex", "A-idle"]) {
@@ -248,7 +248,7 @@ ok(bSum.images.defaults.claude === V2 + "idle-512.gif" && bSum.images.defaults.c
 
 // C: user slots win
 ok(imgOf("C-claude") === "https://x.test/mine.gif", "C: the Claude Code image set by the user beats the festive Clawd (" + imgOf("C-claude") + ")");
-ok(imgOf("C-idle") === "my_idle_key" && txtOf("C-idle") === "Nightglass — idle", "C: the Idle image set by the user beats the festive idle GIF (" + imgOf("C-idle") + ")");
+ok(imgOf("C-idle") === "my_idle_key" && txtOf("C-idle") === "Nightglass — idle", "C: the Idle image set by the user beats the festive idle WebP (" + imgOf("C-idle") + ")");
 ok(imgOf("C-codex") === "https://x.test/cx.gif", "C: the Codex image set by the user beats the festive Codex art (" + imgOf("C-codex") + ")");
 
 // D: opt-out
@@ -263,7 +263,7 @@ ok(imgOf("E-claude") === "claude" && imgOf("E-idle") === "pulse", "E: discordSho
   const e = rd("sum-E-claude.json").discord, ed = e.images.defaults;
   ok(e.festive.active === false && e.festive.season === true && e.festive.enabled === true, "E: festive.active is false (nothing festive is shown) while the season is still true (" + JSON.stringify(e.festive) + ")");
   ok(ed.claude === "claude" && ed.claudeWorking === "claude" && ed.codex === "codex" && ed.antigravity === "pulse" && ed.idle === "pulse",
-     "E: images.defaults are the static keys, not the festive GIFs (" + JSON.stringify(ed) + ")");
+     "E: images.defaults are the static keys, not the festive WebP files (" + JSON.stringify(ed) + ")");
 }
 
 // H: the unpinned source copy
@@ -289,13 +289,13 @@ ok(codes.off === "200" && off.ok === true && off.discord.festive.enabled === fal
 ok(rd("f-cfg-off.json").discordFestive === false && rd("f-cfg-off.json").discordPresence === true && rd("f-cfg-off.json").discordClientId === "123456789012345678",
    "F: written to config.json as discordFestive:false, other keys kept");
 ok(rd("f-sum-off.json").discord.festive.enabled === false, "F: the next payload agrees");
-ok(codes.on === "200" && on.discord.festive.enabled === true && on.discord.festive.active === true && on.discord.images.defaults.claude === FB + "claude-idle-512.gif" && rd("f-cfg-on.json").discordFestive === true,
+ok(codes.on === "200" && on.discord.festive.enabled === true && on.discord.festive.active === true && on.discord.images.defaults.claude === FB + "claude-idle-512.webp" && rd("f-cfg-on.json").discordFestive === true,
    "F: enabled:true -> 200, festive again, stored as discordFestive:true");
 ok(rd("f-sum-on.json").discord.festive.active === true, "F: and the payload follows");
 {
   const frames = fs.readFileSync(W + "/frames-F.log", "utf8").trim().split("\n").filter(Boolean).map(JSON.parse);
   const imgs = frames.filter((f) => f.op === 1 && f.payload.cmd === "SET_ACTIVITY" && f.payload.args.activity).map((f) => f.payload.args.activity.assets.large_image);
-  ok(imgs[0] === FB + "claude-idle-512.gif" && imgs.includes(V2 + "idle-512.gif") && imgs[imgs.length - 1] === FB + "claude-idle-512.gif",
+  ok(imgs[0] === FB + "claude-idle-512.webp" && imgs.includes(V2 + "idle-512.gif") && imgs[imgs.length - 1] === FB + "claude-idle-512.webp",
      "F: every change republishes at once with 60 s ticks (" + imgs.map((u) => u.split("/").pop()).join(" -> ") + ")");
 }
 const lk = rd("f-locked.json");
@@ -319,8 +319,8 @@ ok(g("sha").rc === 0 && /DISCORD_FESTIVE_ART_BASE/.test(g("sha").out), "G: a ful
 ok(g("vtag").rc === 1 && /not a full 40-hex commit SHA/.test(g("vtag").out), "G: a v-tag is refused (only a full commit is accepted, as documented)");
 for (const n of ["main", "short", "upper"]) ok(g(n).rc === 1 && /^::error::.*DISCORD_FESTIVE_ART_BASE still points at/m.test(g(n).out), "G: a ref that is not a 40-hex commit fails (" + n + ")");
 ok(g("vart").rc === 0 && /holds all 13 files/.test(g("vart").out), "G: --verify-git passes for a commit that holds all 13 festive files (" + g("vart").out.trim().slice(-70) + ")");
-ok(g("vbefore").rc === 1 && /does not hold \.github\/assets\/discord\/festive\/ idle-512\.gif/.test(g("vbefore").out), "G: --verify-git fails for the commit BEFORE the art landed");
-ok(g("vpartial").rc === 1 && /codex-idle-512\.gif/.test(g("vpartial").out) && !/claude-idle-512/.test(g("vpartial").out), "G: --verify-git names the one missing file of a partial set");
+ok(g("vbefore").rc === 1 && /does not hold \.github\/assets\/discord\/festive\/ .*idle-512\.webp/.test(g("vbefore").out), "G: --verify-git fails for the commit BEFORE the art landed");
+ok(g("vpartial").rc === 1 && /codex-idle-512\.webp/.test(g("vpartial").out) && !/claude-idle-512/.test(g("vpartial").out), "G: --verify-git names the one missing file of a partial set");
 ok(g("vtypo").rc === 1 && /::error::.*(cannot be fetched|does not exist)/.test(g("vtypo").out), "G: --verify-git fails for a mistyped 40-hex SHA that no commit has");
 ok(g("vshape").rc === 1, "G: --verify-git still refuses a bad ref shape");
 ok(g("sha").rc === 0 && !/holds all/.test(g("sha").out), "G: without --verify-git only the shape is checked");

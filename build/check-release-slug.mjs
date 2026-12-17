@@ -53,8 +53,6 @@ for (let i = 0; i < argv.length; i++) {
 const repo = (pos[0] || process.env.GITHUB_REPOSITORY || '').trim();
 const serverFile = pos[1] || path.join(here, '..', 'server.js');
 const FESTIVE_DIR = '.github/assets/discord/festive/';
-const FESTIVE_FILES = ['idle-512.gif'].concat(['claude', 'codex', 'antigravity'].flatMap((p) =>
-  ['working', 'thinking', 'waiting', 'idle'].map((st) => p + '-' + st + '-512.gif')));
 
 function fail(msg) {
   console.log('::error::' + msg);
@@ -66,6 +64,13 @@ if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo)) {
 }
 let src;
 try { src = fs.readFileSync(serverFile, 'utf8'); } catch (e) { fail('release slug check: cannot read ' + serverFile + ': ' + e.message); }
+
+// The required files come from server.js itself (festiveArt('<name>') calls + the
+// DISCORD_FESTIVE_EXT constant), so the list can never drift from what is linked.
+const festiveExt = /^const DISCORD_FESTIVE_EXT = '(\.[a-z0-9]+)';/m.exec(src);
+if (!festiveExt) fail('release slug check: no `const DISCORD_FESTIVE_EXT = \'.ext\';` line in ' + serverFile);
+const FESTIVE_FILES = [...new Set([...src.matchAll(/festiveArt\('([a-z0-9-]+)'\)/g)].map((m) => m[1] + festiveExt[1]))];
+if (FESTIVE_FILES.length !== 13) fail('release slug check: expected 13 festiveArt(...) files in ' + serverFile + ', found ' + FESTIVE_FILES.length);
 
 const found = [];
 let festiveRef = null;

@@ -366,10 +366,10 @@ ok(hActs.length >= 2 && hActs[0].payload.args.activity.assets.large_image === "h
   ok(!S.PHONE_EDIT_ROUTES.has("/api/discord/festive") && !S.PHONE_EDIT_ROUTES.has("/api/discord/images") && S.PHONE_EDIT_ROUTES.has("/api/budget/set"),
      "K: /api/discord/festive is NOT a phone-edit route");
   for (const st of ["working", "thinking", "waiting", "idle"]) {
-    ok(C[st] === FB + "claude-" + st + "-512.gif" && X[st] === FB + "codex-" + st + "-512.gif" && G[st] === FB + "antigravity-" + st + "-512.gif",
-       "K: festive files for " + st + " are <presence>-" + st + "-512.gif");
+    ok(C[st] === FB + "claude-" + st + "-512.webp" && X[st] === FB + "codex-" + st + "-512.webp" && G[st] === FB + "antigravity-" + st + "-512.webp",
+       "K: festive files for " + st + " are <presence>-" + st + "-512.webp");
   }
-  ok(S.DISCORD_FESTIVE_IDLE_ART === FB + "idle-512.gif", "K: festive idle (no provider) = idle-512.gif");
+  ok(S.DISCORD_FESTIVE_IDLE_ART === FB + "idle-512.webp", "K: festive idle (no provider) = idle-512.webp");
   for (const u of [].concat(Object.values(C), Object.values(X), Object.values(G), [S.DISCORD_FESTIVE_IDLE_ART])) {
     if (u.length > 256 || !/^https:\/\/[^/\\?#@]/.test(u)) ok(false, "K: " + u + " fails the presence URL rules");
   }
@@ -386,7 +386,7 @@ ok(hActs.length >= 2 && hActs[0].payload.args.activity.assets.large_image === "h
   ok(S.discordImageDefaults({}).codex === X.idle && st4.every((st) => S.discordProviderArt(null, X, "codex", {}, st) === X[st]),
      "K: Codex — the festive table is what an empty slot resolves to");
   ok(st4.every((st) => S.discordAntigravityArt({}, st) === G[st]), "K: Antigravity — every state uses the festive set");
-  ok(S.discordIdleArt({}) === S.DISCORD_FESTIVE_IDLE_ART, "K: no active provider -> the festive idle GIF (was the key 'pulse')");
+  ok(S.discordIdleArt({}) === S.DISCORD_FESTIVE_IDLE_ART, "K: no active provider -> the festive idle WebP (was the key 'pulse')");
   const dflt = S.discordImageDefaults({});
   ok(dflt.claude === C.idle && dflt.claudeWorking === C.working && dflt.claudeThinking === C.thinking && dflt.claudeWaiting === C.waiting &&
      dflt.codex === X.idle && dflt.antigravity === G.idle && dflt.idle === S.DISCORD_FESTIVE_IDLE_ART,
