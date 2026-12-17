@@ -288,9 +288,29 @@ export function ClaudeAccounts({ data, thresholds, viewOnly, onSaved, className 
 }
 
 // ---- Breakdown: By account ------------------------------------------------------------
+// Moves the `_desktop` row into account `key` (a copy; the payload is untouched).
+export function foldDesktop(split, key) {
+  if (!key || !split || !split._desktop) return split;
+  const out = { ...split };
+  const d = out._desktop; delete out._desktop;
+  const a = out[key] || { cost: 0, tokens: 0, messages: 0 };
+  out[key] = { ...a, cost: (a.cost || 0) + (d.cost || 0), tokens: (a.tokens || 0) + (d.tokens || 0), messages: (a.messages || 0) + (d.messages || 0) };
+  return out;
+}
+
 export function AccountSplit({ period, accounts }) {
-  const split = period && period.byAccount;
-  if (!split) return null;
+  const raw = period && period.byAccount;
+  if (!raw) return null;
+  // Claude Desktop signs in on its own, so the server keeps its spend apart
+  // (`_desktop`). When the user has said which account Claude Desktop uses
+  // (accounts.desktopAccount — the same choice the plan value already counts),
+  // that spend IS that account's: fold it into its row here too, display only.
+  const dk = accounts && typeof accounts.desktopAccount === 'string' &&
+    Array.isArray(accounts.list) && accounts.list.some((x) => x.key === accounts.desktopAccount)
+    ? accounts.desktopAccount : null;
+  const split = foldDesktop(raw, dk);
+  const folded = !!(dk && raw._desktop && (raw._desktop.cost > 0 || raw._desktop.messages > 0));
+  const desktopApart = !dk && raw._desktop && (raw._desktop.cost > 0 || raw._desktop.messages > 0);
   const order = (accounts && Array.isArray(accounts.list) ? accounts.list.map((x) => x.key) : []);
   const keys = Object.keys(split).filter((k) => split[k] && (split[k].messages > 0 || split[k].cost > 0));
   keys.sort((x, y) => {
@@ -324,6 +344,7 @@ export function AccountSplit({ period, accounts }) {
                 <span className="cell-name" role="cell" title={special ? SPECIAL_TIP[k] : undefined}>
                   <span className={cx('t', special && 'italic')}>{accountName(accounts, k)}</span>
                   {k === cur ? <Badge tone="good" className="acc-badge">Signed in</Badge> : null}
+                  {folded && k === dk ? <span className="muted acc-incl">incl. Claude Desktop</span> : null}
                 </span>
                 <span className="barcell" role="cell">
                   <MBar value={r.cost} max={max} />
@@ -363,6 +384,8 @@ export function AccountSplit({ period, accounts }) {
       <p className="hint bd-cov">
         Adds up to this period’s {money(total)} of Claude Code spend. {BRAND} learns the split from the moment it first sees an account
         signed in; earlier usage stays Unattributed.
+        {folded ? <> Claude Desktop spend counts under {accountName(accounts, dk)}, the account you set for Claude Desktop.</> : null}
+        {desktopApart ? <> Claude Desktop signs in on its own: mark the account it uses (the Desktop switch under Limits → Plan value) to count it there.</> : null}
       </p>
     </>
   );

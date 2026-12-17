@@ -243,10 +243,12 @@
    By account (AccountSplit from accounts.jsx renders .bd-cq > .tbl.tbl-acct)
    ============================================================================= */
 .sec-breakdown .bd-cq { container-type: inline-size; min-width: 0; }
-.sec-breakdown .tbl-acct .tr { grid-template-columns: minmax(0, 260px) minmax(120px, 1fr) 56px 72px 64px; }
+.sec-breakdown .tbl-acct .tr { grid-template-columns: minmax(0, 340px) minmax(120px, 1fr) 56px 72px 64px; }
 .sec-breakdown .tbl-acct .cell-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .sec-breakdown .tbl-acct .cell-name .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-weight: var(--fw-med); }
 .sec-breakdown .tbl-acct .acc-badge { flex: none; }
+.sec-breakdown .tbl-acct .acc-incl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-2xs); }
+@container bdt (max-width: 619px) { .sec-breakdown .tbl-acct .acc-incl { display: none; } }
 .sec-breakdown .tbl-acct .barcell .v { font: var(--fw-med) var(--fs-sm)/18px var(--font-mono); color: var(--text); }
 .sec-breakdown .tbl-acct .tr:not(.th) .r { font: var(--fw-med) var(--fs-xs)/16px var(--font-mono); color: var(--text-2); }
 /* wide: keep the bar next to its figures instead of a dead run between them */

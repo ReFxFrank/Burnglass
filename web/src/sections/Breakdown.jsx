@@ -392,7 +392,7 @@ export default function Breakdown({ id, data, period }) {
           className="bd-acct"
           title="By account"
           ctx={`${period.label} · Claude Code`}
-          info="Claude Code spend split by the Claude account that was signed in at the time (one Claude Code folder, accounts switched with /login). Claude Desktop sessions sign in on their own and stay apart; time before the first sighting, or a switch while the dashboard server was not running, is Unattributed. Archived days keep the split they were sealed with."
+          info="Claude Code spend split by the Claude account that was signed in at the time (one Claude Code folder, accounts switched with /login). Claude Desktop sessions sign in on their own: they count under the account you set for Claude Desktop (Limits → Plan value), else they stay apart; time before the first sighting, or a switch while the dashboard server was not running, is Unattributed. Archived days keep the split they were sealed with."
         >
           <AccountSplit period={period} accounts={data.accounts} />
         </Panel>

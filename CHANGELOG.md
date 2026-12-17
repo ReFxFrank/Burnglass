@@ -1,5 +1,14 @@
 # Changelog
 
+## v3.0.2 — Claude Desktop counts under its account
+
+- **By account (Breakdown) now counts Claude Desktop spend under the account you set for
+  Claude Desktop** (the Desktop switch under Limits → Plan value), the same way the plan value
+  already did. Before, Desktop spend sat on its own row and the account you use looked almost
+  unused. The row is marked *incl. Claude Desktop* and a note under the table says so; without
+  that setting Desktop stays its own row, with a pointer to the switch. Display only: the payload
+  and exports are unchanged.
+
 ## v3.0.1 — Keep the Claude login fresh
 
 - **Opt-in: Keep the Claude login fresh.** When the account meters find the saved Claude
