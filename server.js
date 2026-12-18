@@ -70,7 +70,7 @@ const zlib = require('zlib'); // zstdDecompressSync (Node >= 22.15 / 23.8) for c
 
 // Version — keep in sync with package.json (build/make-exe.mjs enforces this).
 // The constant keeps its v1 NAME: make-exe's drift check greps for it.
-const PULSE_VERSION = '3.0.4';
+const PULSE_VERSION = '3.0.5';
 // Product name (Burnglass in 2.0–2.7, Pulse up to v1.34). Must equal web/src
 // lib.js BRAND; sent as payload.brand and /api/health brand. BRAND_SLUG is the
 // lowercase file / exe / User-Agent form. The data folder keeps its Burnglass
@@ -2569,6 +2569,7 @@ function parseFile(filePath) {
   const openTools = new Map();
   const convSt = { caveat: false };
   let convKind = null, convTs = 0, convSid = '', sideTs = 0;
+  const desktopLogins = [];     // [{at, key}] — see noteDesktopAccounts
 
   for (const line of lines) {
     if (!line) continue;
@@ -2579,6 +2580,17 @@ function parseFile(filePath) {
       continue; // partial/truncated line — skip
     }
     if (!rec || typeof rec !== 'object') continue;
+
+    // Which account a Claude Desktop session runs with (hashed at once; the
+    // raw ids never leave this line).
+    if (rec.type === 'attachment') {
+      const a = rec.attachment;
+      if (a && a.type === 'credential_org' && rec.entrypoint === 'claude-desktop' && typeof a.accountUuid === 'string') {
+        const at = Date.parse(rec.timestamp), key = claudeAccountKey({ accountUuid: a.accountUuid });
+        if (isFinite(at) && key) desktopLogins.push({ at, key });
+      }
+      continue;
+    }
 
     if (rec.type === 'user' || rec.type === 'assistant' || rec.type === 'system') {
       const t = Date.parse(rec.timestamp);
@@ -2699,7 +2711,7 @@ function parseFile(filePath) {
   const conv = convSid && (convKind || sideTs)
     ? { provider: 'claude', sessionId: convSid, kind: convKind, ts: convTs, open: Array.from(openTools.values()), sideTs }
     : null;
-  return { entries: expanded, sessionMeta, ultracodeSessions, effortEvents, conv };
+  return { entries: expanded, sessionMeta, ultracodeSessions, effortEvents, conv, desktopLogins };
 }
 
 // ---------------------------------------------------------------------------
@@ -4106,6 +4118,7 @@ function parseAll() {
       ultracodeSessions: result.ultracodeSessions || [],
       effortEvents: result.effortEvents || [],
       codexRateSnapshot: result.codexRateSnapshot || null,
+      desktopLogins: result.desktopLogins && result.desktopLogins.length ? result.desktopLogins : null,
       // Codex refuses to archive a thread that still has an active writer, so
       // an archived rollout is never live: one that ended mid-tool must not
       // show "working" for the next 15 minutes. (Its rate readings stay —
@@ -4134,7 +4147,9 @@ function parseAll() {
   // Live conversation state per session: the newest main-thread end state
   // across that session's files, and the newest subagent activity.
   const conv = Object.create(null);
-  for (const { entries, sessionMeta: sm, ultracodeSessions: us, effortEvents: ev, codexRateSnapshot: rs, conv: c } of fileCache.values()) {
+  const desktopLogins = [];
+  for (const { entries, sessionMeta: sm, ultracodeSessions: us, effortEvents: ev, codexRateSnapshot: rs, conv: c, desktopLogins: dl } of fileCache.values()) {
+    if (dl) for (const d of dl) desktopLogins.push(d);
     if (c && c.sessionId) {
       const cur = conv[c.sessionId] || (conv[c.sessionId] = { provider: c.provider, kind: null, ts: 0, open: [], sideTs: 0, sideFiles: [], subFiles: [] });
       if (c.kind && c.ts >= cur.ts) { cur.kind = c.kind; cur.ts = c.ts; cur.open = c.open; cur.provider = c.provider; }
@@ -4187,6 +4202,8 @@ function parseAll() {
       if (Number.isFinite(sm.ts) && sm.ts > c.ts) c.ts = sm.ts;
     }
   }
+
+  noteDesktopAccounts(desktopLogins, merged);
 
   // Anthropic API usage (opt-in): rows from <home>/anthropic-api.json, built
   // into entries (memoized on the store). Keys are 'aa:…', unique by
@@ -5916,11 +5933,11 @@ function computePlanValue(periods, now) {
   };
 }
 // Per-account plan value (2.7.1). An account's spend = its share of the
-// Claude Code split (period.byAccount, list prices) plus, for the ONE account
-// the user says Claude Desktop signs in with, the whole Claude Desktop part
-// (byAccount._desktop — Desktop signs in on its own, so Nightglass can't tell
-// its account; the user's setting applies to every day shown, not from when it
-// was set). Unattributed / cloud / other-model rows count toward no account.
+// Claude Code split (period.byAccount, list prices — Claude Desktop included
+// where its sessions recorded the account) plus, for the ONE account the user
+// picked, the Claude Desktop usage with no recorded account
+// (byAccount._desktop; the setting applies to every day shown, not from when
+// it was set). Unattributed / cloud / other-model rows count toward no account.
 // Account-level like the global plan: computed from the unfiltered periods.
 function accountPlanOf(r) {
   return storedUsd(r || {}, 'planCost', 'planCurrency', 'planAmount');
@@ -5948,6 +5965,7 @@ function accountPlanValues(last30, list, curKey, elapsedFraction) {
       currency: cost ? p.currency : null,
       amount: cost ? p.amount : null,
       desktop: k === desk,
+      desktopSeen: accountsState.desktopTimeline.some((t) => t.key === k), // additive (3.0.5)
       spend30,
       multiplier: cost ? spend30 / cost : null,
       months: monthPeriods.map((mp) => {
@@ -8442,6 +8460,8 @@ const accountsState = {
   ident: null,
   identWrite: null,                // {key, at}: the last REWRITE of Claude Code's account file seen (its mtime) and who it named
   desktopAccount: null,            // key the user says Claude Desktop signs in with (plan value only; persisted)
+  desktopTimeline: [],             // [{at, key}] ascending: the account Claude Desktop's own sessions recorded (persisted)
+  lastUse: { code: 0, desktop: 0 }, // newest Claude usage per sign-in: which of the two is in use now
   dirty: false,
   lastWriteAt: 0,
 };
@@ -8500,6 +8520,18 @@ function planWord(s) {
   if (!/^[a-z0-9_ -]{1,24}$/.test(t)) return null;
   return t.split(/[_ ]+/).filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') || null;
 }
+// The plan's name from Claude Code's own account profile (oauthAccount), which
+// belongs to exactly this account and which Claude Code keeps refreshing:
+// planDisplayName ("Ultra") when it is there, else the tier — organizationType
+// is claude_max for BOTH Max and Ultra (the former Max 20x), so only the
+// rate-limit tier tells them apart — else organizationType itself.
+function profilePlan(o) {
+  const named = planWord(typeof o.planDisplayName === 'string' ? o.planDisplayName.trim().replace(/^claude[ _-]+/i, '') : null);
+  if (named) return named;
+  const type = planWord(o.organizationType);
+  if (type === 'Max' && /_max_20x$/i.test(String(o.organizationRateLimitTier || ''))) return 'Ultra';
+  return type;
+}
 function claudeAccountKey(o) {
   const uuid = typeof o.accountUuid === 'string' ? o.accountUuid.trim().toLowerCase() : '';
   if (uuid && uuid.length <= 200 && !HAS_CONTROL.test(uuid)) {
@@ -8525,7 +8557,7 @@ function identityFromOauthAccount(o) {
     name: cleanAccountText(o.displayName, 40),
     email: maskEmail(o.emailAddress),
     org: cleanAccountText(o.organizationName, 40),
-    plan: planWord(o.organizationType),
+    plan: profilePlan(o),
   };
 }
 // Read-only, memoized by path + mtime + size. Only the extracted fields above
@@ -8600,7 +8632,11 @@ function cleanAccountRecord(r, now) {
   const e = typeof r.email === 'string' && /^[^\s@]\*\*\*@[^\s@]+$/.test(r.email) && r.email.length <= 80 && !HAS_CONTROL.test(r.email) ? r.email : null;
   if (e) out.email = e;
   const o = cleanAccountText(r.org, 40); if (o) out.org = o;
-  const p = typeof r.plan === 'string' ? planWord(r.plan) : null; if (p) out.plan = p;
+  // A plan name without planSrc was filed by 2.7–3.0.4 from the login's
+  // subscriptionType: "Max" for an Ultra account, and whatever the plan was at
+  // sign-in time after an upgrade. Dropped; the account's next sign-in names it.
+  const p = typeof r.plan === 'string' ? planWord(r.plan) : null;
+  if (p && (r.planSrc === 'profile' || r.planSrc === 'login')) { out.plan = p; out.planSrc = r.planSrc; }
   const m = cleanAccountSnapshot(r.meters, now); if (m) out.meters = m;
   // Per-account plan cost (2.7.1): same storage as the global plan — USD
   // snapshot + the amount as entered (storedUsd re-converts it).
@@ -8636,6 +8672,8 @@ function loadAccountsIfNeeded() {
   accountsState.credsSig = undefined;
   accountsState.credsChangedAt = 0;
   accountsState.desktopAccount = null;
+  accountsState.desktopTimeline = [];
+  accountsState.lastUse = { code: 0, desktop: 0 };
   accountsState.dirty = false;
   const f = accountsFilePath();
   if (!f) return;
@@ -8678,6 +8716,58 @@ function loadAccountsIfNeeded() {
   if (validTime(j.checkedAt, now)) accountsState.checkedAt = j.checkedAt;
   if (typeof j.credsMtime === 'number' && isFinite(j.credsMtime)) accountsState.credsMtime = j.credsMtime;
   if (typeof j.desktopAccount === 'string' && accountsState.accounts[j.desktopAccount]) accountsState.desktopAccount = j.desktopAccount;
+  if (Array.isArray(j.desktopTimeline)) {
+    accountsState.desktopTimeline = cleanDesktopTimeline(j.desktopTimeline.slice(-ACCOUNTS_TIMELINE_MAX), now);
+  }
+}
+
+// Claude Desktop (its Code tab, Cowork) signs in on its own: switching there
+// touches neither .credentials.json nor — since at least 2.1.352 — the shared
+// oauthAccount block. Its sessions do record the account they run with, in a
+// `credential_org` line at every start and resume, so that is where Desktop's
+// account is learned, live. Only for claude-desktop sessions, and only as
+// Desktop's account: the Claude Code login keeps its own timeline (a CLI
+// session copies the shared block into the same line, which says nothing new).
+function cleanDesktopTimeline(list, now) {
+  const pts = list.filter((t) => t && typeof t === 'object' && validTime(t.at, now) && typeof t.key === 'string' && ACCOUNT_KEY_RE.test(t.key))
+    .sort((a, b) => a.at - b.at || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  const out = [];
+  for (const t of pts) if (!out.length || out[out.length - 1].key !== t.key) out.push({ at: t.at, key: t.key });
+  return out.slice(-ACCOUNTS_TIMELINE_MAX);
+}
+// Every parse: union of the saved changes (their transcripts may be pruned by
+// now) and the ones in the live transcripts.
+function noteDesktopAccounts(logins, entries) {
+  if (!accountTrackingEnabled()) return;
+  loadAccountsIfNeeded();
+  const old = accountsState.desktopTimeline;
+  if (logins.length) {
+    const next = cleanDesktopTimeline(old.concat(logins), Date.now());
+    if (next.length !== old.length || next.some((t, i) => t.at !== old[i].at || t.key !== old[i].key)) {
+      accountsState.desktopTimeline = next;
+      accountsState.dirty = true;
+    }
+  }
+  const use = { code: 0, desktop: 0 };
+  for (const e of entries) {
+    if (e.ts <= use.code && e.ts <= use.desktop) continue;
+    const which = e.source === 'claude-desktop' ? 'desktop'
+      : accountSplitBucket(e.source, e.model, e.provider === 'custom') === 'acct' ? 'code' : null;
+    if (which && e.ts > use[which]) use[which] = e.ts;
+  }
+  accountsState.lastUse = use;
+}
+// The account Claude Desktop ran with at `ts`; null = not recorded, or an
+// account Nightglass has no record of (never signed in to Claude Code here).
+function desktopAccountAt(ts) {
+  const k = timelineKeyAt(accountsState.desktopTimeline, ts);
+  return k && accountsState.accounts[k] ? k : null;
+}
+// The account in use now: Desktop's while the newest Claude usage is Desktop's.
+function activeClaudeAccount() {
+  const desk = desktopAccountAt(Infinity);
+  const u = accountsState.lastUse;
+  return desk && (!accountsState.current || u.desktop > u.code) ? desk : accountsState.current;
 }
 
 function persistAccounts(force) {
@@ -8691,7 +8781,7 @@ function persistAccounts(force) {
   for (const k of Object.keys(accountsState.accounts)) {
     const r = accountsState.accounts[k];
     const o = { firstSeen: r.firstSeen, lastSeen: r.lastSeen };
-    for (const fld of ['label', 'name', 'email', 'org', 'plan', 'planCost', 'planCurrency', 'planAmount']) if (r[fld]) o[fld] = r[fld];
+    for (const fld of ['label', 'name', 'email', 'org', 'plan', 'planSrc', 'planCost', 'planCurrency', 'planAmount']) if (r[fld]) o[fld] = r[fld];
     if (r.meters) {
       o.meters = {
         fetchedAt: r.meters.fetchedAt,
@@ -8704,6 +8794,7 @@ function persistAccounts(force) {
   }
   const snap = { v: 1, checkedAt: accountsState.checkedAt, credsMtime: accountsState.credsMtime, accounts, timeline: accountsState.timeline };
   if (accountsState.desktopAccount && accounts[accountsState.desktopAccount]) snap.desktopAccount = accountsState.desktopAccount;
+  if (accountsState.desktopTimeline.length) snap.desktopTimeline = accountsState.desktopTimeline;
   const tmp = f + '.' + process.pid + '.tmp';
   try {
     fs.mkdirSync(path.dirname(f), { recursive: true });
@@ -8739,11 +8830,11 @@ function touchClaudeAccount(id, now) {
     r = accountsState.accounts[id.key] = { firstSeen: now, lastSeen: now };
     accountsState.dirty = true;
   }
-  for (const fld of ['name', 'email', 'org', 'plan']) {
-    // The plan word from the login (subscriptionType, filed with a reading)
-    // is the better one: organizationType only fills an empty plan.
-    if (id[fld] && r[fld] !== id[fld] && !(fld === 'plan' && r.plan)) { r[fld] = id[fld]; accountsState.dirty = true; }
+  for (const fld of ['name', 'email', 'org']) {
+    if (id[fld] && r[fld] !== id[fld]) { r[fld] = id[fld]; accountsState.dirty = true; }
   }
+  // The account profile always wins over the login's subscriptionType.
+  if (id.plan && (r.plan !== id.plan || r.planSrc !== 'profile')) { r.plan = id.plan; r.planSrc = 'profile'; accountsState.dirty = true; }
   return r;
 }
 
@@ -8914,7 +9005,9 @@ function fileClaudeAccountReading(t, buckets, noFiveHour, plan) {
   if (!r) return;
   r.meters = { fetchedAt: now, buckets: buckets.map((b) => ({ key: b.key, label: b.label, pct: b.pct, resetsAt: b.resetsAt })), noFiveHour: !!noFiveHour };
   const pw = planWord(plan);
-  if (pw) r.plan = pw;
+  // subscriptionType is stamped at sign-in (stale after an upgrade) and says
+  // "max" for Ultra too: only for an account whose profile names no plan.
+  if (pw && r.planSrc !== 'profile') { r.plan = pw; r.planSrc = 'login'; }
   r.lastSeen = now;
   accountsState.dirty = true;
   persistAccounts(true);
@@ -8940,8 +9033,8 @@ function meterObsFromOldLogin(body, now) {
 }
 
 // The account active at `ts` per the timeline (null = Unattributed).
-function claudeAccountAt(ts) {
-  const tl = accountsState.timeline;
+function claudeAccountAt(ts) { return timelineKeyAt(accountsState.timeline, ts); }
+function timelineKeyAt(tl, ts) {
   if (!tl.length || ts < tl[0].at) return null;
   let lo = 0, hi = tl.length - 1;
   while (lo < hi) {
@@ -8955,7 +9048,8 @@ function claudeAccountsKnown() {
 }
 // Which split bucket a (source, model) cell belongs to: 'acct' = Claude Code
 // usage on a Claude model, split by account; '_desktop' = Claude Desktop /
-// Cowork (its own sign-in, not the CLI's — never attributed); '_other' =
+// Cowork (its own sign-in, not the CLI's: split by the account its sessions
+// recorded, and left as '_desktop' where none is known); '_other' =
 // another vendor's model through Claude Code (an Anthropic-compatible proxy:
 // no Claude login involved); '_cloud' = a Claude model under a partner-cloud
 // id (Bedrock `[geo.]anthropic.…`, Vertex `…@YYYYMMDD`, Foundry `-fast`):
@@ -8971,16 +9065,23 @@ function accountSplitBucket(source, model, custom) {
 }
 // Live entry → its cell's per-account map (cells are tiny; `acct` is set once).
 function foldEntryAccount(cell, e) {
-  if (!accountsState.timeline.length) return;
-  if (accountSplitBucket(e.source, e.model, e.provider === 'custom') !== 'acct') return;
-  const k = claudeAccountAt(e.ts) || '_u';
+  let k;
+  if (e.source === 'claude-desktop') {
+    if (!accountsState.desktopTimeline.length) return;
+    k = desktopAccountAt(e.ts);
+    if (!k || !(HIDDEN_MODELS.has(e.model) || /claude/i.test(e.model))) return; // stays '_desktop'
+  } else {
+    if (!accountsState.timeline.length) return;
+    if (accountSplitBucket(e.source, e.model, e.provider === 'custom') !== 'acct') return;
+    k = claudeAccountAt(e.ts) || '_u';
+  }
   const a = cell.acct || (cell.acct = Object.create(null));
   const r = a[k] || (a[k] = { cost: 0, tokens: 0, messages: 0 });
   r.cost += e.cost; r.tokens += tokensOf(e); r.messages += msgsOf(e);
 }
 // A merged cell (live or archived) → byAccount. Whatever the cell's own map
-// does not cover goes to Unattributed, so the split always adds up to the
-// Claude Code total exactly.
+// does not cover goes to Unattributed ('_desktop' for a Desktop cell), so the
+// split always adds up to the Claude Code total exactly.
 function addAccountSplit(out, cell) {
   if (!out) return;
   const b = accountSplitBucket(cell.source, cell.model, !!cell.c);
@@ -8989,7 +9090,7 @@ function addAccountSplit(out, cell) {
     const r = out[k] || (out[k] = { cost: 0, tokens: 0, messages: 0 });
     r.cost += c; r.tokens += t; r.messages += m;
   };
-  if (b !== 'acct') { add(b, cell.cost, cell.tokens, cell.messages); return; }
+  if (b !== 'acct' && b !== '_desktop') { add(b, cell.cost, cell.tokens, cell.messages); return; }
   let rc = cell.cost, rt = cell.tokens, rm = cell.messages;
   if (cell.acct) {
     for (const k of Object.keys(cell.acct)) {
@@ -8998,7 +9099,7 @@ function addAccountSplit(out, cell) {
       rc -= v.cost; rt -= v.tokens; rm -= v.messages;
     }
   }
-  if (Math.abs(rc) > 1e-9 || rt !== 0 || rm !== 0) add('_u', rc, rt, rm);
+  if (Math.abs(rc) > 1e-9 || rt !== 0 || rm !== 0) add(b === 'acct' ? '_u' : b, rc, rt, rm);
 }
 // Archived cell `acct` map → validated copy (null when absent / malformed).
 function cleanCellAccounts(a) {
@@ -9025,9 +9126,14 @@ function claudeAccountsForPayload() {
   const keys = Object.keys(accountsState.accounts)
     .sort((a, b) => accountsState.accounts[a].firstSeen - accountsState.accounts[b].firstSeen || a.localeCompare(b));
   const meters = metersEnabled();
+  const desk = desktopAccountAt(Infinity);
+  const dtl = accountsState.desktopTimeline;
   const list = keys.map((k, i) => {
     const r = accountsState.accounts[k];
     const current = k === accountsState.current;
+    // When Claude Desktop last ran with it (0 = never recorded).
+    let deskSeen = 0;
+    for (let j = dtl.length - 1; j >= 0 && !deskSeen; j--) if (dtl[j].key === k) deskSeen = dtl[j + 1] ? dtl[j + 1].at : accountsState.lastUse.desktop || dtl[j].at;
     const defaultLabel = claudeAccountDefaultLabel(r, i);
     let m = null;
     if (!current && meters && r.meters && now - r.meters.fetchedAt <= ACCOUNT_SNAPSHOT_MAX_AGE_MS) {
@@ -9049,10 +9155,12 @@ function claudeAccountsForPayload() {
     return {
       key: k, label: r.label || defaultLabel, defaultLabel, labelSet: !!r.label,
       name: r.name || null, email: r.email || null, org: r.org || null, plan: r.plan || null,
-      current, firstSeen: r.firstSeen, lastSeen: current ? now : (signedOutAt || r.lastSeen), meters: m,
+      current, firstSeen: r.firstSeen, lastSeen: current ? now : Math.max(signedOutAt || r.lastSeen || 0, deskSeen) || null, meters: m,
       // Additive (2.7.1): the plan cost set for this account (USD, null = unset)
       // and whether Claude Desktop's spend counts toward it.
       planCost: accountPlanOf(r).usd, desktop: accountsState.desktopAccount === k,
+      // Additive (3.0.5): Claude Desktop's own sign-in is on this account now.
+      desktopCurrent: k === desk,
     };
   });
   return {
@@ -9061,6 +9169,12 @@ function claudeAccountsForPayload() {
     pending: accountsState.pending ? { since: accountsState.pending.since } : null,
     timelineSince: accountsState.timeline.length ? accountsState.timeline[0].at : null,
     desktopAccount: accountsState.desktopAccount,
+    // Additive (3.0.5): the account Claude Desktop's sessions record (null =
+    // unknown), since when, and the one in use now (`current` stays Claude
+    // Code's own login, the only one whose limits Nightglass can read).
+    desktopCurrent: desk,
+    desktopSince: desk ? dtl[dtl.length - 1].at : null,
+    active: activeClaudeAccount(),
     count: list.length,
     list,
   };
@@ -14552,7 +14666,7 @@ function startServer(port, host, opts) {
             const label = cleanAccountLabel(body.label || '');
             if (label) r.label = label; else delete r.label;
           } else {
-            for (const fld of ['label', 'meters', 'name', 'email', 'org', 'plan', 'planCost', 'planCurrency', 'planAmount']) delete r[fld];
+            for (const fld of ['label', 'meters', 'name', 'email', 'org', 'plan', 'planSrc', 'planCost', 'planCurrency', 'planAmount']) delete r[fld];
             if (accountsState.desktopAccount === key) accountsState.desktopAccount = null;
             // The signed-in account's display fields come back with the next
             // look at Claude Code's config; let that happen at once.

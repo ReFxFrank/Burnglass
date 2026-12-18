@@ -27,7 +27,7 @@ import {
 } from './lib.js';
 import { Icon, BrandMark, Wordmark } from './icons.jsx';
 import { Btn, IconBtn, Pill, Sheet, StopButton, WarnBar, Empty, Swatch, Est, Seg, Panel, Section, Tip, cx } from './ui.jsx';
-import { signedInLabel } from './accounts.jsx';
+import { activeLabel } from './accounts.jsx';
 import { MiniOverview } from './mini.jsx';
 import { integrationIssues, INTEGRATION_NAME, INTEGRATION_SETUP_FLAG } from './notices.js';
 
@@ -515,7 +515,7 @@ function initialOf(label) {
 // view, Stop (never on a phone) and the signed-in Claude account's avatar.
 function Rail({ data, present, active, onStopped, phone }) {
   const alertsN = (data.alerts || []).length;
-  const acct = signedInLabel(data);
+  const acct = activeLabel(data);
   return (
     <nav className="rail" aria-label="Sections">
       <div className="rail-in">
@@ -795,7 +795,7 @@ const liveTitle = (s) => [s.head, ...s.parts, s.latest].filter(Boolean).join(' Â
 function TopBar({ data, error, title, period, srcSummary, theme }) {
   const s = liveStatus(data, error);
   const upd = data.update || {};
-  const acct = signedInLabel(data);
+  const acct = activeLabel(data);
   return (
     <header className="topbar">
       <div className="tb-brand">

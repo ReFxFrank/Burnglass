@@ -172,7 +172,7 @@ the other account), Nightglass keeps them apart:
   Claude Code keeps in its own config file (`~/.claude.json`, or `.claude.json` inside
   `CLAUDE_CONFIG_DIR`) and when `.credentials.json` changed. It keeps only a short
   opaque id, the display name, a masked email (`a***@example.com`), the organization
-  name, the plan word and your own label. Never a token.
+  name, the plan's name and your own label. Never a token.
 - **Limits follow the signed-in account**, exactly as before: the Account limits card,
   the tray, the strip, the status line, `--summary` and the alerts all show the account
   in use now. A new **Claude accounts** panel (it appears once a second account has been
@@ -185,7 +185,8 @@ the other account), Nightglass keeps them apart:
   dropped. Status-line readings from a session of the old login are ignored until
   Anthropic answers that session again.
 - **Spend is split by account** in **Breakdown → By account**: each account's Claude Code
-  spend for the period, plus *Unattributed*, *Claude Desktop* (it signs in on its own),
+  and Claude Desktop spend for the period, plus *Unattributed*, *Claude Desktop* (sessions
+  with no recorded account),
   *Other models via Claude Code* (another vendor's model through an Anthropic-compatible
   endpoint) and *Claude via a cloud provider* (a Claude model logged under an Amazon
   Bedrock, Google Vertex AI or Microsoft Foundry id, billed by that cloud). The rows add up to the period's Claude Code spend; totals are unchanged.
@@ -196,12 +197,21 @@ the other account), Nightglass keeps them apart:
 - **Plan value per account.** **Set plan cost** (or **Plan**) on an account's row: enter
   what that account's subscription costs, and the row shows its last 30 days of
   list-priced usage as a multiple of it, plus this month so far. An account's usage is its
-  share of the Claude Code split above. Claude Desktop signs in on its own, so Nightglass
-  can't tell which account it uses: turn on **Claude Desktop signs in with this account**
-  on one account and the Claude Desktop spend counts toward that account too (for every
-  day shown, not only from when you set it; only one account can have it).
-- **The Plan value card follows the signed-in account.** When the account signed in to
-  Claude Code has a plan cost of its own, the **Plan value** card beside the budget shows
+  share of the split above, Claude Desktop included. Older Desktop usage with no recorded
+  account counts toward no plan until you turn on **Count Claude Desktop usage with no
+  recorded account here** on one account (for every day shown, not only from when you set
+  it; only one account can have it).
+- **Claude Desktop has its own sign-in**, and Nightglass follows it too. Switching
+  accounts in the desktop app doesn't touch Claude Code's login files, but each Desktop
+  session records the account it runs with in its transcript, so the switch shows up with
+  the next session or message there. When the two apps are on different accounts, the
+  badges say *Claude Code* and *Claude Desktop*, and the account in use now (the newest
+  Claude usage) is the one the top bar and Plan value follow. **Limits are the
+  exception:** Nightglass can read them only for Claude Code's own login, so Account
+  limits, the tray, the strip and the alerts stay on that account. To see the other
+  account's limits live, run `claude auth login` in a terminal and sign in with it.
+- **The Plan value card follows the account in use.** When that account (Claude Code's
+  login, or Claude Desktop's while you work there) has a plan cost of its own, the **Plan value** card beside the budget shows
   that account (titled with its label, e.g. *Plan value · Max*); log in to another account
   and the card switches with it. Its **Edit** changes that account's plan cost, and a line
   under it still gives the all-sources figure. An account without a plan cost of its own
@@ -211,8 +221,8 @@ the other account), Nightglass keeps them apart:
   them together (*Plan value · 2 Claude accounts*): their combined usage over the plan
   costs added up (e.g. $6,631 against $300/mo), with the month bars on that combined
   figure, then one line per account with its own multiple and its spend against its plan
-  cost; the signed-in one is marked. The pencil on a line edits that account's plan cost.
-  Claude Desktop spend is in the account it is assigned to, so nothing counts twice;
+  cost; the one in use is marked. The pencil on a line edits that account's plan cost.
+  Claude Desktop spend is in the account its sessions recorded, so nothing counts twice;
   accounts without a plan cost are left out of both totals.
 
 Limitations:
@@ -341,8 +351,8 @@ you; the multiple doesn't depend on the currency.
 
 With two or more Claude accounts, each one can also have its own plan cost in the
 **Claude accounts** panel (see [Two or more Claude accounts](#two-or-more-claude-accounts)).
-Those multiples cover only that account's Claude Code usage, plus Claude Desktop for the
-account you say Desktop uses; *Unattributed* usage counts toward none of them.
+Those multiples cover only that account's Claude Code usage, plus the Claude Desktop
+usage recorded under it; *Unattributed* usage counts toward none of them.
 
 Claude Code **fast mode** is in those figures too, but a Claude subscription pays for it
 from usage credits, never the plan. The card says how much of the 30 days it was. That

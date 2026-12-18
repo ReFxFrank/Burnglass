@@ -298,6 +298,8 @@ const TEST_HOOK = { PULSE_CLAUDE_CLI_TEST_SCRIPT: FAKE };
   const nF = calls().length;
   await start(TEST_HOOK);
   r = await waitRenew((x) => x.status === 'running', 15000);
+  // "running" = spawned; the CLI logs its call (with its pid) only once Node has booted.
+  for (let i = 0; i < 100 && calls().length === nF; i++) await sleep(100);
   ok(r && r.status === 'running' && calls().length === nF + 1, 'F: a latch restored at start-up starts a run (' + JSON.stringify(r) + ')');
   const pid = calls()[nF] ? calls()[nF].pid : 0;
   const dis = await post('/api/meters/renew/disable');

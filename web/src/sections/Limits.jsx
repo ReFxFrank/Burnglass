@@ -41,7 +41,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Arc, Section, Panel, Badge, Btn, Seg, InputGroup, Input, Tip, cx } from '../ui.jsx';
 import { Icon } from '../icons.jsx';
-import { AccountPlanEdit, ClaudeAccounts, multiAccount, planName } from '../accounts.jsx';
+import { AccountPlanEdit, ClaudeAccounts, SignInBadges, activeKey, multiAccount, planCovers, planTag } from '../accounts.jsx';
 import { BRAND, MONTHS, amountText, curPrefix, displayCurrency, dur, money, moneyTarget, multFmt, parseAmount, postJson } from '../lib.js';
 import './Limits.css';
 
@@ -424,34 +424,36 @@ function PlanFigure({ mult, caption }) {
   );
 }
 
-function AcctBadges({ acct, row, current }) {
+function AcctBadges({ acct, row, accounts }) {
   return (
     <>
-      {acct && acct.plan ? <span className="pr-plan">{planName(acct.plan)}</span> : null}
-      {current ? <Badge tone="good">Signed in</Badge> : null}
-      {row && row.desktop ? <Badge title="Claude Desktop’s spend counts toward this account’s plan value">Claude Desktop</Badge> : null}
+      {acct && planTag(acct) ? <span className="pr-plan">{planTag(acct)}</span> : null}
+      <SignInBadges accounts={accounts} k={acct && acct.key} />
+      {row && row.desktop && !(accounts && accounts.desktopCurrent) ? <Badge title="Claude Desktop’s spend counts toward this account’s plan value">Claude Desktop</Badge> : null}
     </>
   );
 }
 
-// The signed-in Claude account's own plan value (2.7.2): when that account has
+// The in-use Claude account's own plan value (2.7.2; Claude Desktop's account
+// while that is the one in use, 3.0.5): when that account has
 // a plan cost (set on its Claude accounts row), the main card follows it — a
 // /logout + /login to another account switches the card with it. Without one
 // the card shows the plan set here, as before.
 function signedInPlan(src) {
   const a = src && src.accounts;
   const pv = src && src.planValue;
-  if (!a || !a.enabled || !a.current || !pv || !Array.isArray(pv.accounts)) return null;
-  const row = pv.accounts.find((r) => r && r.key === a.current);
-  const acct = (a.list || []).find((x) => x && x.key === a.current);
-  return row && row.configured && acct ? { row, acct } : null;
+  const key = activeKey(a);
+  if (!a || !a.enabled || !key || !pv || !Array.isArray(pv.accounts)) return null;
+  const row = pv.accounts.find((r) => r && r.key === key);
+  const acct = (a.list || []).find((x) => x && x.key === key);
+  return row && row.configured && acct ? { row, acct, accounts: a } : null;
 }
 
 // Two or more Claude accounts with a plan cost of their own (2.7.4): the card
 // shows them together — every configured account's spend over the sum of
 // their plan costs, then one line per account. Each account's spend already
-// holds Claude Desktop only for the account marked as Desktop's, so the sum
-// counts nothing twice. Accounts without a plan cost stay out of both sums.
+// holds the Claude Desktop usage recorded under it (the unrecorded part goes to
+// the one account marked for it), so the sum counts nothing twice. Accounts without a plan cost stay out of both sums.
 function multiPlans(src) {
   const a = src && src.accounts;
   const pv = src && src.planValue;
@@ -461,7 +463,7 @@ function multiPlans(src) {
   for (const row of pv.accounts) {
     if (!row || !row.configured || !(row.cost > 0)) continue;
     const acct = list.find((x) => x && x.key === row.key);
-    if (acct) rows.push({ row, acct, current: row.key === a.current });
+    if (acct) rows.push({ row, acct, current: row.key === activeKey(a) });
   }
   if (rows.length < 2) return null;
   rows.sort((x, y) => (y.current - x.current) || (y.row.cost - x.row.cost) || String(x.acct.label).localeCompare(String(y.acct.label)));
@@ -481,7 +483,7 @@ function multiPlans(src) {
   const months = [...byKey.values()]
     .sort((x, y) => (x.key < y.key ? -1 : x.key > y.key ? 1 : 0))
     .map((m) => ({ ...m, multiplier: m.spend / cost }));
-  return { rows, cost, spend30, multiplier: spend30 / cost, months, desktop: rows.some((r) => r.row.desktop) };
+  return { rows, cost, spend30, multiplier: spend30 / cost, months, accounts: a, what: planCovers(rows.map((r) => r.row).find((r) => r.desktop || r.desktopSeen)) };
 }
 
 // The "Everything tracked" line under an account-based card: the global plan's
@@ -516,13 +518,13 @@ function MultiPlanPanel({ multi, plan, onSaved, periodKeys, current, onPeriod, v
   const [editing, setEditing] = useState(null);
   const { rows, months } = multi;
   const under = multi.multiplier < 1;
-  const what = multi.desktop ? 'Claude Code + Claude Desktop' : 'Claude Code';
+  const { what } = multi;
   const top = rowTop(rows.map((r) => r.row.multiplier));
   return (
     <Panel
       title="Plan value"
       ctx={rows.length + ' Claude accounts'}
-      info={`Every Claude account with a plan cost of its own (set under Claude accounts), together: their ${what} usage over the last 30 days, repriced at API list prices, divided by what the plans cost added up. Below, each account on its own. Claude Desktop counts toward the account you marked as the one it signs in with. Accounts with no plan cost are left out.`}
+      info={`Every Claude account with a plan cost of its own (set under Claude accounts), together: their ${what} usage over the last 30 days, repriced at API list prices, divided by what the plans cost added up. Below, each account on its own. Claude Desktop counts toward the account its sessions recorded. Accounts with no plan cost are left out.`}
       className={cx('lim-plan', className)}
       bodyClassName="lim-plan-b"
     >
@@ -539,7 +541,7 @@ function MultiPlanPanel({ multi, plan, onSaved, periodKeys, current, onPeriod, v
               ) : (
                 <PlanRow
                   name={acct.label}
-                  badges={<AcctBadges acct={acct} row={row} current={cur} />}
+                  badges={<AcctBadges acct={acct} row={row} accounts={multi.accounts} />}
                   mult={row.multiplier}
                   spend={row.spend30}
                   cost={row.cost}
@@ -563,12 +565,12 @@ function AccountPlanPanel({ active, plan, onSaved, periodKeys, current, onPeriod
   const { row, acct } = active;
   const months = Array.isArray(row.months) ? row.months.filter((m) => m && m.key) : [];
   const under = row.multiplier != null && row.multiplier < 1;
-  const what = row.desktop ? 'Claude Code + Claude Desktop' : 'Claude Code';
+  const what = planCovers(row);
   return (
     <Panel
       title={'Plan value · ' + acct.label}
-      ctx="signed-in account"
-      info={`Follows the Claude account signed in to Claude Code: its ${what} usage over the last 30 days, repriced at API list prices, divided by the plan cost set for that account under Claude accounts. Switch accounts and this card switches with them. An account with no plan cost of its own shows the plan set for everything instead.`}
+      ctx="account in use"
+      info={`Follows the Claude account in use (Claude Code’s login, or Claude Desktop’s while you work there): its ${what} usage over the last 30 days, repriced at API list prices, divided by the plan cost set for that account under Claude accounts. Switch accounts and this card switches with them. An account with no plan cost of its own shows the plan set for everything instead.`}
       actions={viewOnly || editing ? null : <Btn size="sm" icon="edit" aria-label={`Edit plan cost for ${acct.label}`} onClick={() => setEditing(true)}>Edit</Btn>}
       className={cx('lim-plan', className)}
       bodyClassName="lim-plan-b"
@@ -587,7 +589,7 @@ function AccountPlanPanel({ active, plan, onSaved, periodKeys, current, onPeriod
             <div className="pv-row cur">
               <PlanRow
                 name={acct.label}
-                badges={<AcctBadges acct={acct} row={row} current />}
+                badges={<AcctBadges acct={acct} row={row} accounts={active.accounts} />}
                 mult={row.multiplier}
                 showMult={false}
                 spend={row.spend30}

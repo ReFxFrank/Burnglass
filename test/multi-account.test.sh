@@ -118,12 +118,15 @@ const UUID = { A: '0aaaaaaa-1111-4111-8111-aaaaaaaaaaaa', B: '0bbbbbbb-2222-4222
 const KEY = { A: crypto.createHash('sha256').update('claude-account:' + UUID.A).digest('hex').slice(0, 16),
               B: crypto.createHash('sha256').update('claude-account:' + UUID.B).digest('hex').slice(0, 16) };
 const EMAIL = { A: 'alice@example.com', B: 'bob@example.org' };
+// Like the owner's two real accounts: A is Ultra (subscriptionType only says
+// "max"), B was upgraded Pro → Max after its login (subscriptionType still "pro").
 const login = (who, credsToo = true) => {
   if (credsToo) fs.writeFileSync(path.join(CL, '.credentials.json'), JSON.stringify({ claudeAiOauth:
     { accessToken: 'sk-test-acct-' + who.repeat(4), refreshToken: 'sk-test-refresh-' + who, expiresAt: 9999999999999, subscriptionType: who === 'A' ? 'max' : 'pro' } }));
   fs.writeFileSync(CJ, JSON.stringify({ numStartups: 3, projects: { '/x': { allowedTools: [] } },
     oauthAccount: { accountUuid: UUID[who], organizationUuid: 'org-' + who, emailAddress: EMAIL[who],
-      displayName: who === 'A' ? '' : 'Bob', organizationName: EMAIL[who] + "'s Organization", organizationType: 'claude_max' } }));
+      displayName: who === 'A' ? '' : 'Bob', organizationName: EMAIL[who] + "'s Organization", organizationType: 'claude_max',
+      ...(who === 'A' ? { planDisplayName: 'Ultra', organizationRateLimitTier: 'default_claude_max_20x' } : {}) } }));
 };
 let seq = 0;
 const lines = (file, ts, n, out, model = 'claude-sonnet-5', entrypoint) => {
@@ -178,7 +181,7 @@ const readJ = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } ca
     // Seeded timeline: A signed in since 3 days ago, Burnglass last looked 5 s ago.
     const credsMtime = fs.statSync(path.join(CL, '.credentials.json')).mtimeMs;
     fs.writeFileSync(path.join(HOME, 'accounts.json'), JSON.stringify({ v: 1, checkedAt: now - 5000, credsMtime,
-      accounts: { [KEY.A]: { firstSeen: now - 3 * 86400e3, lastSeen: now - 5000 } }, timeline: [{ at: now - 3 * 86400e3, key: KEY.A }] }));
+      accounts: { [KEY.A]: { firstSeen: now - 3 * 86400e3, lastSeen: now - 5000, plan: 'Max' } }, timeline: [{ at: now - 3 * 86400e3, key: KEY.A }] }));
     const exp = { u: 0, A: 0, B: 0, desk: 0, other: 0, cloud: 0 };
     exp.u += lines('pre', now - 4 * 86400e3, 2, 1000);         // before the timeline → Unattributed
     exp.A += lines('hist', now - 2 * 86400e3, 1, 2000);        // A, sealed then pruned (part 7)
@@ -193,7 +196,16 @@ const readJ = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } ca
     ok(pct(s) === 11 && pct(s, 'seven_day') === 22, '1  A signed in: meters show A (11/22)');
     ok(s.accounts && s.accounts.enabled && s.accounts.current === KEY.A && s.accounts.count === 1, '1  payload.accounts: one account, A current');
     ok(acct(s, KEY.A).email === 'a***@example.com' && acct(s, KEY.A).label === 'a***@example.com', '1  default label = masked email (no display name)');
-    ok(acct(s, KEY.A).plan === 'Max', '1  plan word from the login (subscriptionType)');
+    ok(acct(s, KEY.A).plan === 'Ultra', '1  plan name from the account profile (Ultra), not subscriptionType "max" or the "Max" an older version stored (got ' + acct(s, KEY.A).plan + ')');
+    {
+      const { identityFromOauthAccount: idOf } = require(path.join(ROOT, 'server.js'));
+      const plan = (o) => idOf(Object.assign({ accountUuid: UUID.A }, o)).plan;
+      ok(plan({ organizationType: 'claude_max', organizationRateLimitTier: 'default_claude_max_20x' }) === 'Ultra', '1  no planDisplayName: the 20x tier is Ultra');
+      ok(plan({ organizationType: 'claude_max', organizationRateLimitTier: 'default_claude_max_5x' }) === 'Max', '1  no planDisplayName: the 5x tier is Max');
+      ok(plan({ organizationType: 'claude_pro' }) === 'Pro' && plan({}) === null, '1  organizationType alone; nothing known = null');
+      ok(plan({ planDisplayName: 'Claude Max', organizationType: 'claude_pro' }) === 'Max', '1  planDisplayName wins, without "Claude"');
+      ok(plan({ planDisplayName: '<b>x</b>', organizationType: 'claude_pro' }) === 'Pro' && plan({ planDisplayName: 7, organizationType: 'claude_team' }) === 'Team', '1  an odd planDisplayName is ignored');
+    }
     ok(!JSON.stringify(s).includes(EMAIL.A) && !JSON.stringify(s).includes('alice@'), '1  no raw email anywhere in the payload (org name masked too)');
     ok(s.meters.buckets.every((b) => !('account' in b)) && s.meters.enabled === true, '1  payload.meters keeps its shape');
     ok(acct(s, KEY.A).meters === null, '1  the signed-in account carries no list meters (its live reading is payload.meters)');
@@ -215,7 +227,7 @@ const readJ = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } ca
     const a2 = acct(s, KEY.A);
     ok(a2 && !a2.current && a2.meters && a2.meters.buckets.find((b) => b.key === 'five_hour').pct === 11, '2  A keeps its last good reading (11), not current');
     ok(a2.lastSeen && a2.lastSeen <= Date.now(), '2  A has a last-seen time');
-    ok(acct(s, KEY.B).label === 'Bob' && acct(s, KEY.B).plan === 'Pro', '2  B labelled by display name, plan Pro');
+    ok(acct(s, KEY.B).label === 'Bob' && acct(s, KEY.B).plan === 'Max', '2  B labelled by display name, plan Max although its login still says pro (got ' + acct(s, KEY.B).plan + ')');
     noTok(s, '2  summary after the switch');
     exp.B += lines('b1', Date.now() + 5, 2, 200);
     await sleep(50);
@@ -405,6 +417,52 @@ const readJ = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } ca
     ok(a11 && a11.meters && a11.meters.rateLimitedUntil > Date.now(), '11 A keeps its backoff (filed under A)');
     await mock('/fail429?who=A&on=0');
 
+    // ---- 13: Claude Desktop's own sign-in (credential_org in its sessions) ---------
+    const org = (file, ts, uuid, entrypoint) => fs.appendFileSync(path.join(PROJ, file + '.jsonl'), JSON.stringify({ type: 'attachment',
+      timestamp: new Date(ts).toISOString(), sessionId: 's-' + file, entrypoint, isSidechain: false,
+      attachment: { type: 'credential_org', organizationUuid: 'org-x', accountUuid: uuid } }) + '\n');
+    s = await summary();
+    ok(s.accounts.desktopCurrent === null && s.accounts.active === KEY.B, '13 no Desktop record yet: unknown, B (Claude Code) in use');
+    const t13 = { A: tok(s, KEY.A), B: tok(s, KEY.B), d: tok(s, '_desktop') };
+    let tn = Date.now();
+    org('cliorg', tn - 100, UUID.A, 'cli');
+    org('deska', tn, UUID.A, 'claude-desktop');
+    lines('deska', tn + 1, 1, 30, 'claude-sonnet-5', 'claude-desktop');
+    s = await summary();
+    ok(s.accounts.current === KEY.B && s.accounts.desktopCurrent === KEY.A && s.accounts.active === KEY.A && s.accounts.desktopSince === tn,
+      '13 Desktop session on A while Claude Code stays on B: A is in use, with no login file touched');
+    ok(acct(s, KEY.A).desktopCurrent === true && acct(s, KEY.A).current === false && acct(s, KEY.B).current === true, '13 list rows say which app each account is signed in to');
+    ok(tok(s, KEY.A) === t13.A + 30 && tok(s, '_desktop') === t13.d && tok(s, KEY.B) === t13.B, '13 its usage counts under A; earlier Desktop usage (no record) stays Claude Desktop');
+    ok(pct(s) !== 11, '13 the meters stay Claude Code\'s login (B), never A\'s numbers');
+    const row13 = s.planValue.accounts.find((r) => r.key === KEY.A);
+    ok(row13.desktopSeen === true, '13 plan value row A counts Claude Desktop');
+    await sleep(20); tn = Date.now();
+    org('deska', tn, UUID.B, 'claude-desktop');
+    lines('deska', tn + 1, 1, 40, 'claude-sonnet-5', 'claude-desktop');
+    s = await summary();
+    ok(s.accounts.desktopCurrent === KEY.B && s.accounts.active === KEY.B && tok(s, KEY.B) === t13.B + 40 && tok(s, KEY.A) === t13.A + 30, '13 a switch inside one session: new usage to B, A keeps its own');
+    await sleep(20); tn = Date.now();
+    org('deskc', tn, '0ccccccc-3333-4333-8333-cccccccccccc', 'claude-desktop');
+    lines('deskc', tn + 1, 1, 5, 'claude-sonnet-5', 'claude-desktop');
+    s = await summary();
+    ok(s.accounts.desktopCurrent === null && s.accounts.active === KEY.B && tok(s, '_desktop') === t13.d + 5 && s.accounts.count === 2, '13 an account never seen in Claude Code: stays Claude Desktop, no guess');
+    await sleep(20); tn = Date.now();
+    org('deska', tn, UUID.A, 'claude-desktop');
+    lines('deska', tn + 1, 1, 30, 'claude-sonnet-5', 'claude-desktop');
+    lines('cli13', tn + 10, 1, 1);
+    s = await summary();
+    ok(s.accounts.desktopCurrent === KEY.A && s.accounts.active === KEY.B, '13 newest usage is Claude Code\'s again: its login is the one in use');
+    exp.A += 60;
+    ok(!JSON.stringify(s).includes('cccccccc') && !JSON.stringify(s).includes(UUID.A), '13 no raw account id in the payload');
+    await stop();
+    let aj13 = readJ(path.join(HOME, 'accounts.json'));
+    ok(aj13.desktopTimeline.length === 4 && !JSON.stringify(aj13).includes(UUID.A), '13 the Desktop changes are saved, hashed (' + aj13.desktopTimeline.length + ')');
+    fs.writeFileSync(path.join(PROJ, 'deskc.jsonl'), '');        // pruned evidence
+    await start();
+    s = await summary();
+    ok(s.accounts.desktopCurrent === KEY.A && tok(s, KEY.A) === t13.A + 60, '13 after a restart the split and the current Desktop account are back');
+    s = await waitFor((x) => pct(x) === 77);
+
     // ---- 12: signed-out start; a timeline key without a record ----------------------
     s = await waitFor((x) => pct(x) === 77);
     ok(pct(s) === 77, '12 B live (77)');
@@ -414,10 +472,13 @@ const readJ = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } ca
     const ajx = readJ(path.join(HOME, 'accounts.json'));
     ajx.timeline.push({ at: now - 70e3, key: 'ffffffffffffffff' }); // before a1; no record for this key
     ajx.timeline.sort((x, y) => x.at - y.at);
+    ok(ajx.accounts[KEY.A].planSrc === 'profile' && ajx.accounts[KEY.B].planSrc === 'profile', '12 accounts.json records where the plan name came from');
+    ajx.accounts[KEY.B].plan = 'Pro'; delete ajx.accounts[KEY.B].planSrc; // as 2.7–3.0.4 stored it
     fs.writeFileSync(path.join(HOME, 'accounts.json'), JSON.stringify(ajx));
     await start();
     s = await summary();
     ok(s.accounts.current === null, '12 signed out: no current account');
+    ok(acct(s, KEY.B).plan === null && acct(s, KEY.A).plan === 'Ultra', '12 an unverified plan name from an older version is dropped, a profile one is kept');
     ok(pct(s) === null && pct(s, 'seven_day') === null, '12 the previous account\'s saved reading is not restored (got ' + pct(s) + '/' + pct(s, 'seven_day') + ')');
     ok(tok(s, '_u') === exp.u + 300 && tok(s, KEY.A) === exp.A - 300,
       '12 recordless timeline key -> Unattributed, not the previous account (_u ' + tok(s, '_u') + ', A ' + tok(s, KEY.A) + ')');

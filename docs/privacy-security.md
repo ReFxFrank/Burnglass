@@ -20,12 +20,14 @@ opted in and amounts in US dollars, it makes no network calls at all.
 - Claude Code's global config file (`~/.claude.json`, or `.claude.json` in
   `CLAUDE_CONFIG_DIR`): only its `oauthAccount` block, to tell which Claude account is
   signed in. Nightglass keeps an opaque id (a hash), the display name, a **masked** email,
-  the organization name (any email in it masked) and the plan word; everything else in
+  the organization name (any email in it masked) and the plan name; everything else in
   the file is dropped as soon as it is read. Plus the change time of
   `.credentials.json` to tell a real login change from another app rewriting the account
-  block, and, with account meters on, the plan word (`subscriptionType`, e.g. `max`) from
-  that same credentials file, which the account meters already read. The token in it is
-  never stored.
+  block, and, with account meters on and no plan in that block, the plan word
+  (`subscriptionType`, e.g. `max`) from that same credentials file, which the account
+  meters already read. The token in it is
+  never stored. From Claude Desktop's sessions in `~/.claude/projects`, the account id each
+  one records, kept only as the same opaque hash, to tell which account Desktop uses.
 - `~/.codex` (or `CODEX_HOME`): Codex's rollouts (`sessions/` and `archived_sessions/`,
   compressed `.jsonl.zst` ones included) and, with account meters on, the login token.
 - Claude Desktop's session titles (its `claude-code-sessions` folder in the app's data

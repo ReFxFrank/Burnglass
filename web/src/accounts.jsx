@@ -33,6 +33,12 @@ export function planName(p) {
   return s ? s.replace(/\b\w/g, (c) => c.toUpperCase()) : '';
 }
 
+// The plan's name beside an account, unless its label already says it.
+export function planTag(acct) {
+  const p = planName(acct && acct.plan);
+  return p && p.toLowerCase() !== String(acct.label || '').trim().toLowerCase() ? p : '';
+}
+
 function planRowFor(data, key) {
   const list = data && data.planValue && Array.isArray(data.planValue.accounts) ? data.planValue.accounts : null;
   return list ? list.find((r) => r && r.key === key) || null : null;
@@ -77,8 +83,8 @@ export function AccountPlanEdit({ acct, row, onSaved, onCancel }) {
         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); save(false); } }}
       />
       <label className="acc-plan-desk">
-        <Switch checked={desktop} onChange={setDesktop} disabled={busy} label="Claude Desktop signs in with this account" />
-        <span>Claude Desktop signs in with this account</span>
+        <Switch checked={desktop} onChange={setDesktop} disabled={busy} label="Count Claude Desktop usage with no recorded account here" />
+        <span>Count Claude Desktop usage with no recorded account here</span>
       </label>
       <Btn size="sm" variant="primary" disabled={busy || !valid} onClick={() => save(false)}>{busy ? 'Saving…' : 'Save'}</Btn>
       {row && row.configured ? <Btn size="sm" variant="ghost" disabled={busy} onClick={() => save(true)}>Clear</Btn> : null}
@@ -88,6 +94,10 @@ export function AccountPlanEdit({ acct, row, onSaved, onCancel }) {
   );
 }
 
+// What an account's plan value counts: Claude Desktop too once its sessions
+// recorded this account, or when the user points the unrecorded part here.
+export const planCovers = (row) => (row && (row.desktop || row.desktopSeen) ? 'Claude Code + Claude Desktop' : 'Claude Code');
+
 // One account's plan value: its own plan cost against what it ran in 30 days.
 // The plan line is text only; its Plan / Set plan cost button sits in the
 // row's head beside Label and Forget, so every row keeps one rhythm.
@@ -95,7 +105,7 @@ function AccountPlan({ acct, row, viewOnly, onSaved, editing, setEditing }) {
   if (!row) return null; // a server without planValue.accounts
   if (editing) return <AccountPlanEdit acct={acct} row={row} onSaved={onSaved} onCancel={() => setEditing(false)} />;
   const cur = Array.isArray(row.months) ? row.months.find((m) => m && m.partial) : null;
-  const what = row.desktop ? 'Claude Code + Claude Desktop' : 'Claude Code';
+  const what = planCovers(row);
   if (!row.configured) {
     if (viewOnly) return null;
     return (
@@ -127,7 +137,7 @@ const SPECIAL = {
 };
 const SPECIAL_TIP = {
   _u: `Before ${BRAND} first saw which account was signed in, or while it was not running and the account changed — never guessed.`,
-  _desktop: 'Claude Desktop and Cowork sessions sign in on their own, separately from Claude Code’s login, so they are not split by account.',
+  _desktop: 'Claude Desktop and Cowork sessions that recorded no account, or one never signed in to Claude Code here. Sessions that did record one count under it.',
   _other: 'Another vendor’s model run through Claude Code (an Anthropic-compatible endpoint) — no Claude login involved.',
   _cloud: 'A Claude model logged under an Amazon Bedrock, Google Vertex AI or Microsoft Foundry id — billed by that cloud, not by a Claude login. Cloud or API-key runs logged under the plain model name can’t be told apart and stay with the signed-in account.',
 };
@@ -146,6 +156,31 @@ export function signedInLabel(data) {
   if (!multiAccount(data)) return null;
   const cur = data.accounts.list.find((a) => a.current);
   return cur ? String(cur.label) : null;
+}
+
+// The account in use now: Claude Desktop's while its sessions are the newest,
+// else Claude Code's login (the only one whose limits can be read).
+export function activeKey(accounts) {
+  return (accounts && (accounts.active || accounts.current)) || null;
+}
+export function activeLabel(data) {
+  if (!multiAccount(data)) return null;
+  const a = data.accounts.list.find((x) => x.key === activeKey(data.accounts));
+  return a ? String(a.label) : null;
+}
+// Sign-in badges. The two apps sign in separately, so when they are on
+// different accounts each badge says which app it is about.
+export function SignInBadges({ accounts, k }) {
+  if (!accounts || !k) return null;
+  const desk = accounts.desktopCurrent, cur = accounts.current;
+  const apart = !!desk && desk !== cur;
+  const tone = k === activeKey(accounts) ? 'good' : undefined;
+  return (
+    <>
+      {k === cur ? <Badge tone={tone} className="acc-badge">{apart ? 'Claude Code' : 'Signed in'}</Badge> : null}
+      {apart && k === desk ? <Badge tone={tone} className="acc-badge" title="The account Claude Desktop’s newest session runs with">Claude Desktop</Badge> : null}
+    </>
+  );
 }
 
 function LabelEdit({ acct, onSaved, onCancel }) {
@@ -179,7 +214,7 @@ function LabelEdit({ acct, onSaved, onCancel }) {
   );
 }
 
-function AccountRow({ acct, index, thresholds, viewOnly, onSaved, metersOn, planRow }) {
+function AccountRow({ acct, accounts, index, thresholds, viewOnly, onSaved, metersOn, planRow }) {
   const [editing, setEditing] = useState(false);
   const [planEditing, setPlanEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -193,12 +228,14 @@ function AccountRow({ acct, index, thresholds, viewOnly, onSaved, metersOn, plan
   const rows = !acct.current && m && Array.isArray(m.buckets) ? m.buckets : [];
   // One muted meta line, one separator style: plan · email · when seen.
   const sub = [];
-  if (acct.plan) sub.push(planName(acct.plan));
+  if (planTag(acct)) sub.push(planTag(acct));
   if (acct.email && acct.email !== acct.label) sub.push(acct.email);
-  if (!acct.current) sub.push((acct.lastSeen ? `last seen ${ago(acct.lastSeen)}` : 'not seen yet') + ' · not signed in');
+  const onDesk = !acct.current && !!acct.desktopCurrent;
+  if (onDesk) sub.push('signed in to Claude Desktop');
+  else if (!acct.current) sub.push((acct.lastSeen ? `last seen ${ago(acct.lastSeen)}` : 'not seen yet') + ' · not signed in');
   const initial = String(acct.label || '?').trim().charAt(0).toUpperCase() || '?';
   return (
-    <div className={cx('acc-row', acct.current && 'current')}>
+    <div className={cx('acc-row', acct.key === activeKey(accounts) && 'current')}>
       <div className="acc-head">
         <span className="acc-av" aria-hidden="true">{initial}</span>
         {editing ? (
@@ -208,8 +245,8 @@ function AccountRow({ acct, index, thresholds, viewOnly, onSaved, metersOn, plan
             <div className="acc-id">
               <div className="acc-l1">
                 <b className="acc-name">{acct.label}</b>
-                {acct.current ? <Badge tone="good">Signed in</Badge> : null}
-                {acct.desktop ? <Badge className="acc-badge" title="Claude Desktop’s spend counts toward this account’s plan value">+ Claude Desktop</Badge> : null}
+                <SignInBadges accounts={accounts} k={acct.key} />
+                {acct.desktop && !accounts.desktopCurrent ? <Badge className="acc-badge" title="Claude Desktop’s spend counts toward this account’s plan value">+ Claude Desktop</Badge> : null}
               </div>
               {sub.length ? <span className="acc-sub">{sub.join(' · ')}</span> : null}
             </div>
@@ -232,7 +269,7 @@ function AccountRow({ acct, index, thresholds, viewOnly, onSaved, metersOn, plan
       ) : !metersOn ? null : rows.length ? (
         <>
           <p className="hint acc-note">
-            Last good reading from {ago(m.fetchedAt)}. These refresh when you switch back to this account in Claude Code.
+            Last good reading from {ago(m.fetchedAt)}. {onDesk ? <DesktopLimitsHint /> : 'These refresh when you switch back to this account in Claude Code.'}
             {m.noFiveHour ? ' No 5-hour limit on this account.' : ''}
           </p>
           <div className="mgrid-wrap">
@@ -241,11 +278,17 @@ function AccountRow({ acct, index, thresholds, viewOnly, onSaved, metersOn, plan
             </div>
           </div>
         </>
+      ) : onDesk ? (
+        <p className="hint acc-note">No saved limits reading yet. <DesktopLimitsHint /></p>
       ) : (
         <p className="hint acc-note">No saved limits reading yet — {BRAND} reads it the next time this account is signed in.</p>
       )}
     </div>
   );
+}
+
+function DesktopLimitsHint() {
+  return <>{BRAND} can read limits only for Claude Code’s own login, not Claude Desktop’s. To see them live, run <code>claude auth login</code> in a terminal and sign in with this account.</>;
 }
 
 export function ClaudeAccounts({ data, thresholds, viewOnly, onSaved, className }) {
@@ -260,7 +303,7 @@ export function ClaudeAccounts({ data, thresholds, viewOnly, onSaved, className 
       title="Claude accounts"
       className={cx('lim-accounts', className)}
       ctx={`${a.list.length} accounts on this machine`}
-      info={`${BRAND} notices which Claude account is signed in to Claude Code (read-only, from Claude Code’s own files) and splits Claude Code spend by it from then on${since}; earlier usage is Unattributed. Give each account its plan cost to see its own plan value. Claude Desktop signs in on its own: say which account it uses and its spend counts toward that account’s plan value too (for every day shown). The tray, strip, status line and alerts follow the signed-in account. Another account’s limits are its last good reading and refresh when you switch back.`}
+      info={`${BRAND} notices which Claude account is signed in to Claude Code (read-only, from Claude Code’s own files) and splits Claude Code spend by it from then on${since}; earlier usage is Unattributed. Give each account its plan cost to see its own plan value. Claude Desktop signs in on its own: its sessions record their account, so its spend counts toward that account, and a switch there shows up with its next session or message. The tray, strip, status line and alerts follow Claude Code’s login. Another account’s limits are its last good reading and refresh when you switch back.`}
       flush
     >
       {a.pending ? (
@@ -273,14 +316,14 @@ export function ClaudeAccounts({ data, thresholds, viewOnly, onSaved, className 
         <div className="lim-note">
           <Icon name="info" size={14} />
           <span className="ln-t">
-            {money(deskOrphan)} of Claude Desktop usage in 30 days counts toward no account’s plan value: Desktop signs in on its own, so {BRAND} can’t tell which account it uses.
-            Turn on “Claude Desktop signs in with this account” in that account’s plan settings.
+            {money(deskOrphan)} of Claude Desktop usage in 30 days counts toward no account’s plan value: those sessions recorded no account {BRAND} knows.
+            Turn on “Count Claude Desktop usage with no recorded account here” in an account’s plan settings to count it there.
           </span>
         </div>
       ) : null}
       <div className="acc-lw"><div className="acc-list">
       {a.list.map((acct, i) => (
-        <AccountRow key={acct.key} acct={acct} index={i} thresholds={thresholds} viewOnly={viewOnly} onSaved={onSaved} metersOn={metersOn} planRow={planRowFor(data, acct.key)} />
+        <AccountRow key={acct.key} acct={acct} accounts={a} index={i} thresholds={thresholds} viewOnly={viewOnly} onSaved={onSaved} metersOn={metersOn} planRow={planRowFor(data, acct.key)} />
       ))}
       </div></div>
     </Panel>
@@ -301,8 +344,8 @@ export function foldDesktop(split, key) {
 export function AccountSplit({ period, accounts }) {
   const raw = period && period.byAccount;
   if (!raw) return null;
-  // Claude Desktop signs in on its own, so the server keeps its spend apart
-  // (`_desktop`). When the user has said which account Claude Desktop uses
+  // Claude Desktop usage with no recorded account stays apart (`_desktop`).
+  // When the user has picked an account for it
   // (accounts.desktopAccount — the same choice the plan value already counts),
   // that spend IS that account's: fold it into its row here too, display only.
   const dk = accounts && typeof accounts.desktopAccount === 'string' &&
@@ -322,7 +365,6 @@ export function AccountSplit({ period, accounts }) {
   const total = keys.reduce((s, k) => s + split[k].cost, 0);
   const max = keys.length ? Math.max(...keys.map((k) => split[k].cost)) : 0;
   if (!keys.length) return <p className="hint">No Claude Code activity in this window.</p>;
-  const cur = accounts && accounts.current;
   return (
     <>
       <div className="bd-cq">
@@ -343,7 +385,7 @@ export function AccountSplit({ period, accounts }) {
               <div className="tr" role="row" key={k}>
                 <span className="cell-name" role="cell" title={special ? SPECIAL_TIP[k] : undefined}>
                   <span className={cx('t', special && 'italic')}>{accountName(accounts, k)}</span>
-                  {k === cur ? <Badge tone="good" className="acc-badge">Signed in</Badge> : null}
+                  <SignInBadges accounts={accounts} k={k} />
                   {folded && k === dk ? <span className="muted acc-incl">incl. Claude Desktop</span> : null}
                 </span>
                 <span className="barcell" role="cell">
@@ -384,8 +426,8 @@ export function AccountSplit({ period, accounts }) {
       <p className="hint bd-cov">
         Adds up to this period’s {money(total)} of Claude Code spend. {BRAND} learns the split from the moment it first sees an account
         signed in; earlier usage stays Unattributed.
-        {folded ? <> Claude Desktop spend counts under {accountName(accounts, dk)}, the account you set for Claude Desktop.</> : null}
-        {desktopApart ? <> Claude Desktop signs in on its own: mark the account it uses (the Desktop switch under Limits → Plan value) to count it there.</> : null}
+        {folded ? <> Claude Desktop usage with no recorded account counts under {accountName(accounts, dk)}, as you set it.</> : null}
+        {desktopApart ? <> The Claude Desktop row is usage with no recorded account: pick an account for it (the Desktop switch in its plan settings under Limits).</> : null}
       </p>
     </>
   );

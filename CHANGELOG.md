@@ -1,5 +1,28 @@
 # Changelog
 
+## v3.0.5 — Claude accounts follow the desktop app
+
+- **Switching accounts in the Claude desktop app is now noticed.** The desktop app signs in
+  on its own and doesn't touch Claude Code's login files, the only place Nightglass looked,
+  so the dashboard stayed on the old account. Each desktop session records the account it
+  runs with, and Nightglass now reads that: the switch shows up with the next session or
+  message in the app. The top bar and the Plan value card follow the account in use.
+- **Claude Desktop usage counts under the account that ran it**, in *By account* and in each
+  account's plan value, for every session still in your logs that recorded one. Before, all
+  of it went to the one account you had picked. That setting is now **Count Claude Desktop
+  usage with no recorded account here** and covers only what is left.
+- When Claude Code and Claude Desktop are on different accounts, each account's badge says
+  which app it belongs to.
+- **The plan name under each account is right.** Ultra showed as *Max* and an upgraded
+  account could keep its old plan, because the name came from a word saved at sign-in. It
+  now comes from Claude Code's account profile. A name saved by an older version is dropped,
+  so a signed-out account shows none until you next sign in to it in Claude Code.
+- **Unchanged:** limits can be read only for Claude Code's own login, so Account limits, the
+  tray, the strip and the alerts stay on that account. To see another account's limits live,
+  run `claude auth login` in a terminal and sign in with it.
+- API (additive): `accounts.desktopCurrent`, `desktopSince`, `active`,
+  `accounts.list[].desktopCurrent`, `planValue.accounts[].desktopSeen`.
+
 ## v3.0.4 — Transparent holiday art
 
 - **The holiday Discord art now has a transparent background**, so it sits cleanly on any
