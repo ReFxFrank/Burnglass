@@ -114,7 +114,7 @@ const PORT = 5172;
 let fail = 0;
 const ok = (c, m) => { console.log((c ? 'PASS  ' : 'FAIL  ') + m); if (!c) fail = 1; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const UUID = { A: '0aaaaaaa-1111-4111-8111-aaaaaaaaaaaa', B: '0bbbbbbb-2222-4222-8222-bbbbbbbbbbbb' };
+const UUID = { A: '0aaaaaaa-1111-4111-8111-aaaaaaaaaaaa', B: '0bbbbbbb-2222-4222-8222-bbbbbbbbbbbb', C: '0ccccccc-3333-4333-8333-cccccccccccc' };
 const KEY = { A: crypto.createHash('sha256').update('claude-account:' + UUID.A).digest('hex').slice(0, 16),
               B: crypto.createHash('sha256').update('claude-account:' + UUID.B).digest('hex').slice(0, 16) };
 const EMAIL = { A: 'alice@example.com', B: 'bob@example.org' };
@@ -442,10 +442,16 @@ const readJ = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } ca
     s = await summary();
     ok(s.accounts.desktopCurrent === KEY.B && s.accounts.active === KEY.B && tok(s, KEY.B) === t13.B + 40 && tok(s, KEY.A) === t13.A + 30, '13 a switch inside one session: new usage to B, A keeps its own');
     await sleep(20); tn = Date.now();
-    org('deskc', tn, '0ccccccc-3333-4333-8333-cccccccccccc', 'claude-desktop');
+    const KC = crypto.createHash('sha256').update('claude-account:' + UUID.C).digest('hex').slice(0, 16);
+    org('deskc', tn, UUID.C, 'claude-desktop');
     lines('deskc', tn + 1, 1, 5, 'claude-sonnet-5', 'claude-desktop');
     s = await summary();
-    ok(s.accounts.desktopCurrent === null && s.accounts.active === KEY.B && tok(s, '_desktop') === t13.d + 5 && s.accounts.count === 2, '13 an account never seen in Claude Code: stays Claude Desktop, no guess');
+    ok(s.accounts.count === 3 && s.accounts.desktopCurrent === KC && s.accounts.active === KC && s.accounts.current === KEY.B, '13 an account used only in Claude Desktop is listed and in use');
+    ok(tok(s, KC) === 5 && tok(s, '_desktop') === t13.d && tok(s, KEY.A) === t13.A + 30 && tok(s, KEY.B) === t13.B + 40, '13 its usage counts under itself, not under another account or Claude Desktop');
+    ok(acct(s, KC).label === 'Account 3' && acct(s, KC).email === null && acct(s, KC).firstSeen === tn, '13 it has no name until labelled (' + acct(s, KC).label + ')');
+    ok(s.planValue.accounts.some((r) => r.key === KC && r.desktopSeen && !r.configured), '13 it can have its own plan cost');
+    const lr = await post('/api/accounts/label', { key: KC, label: 'Third' });
+    ok(lr && acct(await summary(), KC).label === 'Third', '13 it can be labelled');
     await sleep(20); tn = Date.now();
     org('deska', tn, UUID.A, 'claude-desktop');
     lines('deska', tn + 1, 1, 30, 'claude-sonnet-5', 'claude-desktop');
@@ -461,6 +467,7 @@ const readJ = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } ca
     await start();
     s = await summary();
     ok(s.accounts.desktopCurrent === KEY.A && tok(s, KEY.A) === t13.A + 60, '13 after a restart the split and the current Desktop account are back');
+    ok(s.accounts.count === 3 && acct(s, KC).label === 'Third' && !acct(s, KC).desktopCurrent, '13 the Desktop-only account and its label survive a restart without its transcript');
     s = await waitFor((x) => pct(x) === 77);
 
     // ---- 12: signed-out start; a timeline key without a record ----------------------

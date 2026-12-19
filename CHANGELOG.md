@@ -1,5 +1,14 @@
 # Changelog
 
+## v3.0.7 — Accounts used only in the desktop app
+
+- **An account you use only in the Claude desktop app is now listed.** Before, an account
+  had to sign in to Claude Code once to show up, and until then its usage counted under
+  *Claude Desktop*, or under whichever account you had picked for that. It now has its own
+  row, spend and plan value, including for past sessions still in your logs.
+- Desktop sessions record no name or email, so such an account shows as *Account 3* (say)
+  until you give it a **Label** or sign in to it once in Claude Code.
+
 ## v3.0.6 — Blank dashboard fix
 
 - **The dashboard no longer goes blank when Discord Rich Presence is on.** Since v3.0.3 the

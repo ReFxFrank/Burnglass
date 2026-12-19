@@ -70,7 +70,7 @@ const zlib = require('zlib'); // zstdDecompressSync (Node >= 22.15 / 23.8) for c
 
 // Version — keep in sync with package.json (build/make-exe.mjs enforces this).
 // The constant keeps its v1 NAME: make-exe's drift check greps for it.
-const PULSE_VERSION = '3.0.6';
+const PULSE_VERSION = '3.0.7';
 // Product name (Burnglass in 2.0–2.7, Pulse up to v1.34). Must equal web/src
 // lib.js BRAND; sent as payload.brand and /api/health brand. BRAND_SLUG is the
 // lowercase file / exe / User-Agent form. The data folder keeps its Burnglass
@@ -8748,6 +8748,14 @@ function noteDesktopAccounts(logins, entries) {
       accountsState.dirty = true;
     }
   }
+  // An account only ever used in Claude Desktop gets its own record too. Its
+  // sessions carry no name or email, so it is "Account N" until it is labelled
+  // or signs in to Claude Code. Never evicts another account to make room.
+  for (const t of accountsState.desktopTimeline) {
+    if (accountsState.accounts[t.key] || Object.keys(accountsState.accounts).length >= ACCOUNTS_MAX) continue;
+    accountsState.accounts[t.key] = { firstSeen: t.at, lastSeen: t.at };
+    accountsState.dirty = true;
+  }
   const use = { code: 0, desktop: 0 };
   for (const e of entries) {
     if (e.ts <= use.code && e.ts <= use.desktop) continue;
@@ -8757,8 +8765,8 @@ function noteDesktopAccounts(logins, entries) {
   }
   accountsState.lastUse = use;
 }
-// The account Claude Desktop ran with at `ts`; null = not recorded, or an
-// account Nightglass has no record of (never signed in to Claude Code here).
+// The account Claude Desktop ran with at `ts`; null = not recorded (or an
+// account with no record because the list is full).
 function desktopAccountAt(ts) {
   const k = timelineKeyAt(accountsState.desktopTimeline, ts);
   return k && accountsState.accounts[k] ? k : null;

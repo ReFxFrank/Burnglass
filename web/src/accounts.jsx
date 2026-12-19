@@ -137,7 +137,7 @@ const SPECIAL = {
 };
 const SPECIAL_TIP = {
   _u: `Before ${BRAND} first saw which account was signed in, or while it was not running and the account changed — never guessed.`,
-  _desktop: 'Claude Desktop and Cowork sessions that recorded no account, or one never signed in to Claude Code here. Sessions that did record one count under it.',
+  _desktop: 'Claude Desktop and Cowork sessions that recorded no account. Sessions that did record one count under it.',
   _other: 'Another vendor’s model run through Claude Code (an Anthropic-compatible endpoint) — no Claude login involved.',
   _cloud: 'A Claude model logged under an Amazon Bedrock, Google Vertex AI or Microsoft Foundry id — billed by that cloud, not by a Claude login. Cloud or API-key runs logged under the plain model name can’t be told apart and stay with the signed-in account.',
 };
@@ -230,6 +230,7 @@ function AccountRow({ acct, accounts, index, thresholds, viewOnly, onSaved, mete
   const sub = [];
   if (planTag(acct)) sub.push(planTag(acct));
   if (acct.email && acct.email !== acct.label) sub.push(acct.email);
+  if (!acct.name && !acct.email && !acct.org) sub.push('name unknown until it signs in to Claude Code');
   const onDesk = !acct.current && !!acct.desktopCurrent;
   if (onDesk) sub.push('signed in to Claude Desktop');
   else if (!acct.current) sub.push((acct.lastSeen ? `last seen ${ago(acct.lastSeen)}` : 'not seen yet') + ' · not signed in');
@@ -281,7 +282,7 @@ function AccountRow({ acct, accounts, index, thresholds, viewOnly, onSaved, mete
       ) : onDesk ? (
         <p className="hint acc-note">No saved limits reading yet. <DesktopLimitsHint /></p>
       ) : (
-        <p className="hint acc-note">No saved limits reading yet — {BRAND} reads it the next time this account is signed in.</p>
+        <p className="hint acc-note">No saved limits reading yet — {BRAND} reads it the next time this account is signed in to Claude Code.</p>
       )}
     </div>
   );
@@ -303,7 +304,7 @@ export function ClaudeAccounts({ data, thresholds, viewOnly, onSaved, className 
       title="Claude accounts"
       className={cx('lim-accounts', className)}
       ctx={`${a.list.length} accounts on this machine`}
-      info={`${BRAND} notices which Claude account is signed in to Claude Code (read-only, from Claude Code’s own files) and splits Claude Code spend by it from then on${since}; earlier usage is Unattributed. Give each account its plan cost to see its own plan value. Claude Desktop signs in on its own: its sessions record their account, so its spend counts toward that account, and a switch there shows up with its next session or message. The tray, strip, status line and alerts follow Claude Code’s login. Another account’s limits are its last good reading and refresh when you switch back.`}
+      info={`${BRAND} notices which Claude account is signed in to Claude Code (read-only, from Claude Code’s own files) and splits Claude Code spend by it from then on${since}; earlier usage is Unattributed. Give each account its plan cost to see its own plan value. Claude Desktop signs in on its own: its sessions record their account, so its spend counts toward that account (one used only there is listed too, without a name), and a switch there shows up with its next session or message. The tray, strip, status line and alerts follow Claude Code’s login. Another account’s limits are its last good reading and refresh when you switch back.`}
       flush
     >
       {a.pending ? (

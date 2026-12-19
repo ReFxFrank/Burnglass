@@ -205,7 +205,9 @@ the other account), Nightglass keeps them apart:
   accounts in the desktop app doesn't touch Claude Code's login files, but each Desktop
   session records the account it runs with in its transcript, so the switch shows up with
   the next session or message there. When the two apps are on different accounts, the
-  badges say *Claude Code* and *Claude Desktop*, and the account in use now (the newest
+  badges say *Claude Code* and *Claude Desktop*. An account you use only in the desktop
+  app is listed too, as *Account N*, because those sessions record no name or email: name
+  it with **Label**, or sign in to it once in Claude Code. The account in use now (the newest
   Claude usage) is the one the top bar and Plan value follow. **Limits are the
   exception:** Nightglass can read them only for Claude Code's own login, so Account
   limits, the tray, the strip and the alerts stay on that account. To see the other
