@@ -101,6 +101,36 @@ process.exit(fail);
 }).catch((e) => { console.error("FAIL  could not import web/src/notices.js:", e.message); process.exit(1); });
 ' "$ROOT" || FAIL=1
 
+# ---- Part 1b: no undefined names in web/src ------------------------------------------
+# A name that is used but never defined builds fine and then blanks the WHOLE page
+# when its component renders (v3.0.3-3.0.5: `fest` in the Discord images panel).
+node - "$ROOT" <<'EOF' || FAIL=1
+const fs = require('node:fs'), path = require('node:path');
+const web = path.join(process.argv[2], 'web');
+let parser, traverse;
+try {
+  const req = require('node:module').createRequire(path.join(web, 'package.json'));
+  parser = req('@babel/parser');
+  const t = req('@babel/traverse'); traverse = t.default || t;
+} catch { console.log('SKIP  undefined-name check: web/node_modules is missing (npm run build installs it)'); process.exit(0); }
+const BROWSER = new Set(['window', 'document', 'location', 'history', 'localStorage', 'sessionStorage', 'matchMedia',
+  'requestAnimationFrame', 'cancelAnimationFrame', 'getComputedStyle', 'Notification', 'ResizeObserver',
+  'IntersectionObserver', 'MutationObserver', 'HTMLElement', 'Element', 'Node', 'Image', 'CSS', 'navigator', 'screen']);
+const undef = (code) => {
+  let names = [];
+  traverse(parser.parse(code, { sourceType: 'module', plugins: ['jsx'] }), { Program(p) {
+    names = Object.entries(p.scope.globals).filter(([n]) => !(n in globalThis) && !BROWSER.has(n)).map(([n, id]) => n + ':' + id.loc.start.line);
+  } });
+  return names;
+};
+const files = fs.readdirSync(path.join(web, 'src'), { recursive: true }).map(String).filter((f) => /\.jsx?$/.test(f));
+const bad = files.flatMap((f) => undef(fs.readFileSync(path.join(web, 'src', f), 'utf8')).map((n) => f + ' ' + n));
+const self = undef('function A() { return <B x={fest.y} />; }').map((n) => n.split(':')[0]).sort().join();
+const ok = (c, m) => { console.log((c ? 'PASS' : 'FAIL') + '  ' + m); if (!c) process.exitCode = 1; };
+ok(self === 'B,fest', 'the undefined-name check catches a missing value and a missing component (' + self + ')');
+ok(files.length > 15 && bad.length === 0, 'no undefined names in ' + files.length + ' web/src files' + (bad.length ? ': ' + bad.join(', ') : ''));
+EOF
+
 # ---- Part 2: the built dashboard in Chromium ------------------------------------------
 SERVER=${WEB_TEST_SERVER:-$ROOT/server.js}
 PORT=${WEB_TEST_PORT:-4923}

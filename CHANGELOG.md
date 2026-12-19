@@ -1,5 +1,14 @@
 # Changelog
 
+## v3.0.6 — Blank dashboard fix
+
+- **The dashboard no longer goes blank when Discord Rich Presence is on.** Since v3.0.3 the
+  Discord images panel used a value that was never set up, and the error took the whole page
+  down in any window wider than a phone. The server kept running; only the page was hit.
+- **If your copy is blank now:** make the browser window as narrow as a phone and reload. The
+  dashboard then loads, and you can install the update from System.
+- The test suite now fails on any undefined name in the web app's source.
+
 ## v3.0.5 — Claude accounts follow the desktop app
 
 - **Switching accounts in the Claude desktop app is now noticed.** The desktop app signs in

@@ -1237,6 +1237,7 @@ function FestiveSwitch({ festive, busy, msg, onChange, canEdit, id }) {
 }
 
 function DiscordImages({ discord, configPath, canEdit = true }) {
+  const fest = useFestive(discord.festive);
   const phone = useMedia(BP.sm);
   const [open, setOpen] = useState(false);
   const bodyId = useId();
